@@ -5,7 +5,27 @@
 # simultaneously so any prior QIO bootloader is cleanly overwritten and aligned with ota_0..ota_2.
 set -euo pipefail
 
-PORT="${1:-/dev/ttyACM0}"
+PORT="/dev/ttyACM0"
+BAUD="${STICKY_FLASH_BAUD:-2000000}"
+BAUD_EXPLICIT=0
+[[ -n "${STICKY_FLASH_BAUD:-}" ]] && BAUD_EXPLICIT=1
+while [[ $# -gt 0 ]]; do
+  case "$1" in
+    --baud|-b)
+      BAUD="${2:?Missing baud}"
+      BAUD_EXPLICIT=1
+      shift 2
+      ;;
+    /dev/*)
+      PORT="$1"
+      shift
+      ;;
+    *)
+      PORT="$1"
+      shift
+      ;;
+  esac
+done
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 ROOT="${STICKY_HOME_DIR:-$(cd "$SCRIPT_DIR/.." && pwd)}"
 
@@ -87,8 +107,19 @@ print(f"Verified bootloader header: magic=0x{b[0]:02x} spi_mode=DIO(0x{spi_mode:
 PYEOF
 
 # 4. Flash 0x0 bootloader (DIO / 80MHz) + 0x8000 partitions.bin + 0xf000 otadata_initial.bin together
-"$ESPTOOL" --chip esp32s3 --port "$PORT" --baud 921600 --before default-reset --after hard-reset write-flash -z \
+if ! "$ESPTOOL" --chip esp32s3 --port "$PORT" --baud "$BAUD" --before default-reset --after hard-reset write-flash -z \
   --flash-mode dio --flash-freq 80m --flash-size 32MB \
   0x0      "$BOOTLOADER" \
   0x8000   "$PART_BIN" \
-  0xf000   "$OTADATA"
+  0xf000   "$OTADATA"; then
+  if [[ "$BAUD_EXPLICIT" -eq 0 && "$BAUD" != "921600" ]]; then
+    echo "[FLASH] Warning: baud $BAUD failed; retrying cleanly at 921600..." >&2
+    "$ESPTOOL" --chip esp32s3 --port "$PORT" --baud 921600 --before default-reset --after hard-reset write-flash -z \
+      --flash-mode dio --flash-freq 80m --flash-size 32MB \
+      0x0      "$BOOTLOADER" \
+      0x8000   "$PART_BIN" \
+      0xf000   "$OTADATA"
+  else
+    exit 1
+  fi
+fi

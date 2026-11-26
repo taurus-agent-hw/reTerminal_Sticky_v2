@@ -58,8 +58,9 @@ reTerminal_Sticky/
 │   ├── sticky_notes_webhook.py        # 筆記 Webhook、Burst Wi-Fi 與 HA 控制端點
 │   └── usb_display_host.py            # CH343P USB 副屏宿主驅動工具 (921600 baud STKY/EVNT)
 ├── scripts/
-│   ├── flash_phase1_init.sh           # Phase 1 同步刷入 DIO Bootloader + 分區表 + otadata
-│   ├── flash_all.sh                   # 三系統完整燒錄腳本 (含 DIO 與容量檢查)
+│   ├── build_all.sh                   # 三系統快速建置腳本（隔離 ota_0/ota_2 PlatformIO 目錄，支援 --slot 與 --flash）
+│   ├── flash_phase1_init.sh           # Phase 1 同步刷入 DIO Bootloader + 分區表 + otadata（預設 2,000,000 baud）
+│   ├── flash_all.sh                   # 三系統高速燒錄腳本（預設 2M baud 含 921600 退回、支援 --slot / --wifi）
 │   ├── gen_otadata.py                 # 產生 8KB otadata 映像
 │   ├── prepare_sd_card.py             # MicroSD 目錄建立、繁中字型萃取、自動去重與 EPUB/XTCH 轉檔
 │   ├── set_sleep_image.py             # 圖片轉 480x800 抖動休眠圖並寫入 Flash/SD（支援 --usb / --sd-root / --clear）
@@ -110,25 +111,27 @@ ${STICKY_VENV_PYTHON} scripts/prepare_sd_card.py --ebook-src /path/to/ebooks --s
 ${STICKY_VENV_PYTHON} scripts/prepare_sd_card.py --build-fonts-only
 ```
 
-### 2. 編譯三系統韌體
+### 2. 編譯三系統韌體（推薦使用隔離建置腳本，避免 `ota_0` / `ota_2` 互踩重裝框架）
 ```bash
-# ota_0：BLE 看板 ＋ USB 副屏雙模 (<= 4.00 MB @ 0x20000)
-cd firmware/ota_0_ble_board && ${STICKY_HOME_DIR}/.pio-venv/bin/pio run -e sticky
+# 一鍵隔離編譯三系統（自動將 ota_0 隔離於 ~/.platformio-ota0）
+bash scripts/build_all.sh --slot all
 
-# ota_1：ESPHome 語音與家控 (<= 4.81 MB @ 0x420000)
-${STICKY_HOME_DIR}/.venv/bin/esphome compile firmware/ota_1_voice/ota_1_voice.yaml
-
-# ota_2：CrossMux 繁中電子書 ＋ 60s 語音筆記 (<= 7.00 MB @ 0x8F0000)
-cd ${STICKY_HOME_DIR}/repos/crosspoint-reader && ${STICKY_HOME_DIR}/.pio-venv/bin/pio run -e sticky
+# 只重編單一分區並直接以 2,000,000 baud 燒錄（例如只改 ota_0）
+bash scripts/build_all.sh --slot 0 --flash /dev/ttyACM0
 ```
 
-### 3. Flash 初始化與燒錄（`/dev/ttyACM0`）
+### 3. Flash 初始化與高速燒錄（`/dev/ttyACM0`）
 ```bash
 # Phase 1：同步重刷 DIO/80MHz Bootloader (0x0) + 分區表 (0x8000) + otadata_initial (0xf000)
 bash scripts/flash_phase1_init.sh /dev/ttyACM0
 
-# 全機 Tri-Boot 三系統一次完整燒錄（含 DIO Header 與容量上限檢查）
+# 全機 Tri-Boot 三系統一次完整燒錄（預設 2,000,000 baud，失敗自動退回 921600）
 bash scripts/flash_all.sh /dev/ttyACM0
+
+# 只快速單刷有改動的槽位（不重刷 Bootloader 與其他分區）
+bash scripts/flash_all.sh --slot 0                  # 只刷 ota_0 (~19.5s)
+bash scripts/flash_all.sh --slot 2                  # 只刷 ota_2 (~34-38s)
+bash scripts/flash_all.sh --slot 1 --wifi <IP>      # 無線 ESPHome OTA 刷入 ota_1
 ```
 
 ### 4. 部署樹莓派常駐服務與 Home Assistant

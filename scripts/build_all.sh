@@ -1,0 +1,122 @@
+#!/usr/bin/env bash
+# Fast isolated Tri-Boot build script for reTerminal Sticky.
+# Isolates ota_0 (pure Arduino) from ota_2 (CrossPoint hybrid Arduino+IDF) via PLATFORMIO_CORE_DIR
+# so switching between ota_0 and ota_2 never triggers framework reinstall/rebuilds.
+set -euo pipefail
+
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+ROOT="${STICKY_HOME_DIR:-$(cd "$SCRIPT_DIR/.." && pwd)}"
+CROSSPOINT_DIR="${STICKY_CROSSPOINT_DIR:-$ROOT/repos/crosspoint-reader}"
+
+if [[ -x "$ROOT/.pio-venv/bin/pio" ]]; then
+  PIO="$ROOT/.pio-venv/bin/pio"
+elif [[ -x "$ROOT/.venv/bin/pio" ]]; then
+  PIO="$ROOT/.venv/bin/pio"
+else
+  PIO="$(command -v pio)"
+fi
+
+if [[ -x "$ROOT/.venv/bin/esphome" ]]; then
+  ESPHOME="$ROOT/.venv/bin/esphome"
+else
+  ESPHOME="$(command -v esphome)"
+fi
+
+SLOTS="all"
+FLASH_AFTER=0
+FLASH_PORT="/dev/ttyACM0"
+EXTRA_FLASH_ARGS=()
+
+while [[ $# -gt 0 ]]; do
+  case "$1" in
+    --slot|-s)
+      SLOTS="${2:?Missing slot value}"
+      shift 2
+      ;;
+    --flash)
+      FLASH_AFTER=1
+      if [[ $# -gt 1 && "${2:0:1}" != "-" ]]; then
+        FLASH_PORT="$2"
+        shift 2
+      else
+        shift
+      fi
+      ;;
+    --baud)
+      EXTRA_FLASH_ARGS+=(--baud "${2:?Missing baud}")
+      shift 2
+      ;;
+    -h|--help)
+      cat <<'EOF'
+Usage: build_all.sh [--slot all|0|1|2|0,1|...] [--flash [PORT]] [--baud BAUD]
+  --slot    Select firmware slots to compile (default: all)
+  --flash   Immediately run flash_all.sh for the built slot(s)
+  --baud    Override esptool baud when --flash is enabled
+EOF
+      exit 0
+      ;;
+    *)
+      echo "Unknown option: $1" >&2
+      exit 1
+      ;;
+  esac
+done
+
+wants_slot() {
+  local target="$1"
+  [[ "$SLOTS" == "all" || ",$SLOTS," == *",$target,"* ]]
+}
+
+setup_ota0_pio_dir() {
+  local pio_main="${PLATFORMIO_CORE_DIR:-$HOME/.platformio}"
+  local pio_ota0="${STICKY_OTA0_PIO_DIR:-$HOME/.platformio-ota0}"
+  mkdir -p "$pio_ota0/packages"
+
+  if [[ -d "$pio_main/platforms" && ! -e "$pio_ota0/platforms" ]]; then
+    cp -a "$pio_main/platforms" "$pio_ota0/platforms"
+  fi
+  if [[ -f "$pio_main/appstate.json" && ! -f "$pio_ota0/appstate.json" ]]; then
+    cp -a "$pio_main/appstate.json" "$pio_ota0/appstate.json"
+  fi
+  if [[ -d "$pio_main/packages" ]]; then
+    for entry in "$pio_main/packages"/*; do
+      [[ -e "$entry" ]] || continue
+      local base
+      base="$(basename "$entry")"
+      case "$base" in
+        framework-arduinoespressif32|framework-arduinoespressif32-libs)
+          if [[ ! -d "$pio_ota0/packages/$base" ]]; then
+            echo "[PIO-ISO] Seeding isolated $base for ota_0..."
+            cp -a "$entry" "$pio_ota0/packages/$base"
+          fi
+          ;;
+        *)
+          if [[ ! -e "$pio_ota0/packages/$base" ]]; then
+            ln -s "$entry" "$pio_ota0/packages/$base"
+          fi
+          ;;
+      esac
+    done
+  fi
+  export STICKY_OTA0_PIO_DIR="$pio_ota0"
+}
+
+if wants_slot 0; then
+  setup_ota0_pio_dir
+  echo "=== Building ota_0 (isolated CORE_DIR=$STICKY_OTA0_PIO_DIR) ==="
+  PLATFORMIO_CORE_DIR="$STICKY_OTA0_PIO_DIR" "$PIO" run -d "$ROOT/firmware/ota_0_ble_board" -e sticky
+fi
+
+if wants_slot 2; then
+  echo "=== Building ota_2 (CrossPoint @ $CROSSPOINT_DIR) ==="
+  "$PIO" run -d "$CROSSPOINT_DIR" -e sticky
+fi
+
+if wants_slot 1; then
+  echo "=== Building ota_1 (ESPHome Voice) ==="
+  "$ESPHOME" compile "$ROOT/firmware/ota_1_voice/ota_1_voice.yaml"
+fi
+
+if [[ "$FLASH_AFTER" -eq 1 ]]; then
+  exec bash "$SCRIPT_DIR/flash_all.sh" "$FLASH_PORT" --slot "$SLOTS" "${EXTRA_FLASH_ARGS[@]}"
+fi
