@@ -1,0 +1,29 @@
+# Caddy HTTPS/WSS reverse-proxy snippet for Sticky Webhook & Burst Sync
+# Inject ${STICKY_DOMAIN}, ${STICKY_CADDY_PORT}, ${STICKY_WEBHOOK_PORT}, ${STICKY_OPENCLAW_PORT},
+# ${STICKY_TLS_CERT}, and ${STICKY_TLS_KEY} from environment variables before reloading Caddy.
+${STICKY_DOMAIN}:${STICKY_CADDY_PORT}, ${STICKY_HOST_PI}:${STICKY_CADDY_PORT} {
+	tls ${STICKY_TLS_CERT} ${STICKY_TLS_KEY}
+	encode zstd gzip
+	header Strict-Transport-Security "max-age=31536000"
+	log {
+		output file /data/logs/access.log {
+			roll_size 20mb
+			roll_keep 5
+			roll_keep_for 168h
+		}
+		format json {
+			time_format iso8601
+		}
+	}
+	handle /reading-note* {
+		reverse_proxy 127.0.0.1:${STICKY_WEBHOOK_PORT}
+	}
+	handle /sticky-ble-sync* {
+		reverse_proxy 127.0.0.1:${STICKY_WEBHOOK_PORT}
+	}
+	handle {
+		reverse_proxy 127.0.0.1:${STICKY_OPENCLAW_PORT} {
+			flush_interval -1
+		}
+	}
+}

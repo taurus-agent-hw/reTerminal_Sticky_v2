@@ -1,0 +1,734 @@
+#!/usr/bin/env python3
+"""Shared TW/US stock fetcher, user timezone engine, NY/Taipei market schedules, 13:38 freeze, and cache."""
+
+from __future__ import annotations
+
+import asyncio
+import datetime as dt
+import json
+import os
+import re
+import tempfile
+from pathlib import Path
+from typing import Any
+
+import aiohttp
+
+try:
+    from zoneinfo import ZoneInfo
+except Exception:  # pragma: no cover
+    ZoneInfo = None  # type: ignore[assignment]
+
+_PI_DIR = Path(__file__).resolve().parent
+_BASE_DIR = _PI_DIR.parent
+ENV_PATH = Path(os.environ.get("STICKY_ENV_PATH", str(_PI_DIR / ".env")))
+
+
+def _is_placeholder(val: str) -> bool:
+    s = val.strip()
+    return not s or "${" in s
+
+
+def load_env(path: Path = ENV_PATH, populate_environ: bool = True) -> dict[str, str]:
+    """Load key=value pairs from .env, ignoring blank or unexpanded ${...} template placeholders."""
+    env: dict[str, str] = {}
+    if path.is_file():
+        for line in path.read_text(encoding="utf-8").splitlines():
+            s = line.strip()
+            if not s or s.startswith("#") or "=" not in s:
+                continue
+            k, v = s.split("=", 1)
+            key = k.strip()
+            val = v.strip().strip('"').strip("'")
+            if not key or _is_placeholder(val):
+                continue
+            env[key] = val
+            if populate_environ and (key not in os.environ or _is_placeholder(os.environ.get(key, ""))):
+                os.environ[key] = val
+    return env
+
+
+def clean_env_val(key: str, default: str = "", env_map: dict[str, str] | None = None) -> str:
+    if env_map and key in env_map and not _is_placeholder(env_map[key]):
+        return env_map[key].strip()
+    raw = os.environ.get(key, "").strip()
+    if _is_placeholder(raw):
+        return default
+    return raw
+
+
+# Auto-load pi_services/.env at import time so CLI commands and systemd services share identical paths & timezone.
+_BOOT_ENV = load_env(ENV_PATH, populate_environ=True)
+
+
+def _resolve_tz(spec: str, fallback_hours: float | None = None) -> dt.tzinfo:
+    clean = (spec or "").strip()
+    if clean and ZoneInfo is not None:
+        try:
+            return ZoneInfo(clean)
+        except Exception:
+            pass
+    m = re.match(r"^(?:UTC|GMT)?\s*([+-])(\d{1,2})(?::?(\d{2}))?$", clean, re.I)
+    if m:
+        sign = 1 if m.group(1) == "+" else -1
+        hh = int(m.group(2))
+        mm = int(m.group(3) or "0")
+        return dt.timezone(sign * dt.timedelta(hours=hh, minutes=mm))
+    if fallback_hours is not None:
+        return dt.timezone(dt.timedelta(hours=fallback_hours))
+    local_tz = dt.datetime.now().astimezone().tzinfo
+    return local_tz if local_tz is not None else dt.timezone(dt.timedelta(hours=8))
+
+
+_POSIX_TZ_MAP: dict[str, str] = {
+    "asia/taipei": "CST-8",
+    "asia/shanghai": "CST-8",
+    "asia/hong_kong": "HKT-8",
+    "asia/singapore": "SGT-8",
+    "asia/kuala_lumpur": "MYT-8",
+    "asia/manila": "PST-8",
+    "asia/makassar": "WITA-8",
+    "australia/perth": "AWST-8",
+    "asia/tokyo": "JST-9",
+    "asia/seoul": "KST-9",
+    "asia/bangkok": "ICT-7",
+    "asia/ho_chi_minh": "ICT-7",
+    "asia/jakarta": "WIB-7",
+    "asia/kolkata": "IST-5:30",
+    "asia/dubai": "GST-4",
+    "utc": "UTC0",
+    "etc/utc": "UTC0",
+    "gmt": "GMT0",
+    "europe/london": "GMT0BST,M3.5.0/1,M10.5.0",
+    "europe/dublin": "IST-1GMT0,M10.5.0,M3.5.0/1",
+    "europe/lisbon": "WET0WEST,M3.5.0/1,M10.5.0",
+    "europe/berlin": "CET-1CEST,M3.5.0,M10.5.0/3",
+    "europe/paris": "CET-1CEST,M3.5.0,M10.5.0/3",
+    "europe/amsterdam": "CET-1CEST,M3.5.0,M10.5.0/3",
+    "europe/rome": "CET-1CEST,M3.5.0,M10.5.0/3",
+    "europe/madrid": "CET-1CEST,M3.5.0,M10.5.0/3",
+    "europe/zurich": "CET-1CEST,M3.5.0,M10.5.0/3",
+    "europe/athens": "EET-2EEST,M3.5.0/3,M10.5.0/4",
+    "europe/helsinki": "EET-2EEST,M3.5.0/3,M10.5.0/4",
+    "america/new_york": "EST5EDT,M3.2.0,M11.1.0",
+    "america/toronto": "EST5EDT,M3.2.0,M11.1.0",
+    "america/chicago": "CST6CDT,M3.2.0,M11.1.0",
+    "america/denver": "MST7MDT,M3.2.0,M11.1.0",
+    "america/phoenix": "MST7",
+    "america/los_angeles": "PST8PDT,M3.2.0,M11.1.0",
+    "america/vancouver": "PST8PDT,M3.2.0,M11.1.0",
+    "america/anchorage": "AKST9AKDT,M3.2.0,M11.1.0",
+    "pacific/honolulu": "HST10",
+    "america/sao_paulo": "<-03>3",
+    "australia/sydney": "AEST-10AEDT,M10.1.0,M4.1.0/3",
+    "australia/melbourne": "AEST-10AEDT,M10.1.0,M4.1.0/3",
+    "australia/brisbane": "AEST-10",
+    "pacific/auckland": "NZST-12NZDT,M9.5.0,M4.1.0/3",
+}
+
+
+def iana_to_posix_tz(spec: str, sample_dt: dt.datetime | None = None) -> str:
+    """Convert IANA timezone or UTC offset into an ESP32/newlib POSIX TZ rule."""
+    clean = (spec or "").strip()
+    mapped = _POSIX_TZ_MAP.get(clean.lower())
+    if mapped:
+        return mapped
+    if clean and "/" not in clean and not re.match(r"^(?:UTC|GMT)?\s*[+-]\d", clean, re.I):
+        return clean
+    ref = sample_dt if sample_dt is not None else now_local()
+    off_sec = int(round((ref.utcoffset() or dt.timedelta(hours=8)).total_seconds()))
+    iso_sign = "+" if off_sec >= 0 else "-"
+    posix_sign = "-" if off_sec >= 0 else "+"
+    abs_min = abs(off_sec) // 60
+    hh, mm = abs_min // 60, abs_min % 60
+    if mm:
+        return f"<{iso_sign}{hh:02d}{mm:02d}>{posix_sign}{hh}:{mm:02d}"
+    return f"<{iso_sign}{hh:02d}>{posix_sign}{hh}"
+
+
+def normalize_locale(raw: str | None, fallback: str = "zh-TW") -> str:
+    s = (raw or "").strip().lower()
+    if not s or "${" in s:
+        return fallback
+    if s.startswith("en"):
+        return "en-US"
+    if s.startswith(("zh", "tw", "tc", "hant")):
+        return "zh-TW"
+    return fallback
+
+
+TAIPEI_TZ = _resolve_tz("Asia/Taipei", fallback_hours=8)
+NEW_YORK_TZ = _resolve_tz("America/New_York", fallback_hours=-5)
+USER_TZ_NAME = clean_env_val("STICKY_TIMEZONE", "Asia/Taipei")
+USER_TZ = _resolve_tz(USER_TZ_NAME, fallback_hours=8)
+USER_LOCALE = normalize_locale(clean_env_val("STICKY_LOCALE", "zh-TW"))
+
+STOCKS_EXAMPLE_CONFIG = _BASE_DIR / "config/stocks.example.json"
+STOCKS_CONFIG = Path(clean_env_val("STICKY_STOCKS_CONFIG", str(_BASE_DIR / "config/stocks.json")))
+NOTICE_FILE = Path(clean_env_val("STICKY_NOTICE_FILE", str(_BASE_DIR / "sticky_notice.txt")))
+SYNC_CACHE_FILE = Path(
+    clean_env_val("STICKY_SYNC_CACHE_FILE", str(Path(tempfile.gettempdir()) / "sticky_ble_sync_cache.json"))
+)
+CONTROL_FILE = Path(clean_env_val("STICKY_CONTROL_FILE", str(_PI_DIR / "sticky_control_state.json")))
+
+
+def active_locale() -> str:
+    """Return active locale ('zh-TW' or 'en-US'), honoring runtime HA control override if set."""
+    if CONTROL_FILE.is_file():
+        try:
+            ctrl = json.loads(CONTROL_FILE.read_text(encoding="utf-8"))
+            ov = str(ctrl.get("locale") or "").strip()
+            if ov:
+                return normalize_locale(ov, USER_LOCALE)
+        except Exception:
+            pass
+    return USER_LOCALE
+
+
+def active_tz_info() -> tuple[str, dt.tzinfo]:
+    """Return active (tz_name, tzinfo), honoring runtime HA control override if set."""
+    if CONTROL_FILE.is_file():
+        try:
+            ctrl = json.loads(CONTROL_FILE.read_text(encoding="utf-8"))
+            ov = str(ctrl.get("timezone") or "").strip()
+            if ov and "${" not in ov:
+                return ov, _resolve_tz(ov, fallback_hours=8)
+        except Exception:
+            pass
+    return USER_TZ_NAME, USER_TZ
+
+
+def now_local() -> dt.datetime:
+    """Current wall-clock time in the active user timezone (`STICKY_TIMEZONE` or HA override)."""
+    _, tz_obj = active_tz_info()
+    return dt.datetime.now(tz_obj)
+
+
+def now_taipei() -> dt.datetime:
+    """Current time in Asia/Taipei (physical TWSE exchange clock)."""
+    return dt.datetime.now(TAIPEI_TZ)
+
+
+def _as_user_tz(ts: dt.datetime | None = None) -> dt.datetime:
+    _, tz_obj = active_tz_info()
+    if ts is None:
+        return dt.datetime.now(tz_obj)
+    if ts.tzinfo is None:
+        return ts.replace(tzinfo=tz_obj)
+    return ts.astimezone(tz_obj)
+
+
+def _as_taipei(ts: dt.datetime | None = None) -> dt.datetime:
+    if ts is None:
+        return now_taipei()
+    if ts.tzinfo is None:
+        _, tz_obj = active_tz_info()
+        return ts.replace(tzinfo=tz_obj).astimezone(TAIPEI_TZ)
+    return ts.astimezone(TAIPEI_TZ)
+
+
+def is_tw_market_hours(now: dt.datetime | None = None) -> bool:
+    """Return True during TWSE/TPEx trading window (Mon-Fri 08:55-13:40 Asia/Taipei)."""
+    cur = _as_taipei(now)
+    if cur.weekday() >= 5:
+        return False
+    return dt.time(8, 55) <= cur.time() <= dt.time(13, 40)
+
+
+def is_tw_close_freeze_window(now: dt.datetime | None = None) -> bool:
+    """Return True during post-settlement clean freeze window (Mon-Fri 13:38-13:55 Asia/Taipei)."""
+    cur = _as_taipei(now)
+    if cur.weekday() >= 5:
+        return False
+    return dt.time(13, 38) <= cur.time() <= dt.time(13, 55)
+
+
+def is_us_market_or_tw_premarket(now: dt.datetime | None = None) -> bool:
+    """Return True during US NY trading hours (DST-aware) or Taipei pre-market 08:30-08:55."""
+    cur_tw = _as_taipei(now)
+    if cur_tw.weekday() < 5 and dt.time(8, 30) <= cur_tw.time() < dt.time(8, 55):
+        return True
+    cur_ny = cur_tw.astimezone(NEW_YORK_TZ)
+    if cur_ny.weekday() >= 5:
+        return False
+    return dt.time(9, 25) <= cur_ny.time() <= dt.time(16, 10)
+
+
+def format_price(val: float, is_index: bool = False, is_fx: bool = False) -> str:
+    if is_fx:
+        return f"{val:.2f}"
+    if is_index or val >= 1000:
+        return f"{val:,.0f}" if abs(val - round(val)) < 0.05 else f"{val:,.1f}"
+    if val >= 100:
+        return f"{val:.1f}"
+    return f"{val:.2f}"
+
+
+def format_pct(price: float, prev: float) -> str:
+    if prev <= 0:
+        return "--"
+    pct = (price - prev) * 100.0 / prev
+    if abs(pct) < 0.005:
+        return "0.00%"
+    sign = "+" if pct > 0 else ""
+    return f"{sign}{pct:.2f}%"
+
+
+async def fetch_twse_mis(session: aiohttp.ClientSession, channels: list[str]) -> dict[str, tuple[float, float, str]]:
+    out: dict[str, tuple[float, float, str]] = {}
+    if not channels:
+        return out
+    ex_ch = "|".join(channels)
+    url = f"https://mis.twse.com.tw/stock/api/getStockInfo.jsp?ex_ch={ex_ch}&json=1&delay=0"
+    headers = {"Referer": "https://mis.twse.com.tw/stock/fibest.jsp", "User-Agent": "Mozilla/5.0"}
+    try:
+        async with session.get(url, headers=headers, timeout=aiohttp.ClientTimeout(total=8)) as resp:
+            if resp.status != 200:
+                return out
+            data = await resp.json(content_type=None)
+            for row in data.get("msgArray", []):
+                ch = f"{row.get('ex', '')}_{row.get('ch', '')}"
+                prev_s = row.get("y", "-")
+                price_s = row.get("z", "-")
+                prev = float(prev_s) if prev_s not in ("-", "", None) else 0.0
+                if price_s in ("-", "", None):
+                    pz = row.get("pz", "-")
+                    price = float(pz) if pz not in ("-", "", None) else 0.0
+                else:
+                    price = float(price_s)
+                out[ch] = (price, prev, row.get("n", ""))
+    except Exception:
+        pass
+    return out
+
+
+async def fetch_yahoo_chart(session: aiohttp.ClientSession, symbol: str) -> tuple[float, float]:
+    url = f"https://query1.finance.yahoo.com/v8/finance/chart/{symbol}?range=5d&interval=1d"
+    headers = {"User-Agent": "Mozilla/5.0"}
+    try:
+        async with session.get(url, headers=headers, timeout=aiohttp.ClientTimeout(total=8)) as resp:
+            if resp.status != 200:
+                return 0.0, 0.0
+            data = await resp.json()
+            res0 = data["chart"]["result"][0]
+            meta = res0["meta"]
+            price = float(meta.get("regularMarketPrice") or 0.0)
+            prev = float(meta.get("previousClose") or meta.get("chartPreviousClose") or 0.0)
+            gmtoffset = int(meta.get("gmtoffset") or 0)
+            mkt_time = int(meta.get("regularMarketTime") or 0)
+            timestamps = res0.get("timestamp") or []
+            closes = res0.get("indicators", {}).get("quote", [{}])[0].get("close", [])
+            if timestamps and len(timestamps) == len(closes):
+                bars = [
+                    (int(t), float(c))
+                    for t, c in zip(timestamps, closes)
+                    if t is not None and c is not None and float(c) > 0
+                ]
+                if len(bars) >= 2 and price > 0:
+                    ex_tz = dt.timezone(dt.timedelta(seconds=gmtoffset))
+                    last_bar_date = dt.datetime.fromtimestamp(bars[-1][0], ex_tz).date()
+                    mkt_date = dt.datetime.fromtimestamp(mkt_time, ex_tz).date() if mkt_time > 0 else last_bar_date
+                    prev = bars[-2][1] if last_bar_date >= mkt_date else bars[-1][1]
+            else:
+                valid_closes = [float(c) for c in closes if c is not None and float(c) > 0]
+                if len(valid_closes) >= 2 and price > 0:
+                    prev = valid_closes[-2] if abs(price - valid_closes[-1]) / price < 0.002 else valid_closes[-1]
+            return price, prev
+    except Exception:
+        return 0.0, 0.0
+
+
+async def fetch_all_stock_pages(now: dt.datetime | None = None) -> list[dict[str, Any]]:
+    cur_user = _as_user_tz(now)
+    cfg = load_stocks_config()
+    pages_cfg = [dict(p) for p in cfg["pages"]]
+    use_us_page = is_us_market_or_tw_premarket(cur_user) and isinstance(cfg.get("us_night_page"), dict)
+    if use_us_page:
+        us_page = dict(cfg["us_night_page"])
+        pages_cfg = [us_page if p.get("p") == 3 else p for p in pages_cfg]
+
+    channels = [item["twse"] for page in pages_cfg for item in page["items"] if item.get("twse")]
+
+    async with aiohttp.ClientSession() as session:
+        twse_map = await fetch_twse_mis(session, channels)
+        yf_tasks = {}
+        for page in pages_cfg:
+            for item in page["items"]:
+                tw_key = item.get("twse", "")
+                tw = twse_map.get(tw_key, (0.0, 0.0, "")) if tw_key else (0.0, 0.0, "")
+                if tw[0] <= 0 or tw[1] <= 0:
+                    yf_tasks[item["code"]] = asyncio.create_task(fetch_yahoo_chart(session, item["yf"]))
+        yf_results = {k: await t for k, t in yf_tasks.items()}
+
+    now_hm = cur_user.strftime("%H:%M")
+    is_en = active_locale() == "en-US"
+    en_titles = {
+        "大盤與核心指數": "Market & Core Indices",
+        "大型權值與金融股": "Large-Cap & Financials",
+        "全球焦點代表": "Global Tech Leaders",
+        "美股與即時匯率": "US Market & Live FX",
+    }
+    en_notes = {
+        "台灣與美股主要指數基準": "TW & US Benchmark Indices",
+        "代表性成分股與金融基準": "Leading TW Equities & Financials",
+        "追蹤全球大型科技指標": "Global Mega-Cap Tech",
+        "美東開盤與台股盤前動態監控": "NYSE/Nasdaq & Pre-Market FX",
+    }
+    en_names = {
+        "加權指數": "TAIEX",
+        "元大台灣50": "Yuanta TW50",
+        "標普500指數": "S&P 500",
+        "那斯達克100": "Nasdaq 100",
+        "台積電": "TSMC",
+        "鴻海": "Foxconn",
+        "聯發科": "MediaTek",
+        "富邦金": "Fubon Fin",
+        "輝達 AI": "NVIDIA",
+        "蘋果": "Apple",
+        "微軟": "Microsoft",
+        "特斯拉": "Tesla",
+        "美元兌台幣": "USD/TWD",
+        "台積電ADR": "TSMC ADR",
+        "元大高股息": "Yuanta High Div",
+        "費城半導體": "PHLX Semi",
+    }
+    built_pages: list[dict[str, Any]] = []
+    for page in pages_cfg:
+        rows: list[list[str]] = []
+        is_us_slot = use_us_page and page.get("p") == 3
+        for item in page["items"]:
+            code = item["code"]
+            is_idx = code == "TWII"
+            is_fx = "/" in code or item.get("yf", "").endswith("=X")
+            tw_key = item.get("twse", "")
+            price, prev, _ = twse_map.get(tw_key, (0.0, 0.0, "")) if tw_key else (0.0, 0.0, "")
+            if price <= 0 or prev <= 0:
+                yp, yprev = yf_results.get(code, (0.0, 0.0))
+                if yp > 0:
+                    price = yp
+                if yprev > 0:
+                    prev = yprev
+            price_str = format_price(price, is_index=is_idx, is_fx=is_fx) if price > 0 else "--"
+            wait_lbl = "After Hours" if is_en else "盤後待更新"
+            chg_str = format_pct(price, prev) if (price > 0 and prev > 0) else wait_lbl
+            disp_name = en_names.get(item["name"], item["name"]) if is_en else item["name"]
+            rows.append([code, disp_name, price_str, chg_str])
+        src_tag = "US/FX" if is_us_slot else "TWSE/YF"
+        raw_title = page["title"]
+        raw_note = page["note"]
+        built_pages.append(
+            {
+                "t": "stock_page",
+                "p": page["p"],
+                "title": en_titles.get(raw_title, raw_title) if is_en else raw_title,
+                "note": en_notes.get(raw_note, raw_note) if is_en else raw_note,
+                "ts": f"{now_hm} {src_tag}",
+                "items": rows,
+            }
+        )
+    return built_pages
+
+
+def build_time_packet(now: dt.datetime | None = None) -> dict[str, Any]:
+    tz_name, _ = active_tz_info()
+    loc_code = active_locale()
+    cur = _as_user_tz(now)
+    off_sec = int(round((cur.utcoffset() or dt.timedelta(0)).total_seconds()))
+    # ota_0 expects 0=Sunday .. 6=Saturday, plus exact UTC epoch, POSIX TZ & locale for Tri-Boot sync
+    wday_sun0 = (cur.weekday() + 1) % 7
+    return {
+        "t": "time",
+        "epoch": int(cur.timestamp()),
+        "tz": iana_to_posix_tz(tz_name, cur),
+        "tz_name": tz_name,
+        "tz_offset_min": off_sec // 60,
+        "lang": loc_code,
+        "y": cur.year,
+        "m": cur.month,
+        "d": cur.day,
+        "H": cur.hour,
+        "M": cur.minute,
+        "S": cur.second,
+        "w": wday_sun0,
+    }
+
+
+def load_notice_packet(title: str | None = None, body: str | None = None) -> dict[str, Any]:
+    now_hm = now_local().strftime("%m/%d %H:%M")
+    is_en = active_locale() == "en-US"
+    _, tz_obj = active_tz_info()
+    default_hdr = "Pi Notice" if is_en else "樹莓派通知"
+    latest_hdr = "Latest Notice" if is_en else "最新通知"
+    if title or body:
+        return {"t": "notice", "title": (title or default_hdr)[:40], "ts": now_hm, "body": (body or "")[:280]}
+    if NOTICE_FILE.exists():
+        txt = NOTICE_FILE.read_text(encoding="utf-8").strip()
+        if txt:
+            if txt.startswith("{"):
+                try:
+                    data = json.loads(txt)
+                    t_val = str(data.get("title") or latest_hdr).strip()[:40]
+                    ts_val = str(data.get("ts") or now_hm).strip()[:20]
+                    b_val = str(data.get("body") or "").strip()[:280]
+                    if t_val or b_val:
+                        return {"t": "notice", "title": t_val or latest_hdr, "ts": ts_val, "body": b_val or t_val}
+                except Exception:
+                    pass
+            lines = txt.splitlines()
+            ts_val = dt.datetime.fromtimestamp(NOTICE_FILE.stat().st_mtime, tz_obj).strftime("%m/%d %H:%M")
+            return {
+                "t": "notice",
+                "title": lines[0][:40],
+                "ts": ts_val,
+                "body": "\n".join(lines[1:])[:280] if len(lines) > 1 else lines[0][:280],
+            }
+    if is_en:
+        return {
+            "t": "notice",
+            "title": "System Standby",
+            "ts": now_hm,
+            "body": "Wi-Fi off for battery saving; clock & TW/US quotes synced via Raspberry Pi BLE.",
+        }
+    return {
+        "t": "notice",
+        "title": "系統整合待命",
+        "ts": now_hm,
+        "body": "Wi-Fi 已關閉省電；台美股分頁與時間已由樹莓派 BLE 同步。",
+    }
+
+
+def _atomic_write_text(path: Path, text: str) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_suffix(path.suffix + ".tmp")
+    tmp.write_text(text, encoding="utf-8")
+    tmp.replace(path)
+
+
+def save_notice_packet(title: str, body: str) -> dict[str, Any]:
+    now_hm = now_local().strftime("%m/%d %H:%M")
+    clean_title = (title or "Home Assistant 通知").strip()[:40]
+    clean_body = (body or clean_title).strip()[:280]
+    pkt = {"t": "notice", "title": clean_title, "ts": now_hm, "body": clean_body}
+    if NOTICE_FILE.suffix.lower() == ".json":
+        _atomic_write_text(NOTICE_FILE, json.dumps(pkt, ensure_ascii=False, indent=2))
+    else:
+        _atomic_write_text(NOTICE_FILE, f"{clean_title}\n{clean_body}\n")
+    return pkt
+
+
+def read_control_state() -> dict[str, Any]:
+    base = {
+        "target_page": 0,
+        "target_page_seq": 0,
+        "stocks_rev": 0,
+        "prefs_rev": 0,
+        "locale": USER_LOCALE,
+        "timezone": USER_TZ_NAME,
+        "updated_at": "",
+    }
+    if CONTROL_FILE.exists():
+        try:
+            loaded = json.loads(CONTROL_FILE.read_text(encoding="utf-8"))
+            if isinstance(loaded, dict):
+                base.update(loaded)
+        except Exception:
+            pass
+    return base
+
+
+def write_control_state(patch: dict[str, Any]) -> dict[str, Any]:
+    cur = read_control_state()
+    cur.update(patch)
+    cur["updated_at"] = now_local().isoformat(timespec="seconds")
+    _atomic_write_text(CONTROL_FILE, json.dumps(cur, ensure_ascii=False, indent=2))
+    return cur
+
+
+def bump_control_stocks_rev() -> dict[str, Any]:
+    cur = read_control_state()
+    return write_control_state({"stocks_rev": int(cur.get("stocks_rev", 0)) + 1})
+
+
+def load_stocks_config() -> dict[str, Any]:
+    if STOCKS_CONFIG.is_file():
+        return json.loads(STOCKS_CONFIG.read_text(encoding="utf-8"))
+    if STOCKS_EXAMPLE_CONFIG.is_file():
+        return json.loads(STOCKS_EXAMPLE_CONFIG.read_text(encoding="utf-8"))
+    raise FileNotFoundError(f"Missing both {STOCKS_CONFIG} and {STOCKS_EXAMPLE_CONFIG}")
+
+
+def save_stocks_config(cfg: dict[str, Any]) -> None:
+    _atomic_write_text(STOCKS_CONFIG, json.dumps(cfg, ensure_ascii=False, indent=2) + "\n")
+
+
+async def resolve_stock_spec(code: str, name: str = "", market: str = "auto") -> dict[str, str]:
+    """Resolve ticker code into {code, name, twse, yf}, checking local presets then TWSE/Yahoo."""
+    clean_code = code.strip().upper()
+    clean_name = name.strip()
+    if not clean_code:
+        raise ValueError("stock code cannot be empty")
+
+    cfg = load_stocks_config()
+    candidates: list[dict[str, Any]] = []
+    for p in cfg.get("pages", []):
+        candidates.extend(p.get("items", []))
+    if isinstance(cfg.get("us_night_page"), dict):
+        candidates.extend(cfg["us_night_page"].get("items", []))
+    candidates.extend(cfg.get("alternatives", []))
+
+    for item in candidates:
+        if str(item.get("code", "")).upper() == clean_code:
+            return {
+                "code": str(item["code"]),
+                "name": clean_name or str(item.get("name") or clean_code),
+                "twse": str(item.get("twse") or ""),
+                "yf": str(item.get("yf") or clean_code),
+            }
+
+    if clean_code == "USD/TWD":
+        return {"code": "USD/TWD", "name": clean_name or "美元兌台幣", "twse": "", "yf": "TWD=X"}
+
+    is_tw = market in ("tse", "otc") or (clean_code[0].isdigit() and 4 <= len(clean_code) <= 6)
+    if is_tw:
+        probes = [f"{market}_{clean_code}.tw"] if market in ("tse", "otc") else [f"tse_{clean_code}.tw", f"otc_{clean_code}.tw"]
+        async with aiohttp.ClientSession() as session:
+            tw_res = await fetch_twse_mis(session, probes)
+            for ch in probes:
+                price, prev, tw_name = tw_res.get(ch, (0.0, 0.0, ""))
+                if tw_name or price > 0 or prev > 0:
+                    yf_sfx = ".TWO" if ch.startswith("otc_") else ".TW"
+                    return {
+                        "code": clean_code,
+                        "name": clean_name or tw_name or clean_code,
+                        "twse": ch,
+                        "yf": f"{clean_code}{yf_sfx}",
+                    }
+        prefix = "otc" if market == "otc" else "tse"
+        yf_sfx = ".TWO" if prefix == "otc" else ".TW"
+        return {"code": clean_code, "name": clean_name or clean_code, "twse": f"{prefix}_{clean_code}.tw", "yf": f"{clean_code}{yf_sfx}"}
+
+    return {"code": clean_code, "name": clean_name or clean_code, "twse": "", "yf": clean_code}
+
+
+async def update_stock_slot(
+    page_num: int, slot_num: int, code: str, name: str = "", market: str = "auto"
+) -> dict[str, Any]:
+    if page_num not in (1, 2, 3):
+        raise ValueError("page must be 1..3")
+    if slot_num not in (1, 2, 3, 4):
+        raise ValueError("slot must be 1..4")
+
+    spec = await resolve_stock_spec(code, name=name, market=market)
+    cfg = load_stocks_config()
+    target_page = next((p for p in cfg.get("pages", []) if int(p.get("p", 0)) == page_num), None)
+    if target_page is None or len(target_page.get("items", [])) < slot_num:
+        raise ValueError(f"page {page_num} slot {slot_num} not found in stocks.json")
+
+    target_page["items"][slot_num - 1] = spec
+    save_stocks_config(cfg)
+    ctrl = bump_control_stocks_rev()
+    snap = await get_sync_snapshot(force=True)
+    return {"ok": True, "updated": spec, "page": page_num, "slot": slot_num, "control": ctrl, "snapshot": snap}
+
+
+def write_sync_cache(pages: list[dict[str, Any]], fetched_at: dt.datetime | None = None) -> None:
+    ts = _as_user_tz(fetched_at)
+    tz_name, _ = active_tz_info()
+    payload = {
+        "fetched_at": ts.isoformat(),
+        "locale": active_locale(),
+        "timezone": tz_name,
+        "in_market": is_tw_market_hours(ts),
+        "us_session": is_us_market_or_tw_premarket(ts),
+        "pages": pages,
+    }
+    tmp = SYNC_CACHE_FILE.with_suffix(".tmp")
+    SYNC_CACHE_FILE.parent.mkdir(parents=True, exist_ok=True)
+    tmp.write_text(json.dumps(payload, ensure_ascii=False), encoding="utf-8")
+    tmp.replace(SYNC_CACHE_FILE)
+
+
+def read_sync_cache() -> tuple[dt.datetime | None, list[dict[str, Any]] | None, bool | None]:
+    if not SYNC_CACHE_FILE.exists():
+        return None, None, None
+    try:
+        data = json.loads(SYNC_CACHE_FILE.read_text(encoding="utf-8"))
+        if data.get("locale") and data.get("locale") != active_locale():
+            return None, None, None
+        tz_name, tz_obj = active_tz_info()
+        if data.get("timezone") and data.get("timezone") != tz_name:
+            return None, None, None
+        fetched_at = dt.datetime.fromisoformat(data["fetched_at"])
+        if fetched_at.tzinfo is None:
+            fetched_at = fetched_at.replace(tzinfo=tz_obj)
+        pages = data.get("pages")
+        us_session = data.get("us_session")
+        if isinstance(pages, list) and len(pages) == 3:
+            return fetched_at, pages, us_session if isinstance(us_session, bool) else None
+    except Exception:
+        pass
+    return None, None, None
+
+
+def is_cache_fresh(
+    fetched_at: dt.datetime | None, now: dt.datetime, cached_us_session: bool | None = None
+) -> bool:
+    if fetched_at is None:
+        return False
+    cur_tw = _as_taipei(now)
+    f_tw = _as_taipei(fetched_at)
+    cur_us = is_us_market_or_tw_premarket(cur_tw)
+    if cached_us_session is not None and cached_us_session != cur_us:
+        return False
+    age = (cur_tw - f_tw).total_seconds()
+    if is_tw_market_hours(cur_tw):
+        return age < 180
+    if cur_us:
+        return age < 300
+    # Weekday post-close in Taipei: require at least one post-13:38 fetch covering final 13:35 settlement
+    if cur_tw.weekday() < 5 and cur_tw.time() >= dt.time(13, 38):
+        return f_tw.date() == cur_tw.date() and f_tw.time() >= dt.time(13, 38)
+    return age < 86400
+
+
+async def get_sync_snapshot(force: bool = False) -> dict[str, Any]:
+    now = now_local()
+    tz_name, _ = active_tz_info()
+    loc_code = active_locale()
+    fetched_at, pages, cached_us = read_sync_cache()
+    if force or pages is None or not is_cache_fresh(fetched_at, now, cached_us):
+        pages = await fetch_all_stock_pages(now)
+        write_sync_cache(pages, now)
+        fetched_at = now
+    return {
+        "ok": True,
+        "locale": loc_code,
+        "timezone": tz_name,
+        "in_market": is_tw_market_hours(now),
+        "us_session": is_us_market_or_tw_premarket(now),
+        "close_freeze": is_tw_close_freeze_window(now),
+        "cached_at": _as_user_tz(fetched_at).isoformat() if fetched_at else now.isoformat(),
+        "time": build_time_packet(now),
+        "pages": pages,
+        "notice": load_notice_packet(),
+    }
+
+
+async def get_ha_state(force: bool = False) -> dict[str, Any]:
+    snap = await get_sync_snapshot(force=force)
+    cfg = load_stocks_config()
+    ctrl = read_control_state()
+    return {
+        "ok": True,
+        "locale": snap["locale"],
+        "timezone": snap["timezone"],
+        "cached_at": snap["cached_at"],
+        "in_market": snap["in_market"],
+        "us_session": snap["us_session"],
+        "close_freeze": snap["close_freeze"],
+        "pages": snap["pages"],
+        "notice": snap["notice"],
+        "control": ctrl,
+        "stocks_config": cfg.get("pages", []),
+        "alternatives": cfg.get("alternatives", []),
+    }

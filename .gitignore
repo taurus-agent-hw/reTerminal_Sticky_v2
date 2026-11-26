@@ -1,0 +1,34 @@
+# Secrets & user-specific configs (keep *.example templates tracked)
+secrets.yaml
+**/secrets.yaml
+sticky_wifi_secrets.h
+**/sticky_wifi_secrets.h
+firmware/ota_2_config/
+config/stocks.json
+.env
+pi_services/.env
+
+# Runtime state, caches & keys
+sticky_control_state.json
+pi_services/sticky_control_state.json
+pi_services/reading_notes/
+sticky_notice.txt
+sticky_notice_latest.json
+sticky_sync_cache.json
+*.key
+*.pem
+
+# Extracted large OTF/TTF binaries & build outputs
+firmware/ota_1_voice/fonts/*.otf
+firmware/ota_1_voice/fonts/*.ttf
+__pycache__/
+*.py[cod]
+.venv/
+.pio-venv/
+.pio/
+.esphome/
+build/
+repos/
+backups/
+*.zip
+.DS_Store

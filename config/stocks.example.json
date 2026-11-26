@@ -1,0 +1,52 @@
+{
+  "pages": [
+    {
+      "p": 1,
+      "title": "大盤與核心指數",
+      "note": "台灣與美股主要指數基準",
+      "items": [
+        {"code": "TWII", "name": "加權指數", "twse": "tse_t00.tw", "yf": "^TWII"},
+        {"code": "0050", "name": "元大台灣50", "twse": "tse_0050.tw", "yf": "0050.TW"},
+        {"code": "SPY", "name": "標普500指數", "twse": "", "yf": "SPY"},
+        {"code": "QQQ", "name": "那斯達克100", "twse": "", "yf": "QQQ"}
+      ]
+    },
+    {
+      "p": 2,
+      "title": "大型權值與金融股",
+      "note": "代表性成分股與金融基準",
+      "items": [
+        {"code": "2330", "name": "台積電", "twse": "tse_2330.tw", "yf": "2330.TW"},
+        {"code": "2317", "name": "鴻海", "twse": "tse_2317.tw", "yf": "2317.TW"},
+        {"code": "2454", "name": "聯發科", "twse": "tse_2454.tw", "yf": "2454.TW"},
+        {"code": "2881", "name": "富邦金", "twse": "tse_2881.tw", "yf": "2881.TW"}
+      ]
+    },
+    {
+      "p": 3,
+      "title": "全球焦點代表",
+      "note": "追蹤全球大型科技指標",
+      "items": [
+        {"code": "NVDA", "name": "輝達 AI", "twse": "", "yf": "NVDA"},
+        {"code": "AAPL", "name": "蘋果", "twse": "", "yf": "AAPL"},
+        {"code": "MSFT", "name": "微軟", "twse": "", "yf": "MSFT"},
+        {"code": "TSLA", "name": "特斯拉", "twse": "", "yf": "TSLA"}
+      ]
+    }
+  ],
+  "us_night_page": {
+    "p": 3,
+    "title": "美股與即時匯率",
+    "note": "美東開盤與台股盤前動態監控",
+    "items": [
+      {"code": "NVDA", "name": "輝達 AI", "twse": "", "yf": "NVDA"},
+      {"code": "USD/TWD", "name": "美元兌台幣", "twse": "", "yf": "TWD=X"},
+      {"code": "TSM", "name": "台積電ADR", "twse": "", "yf": "TSM"},
+      {"code": "QQQ", "name": "那斯達克100", "twse": "", "yf": "QQQ"}
+    ]
+  },
+  "alternatives": [
+    {"code": "0056", "name": "元大高股息", "twse": "tse_0056.tw", "yf": "0056.TW"},
+    {"code": "SOXX", "name": "費城半導體", "twse": "", "yf": "SOXX"}
+  ]
+}

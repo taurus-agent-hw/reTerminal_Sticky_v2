@@ -1,0 +1,13 @@
+diff --git a/libs/hardware/InputManager/include/InputManager.h b/libs/hardware/InputManager/include/InputManager.h
+index 5bd8743..1505946 100644
+--- a/libs/hardware/InputManager/include/InputManager.h
++++ b/libs/hardware/InputManager/include/InputManager.h
+@@ -538,7 +538,7 @@ class InputManager {
+   static constexpr int ADC_NO_BUTTON = 3900;
+   static constexpr unsigned long DEBOUNCE_DELAY = 5;
+   static constexpr unsigned long CONFIRM_BACK_HOLD_MS = 650;
+-  static constexpr unsigned long CONFIRM_POWER_HOLD_MS = 400;
++  static constexpr unsigned long CONFIRM_POWER_HOLD_MS = 600;
+   static constexpr unsigned long TWO_BUTTON_HOLD_MS = 650;
+ 
+   // Touch timing / protocol constants (ported from the Murphy M3 CHSC6x

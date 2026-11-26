@@ -1,0 +1,16 @@
+# Template systemd user unit — deploy via envsubst < sticky-notes-webhook.service > ~/.config/systemd/user/sticky-notes-webhook.service
+[Unit]
+Description=reTerminal Sticky AI Reading Notes Webhook & Burst Sync Server
+After=network-online.target docker.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+EnvironmentFile=${STICKY_HOME_DIR}/pi_services/.env
+WorkingDirectory=${STICKY_HOME_DIR}/pi_services
+ExecStart=${STICKY_HOME_DIR}/.venv/bin/python -u ${STICKY_HOME_DIR}/pi_services/sticky_notes_webhook.py
+Restart=always
+RestartSec=3
+
+[Install]
+WantedBy=default.target

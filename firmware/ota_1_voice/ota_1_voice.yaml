@@ -1,0 +1,1589 @@
+substitutions:
+  device_name: reterminal-sticky
+  friendly_name: "reTerminal Sticky"
+  timezone: "Asia/Taipei"
+  default_locale: "zh-TW"
+  weather_entity: weather.home
+  tts_pause_media_player: ""
+  tts_mirror_text_entity: ""
+  dev_0_entity: light.living_room_main
+  dev_0_label: "客廳燈"
+  dev_0_label_en: "Living Light"
+  dev_0_icon: "[燈]"
+  dev_0_icon_en: "[LGT]"
+  dev_0_action: light.toggle
+  dev_1_entity: light.dining_room_main
+  dev_1_label: "餐廳燈"
+  dev_1_label_en: "Dining Light"
+  dev_1_icon: "[燈]"
+  dev_1_icon_en: "[LGT]"
+  dev_1_action: light.toggle
+  dev_2_entity: light.bedroom_lamp
+  dev_2_label: "臥室燈"
+  dev_2_label_en: "Bedroom Lamp"
+  dev_2_icon: "[燈]"
+  dev_2_icon_en: "[LGT]"
+  dev_2_action: light.toggle
+  dev_3_entity: light.study_desk
+  dev_3_label: "書房燈"
+  dev_3_label_en: "Study Desk"
+  dev_3_icon: "[燈]"
+  dev_3_icon_en: "[LGT]"
+  dev_3_action: light.toggle
+  dev_4_entity: fan.living_room_fan
+  dev_4_label: "循環扇"
+  dev_4_label_en: "Circ. Fan"
+  dev_4_icon: "[扇]"
+  dev_4_icon_en: "[FAN]"
+  dev_4_action: fan.toggle
+  dev_5_entity: media_player.living_room_speaker
+  dev_5_label: "音響"
+  dev_5_label_en: "Speaker"
+  dev_5_icon: "[響]"
+  dev_5_icon_en: "[SPK]"
+  dev_5_action: media_player.media_play_pause
+
+esphome:
+  name: ${device_name}
+  friendly_name: ${friendly_name}
+  includes:
+    - ../common/usb_jtag_release.h
+    - ../common/sticky_board.h
+    - ../common/sticky_i18n.h
+    - ../common/sticky_time.h
+    - ../common/sticky_utf8.h
+    - ../common/sticky_multiboot.h
+  platformio_options:
+    board_build.arduino.memory_type: dio_opi
+  on_boot:
+    - priority: 800
+      then:
+        - lambda: |-
+            analogReadResolution(12);
+            sticky_i18n::bootInitLocale("${default_locale}");
+            sticky_time::bootInitTimezone("${timezone}");
+            sticky_multiboot::checkBootRecovery();
+            const auto& tr = sticky_i18n::trBundle();
+            if (sticky_multiboot::consumeBootIntent() == sticky_multiboot::BootIntent::PttFastStart) {
+              id(fast_ptt_pending) = true;
+              id(fast_ptt_boot_ms) = millis();
+              id(va_status) = tr.msg_fast_ptt_conn;
+            } else {
+              id(va_status) = tr.msg_va_standby;
+            }
+            pinMode(sticky_board::kPinBtnOk, INPUT_PULLUP);
+            if (digitalRead(sticky_board::kPinBtnOk) == LOW) {
+              id(ok_ignore_release) = true;
+            }
+            // Strict SPI2 SD isolation: ota_1 NEVER mounts SD card (GPIO10=LOW, GPIO8=HIGH)
+            gpio_reset_pin(static_cast<gpio_num_t>(sticky_board::kPinSdPwrEn));
+            gpio_set_direction(static_cast<gpio_num_t>(sticky_board::kPinSdPwrEn), GPIO_MODE_OUTPUT);
+            gpio_set_level(static_cast<gpio_num_t>(sticky_board::kPinSdPwrEn), 0);
+            sticky_board::deselectSpiSlaves();
+            release_usb_jtag_pins();
+            // TPS22916 PDM mic clean power-cycle (prevents post-sleep mute mic)
+            gpio_reset_pin(static_cast<gpio_num_t>(sticky_board::kPinPdmEn));
+            gpio_set_direction(static_cast<gpio_num_t>(sticky_board::kPinPdmEn), GPIO_MODE_OUTPUT);
+            gpio_set_level(static_cast<gpio_num_t>(sticky_board::kPinPdmEn), 0);
+            delay(150);
+    - priority: 600
+      then:
+        - output.turn_on: pwr_hold
+        - output.turn_on: pwr_lock
+        - output.turn_on: charge_enable
+        - switch.turn_on: touch_power_enable
+        - pcf8563.read_time:
+        - output.turn_off: bsp_sd_enable
+        - output.turn_on: mic_power_enable
+        - lambda: |-
+            sticky_i18n::bootInitLocale("${default_locale}");
+            sticky_time::bootInitTimezone("${timezone}");
+            if (esp_sleep_get_wakeup_cause() == ESP_SLEEP_WAKEUP_EXT1) {
+              id(woke_by_button) = true;
+            }
+    - priority: -100
+      then:
+        - lambda: |-
+            id(last_activity_ms) = millis();
+        - if:
+            condition:
+              lambda: 'return !id(fast_ptt_pending);'
+            then:
+              - component.update: epaper_display
+
+esp32:
+  board: esp32-s3-devkitc-1
+  variant: ESP32S3
+  flash_size: 32MB
+  flash_mode: dio
+  partitions: ../../config/partitions.csv
+  framework:
+    type: arduino
+    advanced:
+      enable_idf_experimental_features: true
+
+psram:
+  mode: octal
+  speed: 80MHz
+
+logger:
+  hardware_uart: UART0
+  level: INFO
+
+font:
+  - file: "fonts/NotoSansTC-Regular.otf"
+    id: font_small
+    size: 18
+    glyphs: !include tc_glyphs.yaml
+  - file: "fonts/NotoSansTC-Regular.otf"
+    id: font_medium
+    size: 24
+    glyphs: !include tc_glyphs.yaml
+  - file: "fonts/NotoSansTC-Regular.otf"
+    id: font_large
+    size: 36
+    glyphs:
+      - "0123456789:.-/ []ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz語音對話切換系統電子書看板副屏深度休眠錄製聆聽中正在至家控制設備狀態頁釘選保持配網熱點開啟關閉繁燈扇響待機喚醒低量供充成功失敗連重離線新冷氣門窗簾視插座風除濕掃人車庫鎖"
+  - file: "fonts/NotoSansTC-Regular.otf"
+    id: font_xl
+    size: 64
+    glyphs:
+      - "0123456789:.- AMPapm"
+
+spi:
+  clk_pin: GPIO13
+  mosi_pin: GPIO14
+  miso_pin: GPIO12
+
+i2c:
+  - id: i2c_sensor
+    scl: GPIO0
+    sda: GPIO1
+    frequency: 400kHz
+
+  - id: i2c_touch
+    scl: GPIO2
+    sda: GPIO3
+    frequency: 100kHz
+
+output:
+  - platform: gpio
+    pin: GPIO45
+    id: pwr_hold
+  - platform: gpio
+    pin: GPIO46
+    id: pwr_lock
+  - platform: gpio
+    pin: GPIO38
+    id: mic_power_enable
+  - platform: ledc
+    pin: GPIO48
+    id: buzzer_pwm
+    frequency: 1000Hz
+  - platform: gpio
+    pin:
+      number: GPIO39
+      inverted: true
+    id: charge_enable
+  - platform: gpio
+    pin: GPIO10
+    id: bsp_sd_enable
+
+switch:
+  - platform: gpio
+    pin: GPIO42
+    id: touch_power_enable
+    internal: true
+    restore_mode: ALWAYS_ON
+    setup_priority: 1100
+
+light:
+  - platform: monochromatic
+    output: buzzer_pwm
+    name: "Buzzer"
+    id: buzzer
+    default_transition_length: 0s
+
+time:
+  - platform: pcf8563
+    i2c_id: i2c_sensor
+    id: rtc_time
+    address: 0x51
+    update_interval: never
+    timezone: ${timezone}
+  - platform: homeassistant
+    timezone: ${timezone}
+    on_time_sync:
+      then:
+        - pcf8563.write_time:
+        - lambda: |-
+            sticky_i18n::bootInitLocale("${default_locale}");
+            sticky_time::bootInitTimezone("${timezone}");
+
+sensor:
+  - platform: wifi_signal
+    id: wifi_rssi
+    name: "WiFi Signal"
+    update_interval: 30s
+
+  - platform: sht4x
+    i2c_id: i2c_sensor
+    address: 0x44
+    temperature:
+      name: "Temperature"
+      id: temp_sensor
+    humidity:
+      name: "Relative Humidity"
+      id: hum_sensor
+    update_interval: 60s
+
+  - platform: homeassistant
+    id: ha_out_temp
+    entity_id: ${weather_entity}
+    attribute: temperature
+
+  # BQ27220 Fuel Gauge (I2C @0x55)
+  - platform: template
+    id: battery_level
+    name: "Battery Level"
+    unit_of_measurement: "%"
+    device_class: battery
+    state_class: measurement
+    accuracy_decimals: 0
+    update_interval: 30s
+    lambda: |-
+      uint8_t reg = 0x2C;
+      uint8_t raw[2] = {0, 0};
+      if (id(i2c_sensor).write_readv(0x55, &reg, 1, raw, 2) != esphome::i2c::ERROR_OK) return NAN;
+      return static_cast<float>(static_cast<uint16_t>(raw[0]) | (static_cast<uint16_t>(raw[1]) << 8));
+
+  - platform: template
+    id: battery_voltage
+    name: "Battery Voltage"
+    unit_of_measurement: "mV"
+    device_class: voltage
+    state_class: measurement
+    accuracy_decimals: 0
+    update_interval: 30s
+    lambda: |-
+      uint8_t reg = 0x08;
+      uint8_t raw[2] = {0, 0};
+      if (id(i2c_sensor).write_readv(0x55, &reg, 1, raw, 2) != esphome::i2c::ERROR_OK) return NAN;
+      return static_cast<float>(static_cast<uint16_t>(raw[0]) | (static_cast<uint16_t>(raw[1]) << 8));
+
+  - platform: template
+    id: battery_current
+    name: "Battery Current"
+    unit_of_measurement: "mA"
+    device_class: current
+    state_class: measurement
+    accuracy_decimals: 0
+    update_interval: 30s
+    lambda: |-
+      uint8_t reg = 0x0C;
+      uint8_t raw[2] = {0, 0};
+      if (id(i2c_sensor).write_readv(0x55, &reg, 1, raw, 2) != esphome::i2c::ERROR_OK) return NAN;
+      uint16_t rv = static_cast<uint16_t>(raw[0]) | (static_cast<uint16_t>(raw[1]) << 8);
+      return static_cast<float>(static_cast<int16_t>(rv));
+
+text_sensor:
+  - platform: wifi_info
+    ssid:
+      id: wifi_ssid_info
+      name: "Connected SSID"
+    ip_address:
+      id: wifi_ip_info
+      name: "IP Address"
+  - platform: template
+    name: "Timers Ledger"
+    update_interval: 60s
+    lambda: |-
+      std::string s = id(timers_state);
+      if (s.size() > 250) s.resize(250);
+      return s;
+
+  # Home device states from HA (for page 1 - home control; customize entities via substitutions above)
+  - platform: homeassistant
+    id: ha_dev_0
+    entity_id: ${dev_0_entity}
+    attribute: ""
+    name: "Control Slot 0"
+    on_value:
+      - script.execute: home_state_repaint
+  - platform: homeassistant
+    id: ha_dev_1
+    entity_id: ${dev_1_entity}
+    attribute: ""
+    name: "Control Slot 1"
+    on_value:
+      - script.execute: home_state_repaint
+  - platform: homeassistant
+    id: ha_dev_2
+    entity_id: ${dev_2_entity}
+    attribute: ""
+    name: "Control Slot 2"
+    on_value:
+      - script.execute: home_state_repaint
+  - platform: homeassistant
+    id: ha_dev_3
+    entity_id: ${dev_3_entity}
+    attribute: ""
+    name: "Control Slot 3"
+    on_value:
+      - script.execute: home_state_repaint
+  - platform: homeassistant
+    id: ha_dev_4
+    entity_id: ${dev_4_entity}
+    attribute: ""
+    name: "Control Slot 4"
+    on_value:
+      - script.execute: home_state_repaint
+  - platform: homeassistant
+    id: ha_dev_5
+    entity_id: ${dev_5_entity}
+    attribute: ""
+    name: "Control Slot 5"
+    on_value:
+      - script.execute: home_state_repaint
+  - platform: homeassistant
+    id: ha_weather_state
+    entity_id: ${weather_entity}
+    attribute: ""
+    name: "Weather State"
+
+wifi:
+  id: wifi_client
+  power_save_mode: none
+  enable_btm: false
+  enable_rrm: false
+  networks:
+    - ssid: !secret wifi_ssid
+      password: !secret wifi_password
+      priority: 10
+    - ssid: !secret wifi_backup_ssid
+      password: !secret wifi_backup_password
+      priority: 5
+  on_connect:
+    - lambda: 'id(wifi_provisioned) = true;'
+  ap:
+    ssid: "reTerminal-Sticky"
+    password: !secret ota_password
+
+captive_portal:
+improv_serial:
+
+api:
+  encryption:
+    key: !secret api_encryption_key
+  actions:
+    - action: show_followup
+      variables:
+        message: string
+      then:
+        - lambda: |-
+            id(va_reply) = message;
+            if (id(va_query).empty()) id(va_query) = sticky_i18n::trBundle().lbl_voice_reply_default;
+            id(last_activity_ms) = millis();
+            id(reply_scroll) = 0;
+        - script.execute: followup_repaint
+  on_client_connected:
+    - if:
+        condition:
+          lambda: 'return id(fast_ptt_pending);'
+        then:
+          - lambda: |-
+              id(fast_ptt_pending) = false;
+              id(woke_by_button) = false;
+              id(last_activity_ms) = millis();
+          - if:
+              condition:
+                lambda: |-
+                  auto now = id(rtc_time).now();
+                  return !now.is_valid() || !sticky_board::isQuietHours(now.hour);
+              then:
+                - output.ledc.set_frequency:
+                    id: buzzer_pwm
+                    frequency: 1600Hz
+                - light.turn_on: { id: buzzer, brightness: 50% }
+                - delay: 40ms
+                - light.turn_off: buzzer
+                - delay: 45ms
+                - light.turn_on: { id: buzzer, brightness: 50% }
+                - delay: 40ms
+                - light.turn_off: buzzer
+                - output.ledc.set_frequency:
+                    id: buzzer_pwm
+                    frequency: 1000Hz
+          - voice_assistant.start:
+        else:
+          - if:
+              condition:
+                lambda: 'return id(woke_by_button);'
+              then:
+                - lambda: 'id(woke_by_button) = false;'
+                - script.execute:
+                    id: play_beep
+                    freq_hz: 1000
+                    dur_ms: 80
+                    duty: 0.50
+
+ota:
+  - platform: esphome
+    password: !secret ota_password
+
+i2s_audio:
+  i2s_lrclk_pin: GPIO19
+
+microphone:
+  - platform: i2s_audio
+    id: onboard_mic
+    adc_type: external
+    pdm: true
+    i2s_din_pin: GPIO20
+    channel: left
+    sample_rate: 16000
+    bits_per_sample: 16bit
+
+globals:
+  - id: va_query
+    type: std::string
+    restore_value: no
+    initial_value: '""'
+  - id: va_reply
+    type: std::string
+    restore_value: no
+    initial_value: '""'
+  - id: va_status
+    type: std::string
+    restore_value: no
+    initial_value: '""'
+  - id: timers_state
+    type: std::string
+    restore_value: no
+    initial_value: '""'
+  - id: menu_open
+    type: bool
+    restore_value: no
+    initial_value: 'false'
+  - id: menu_sel
+    type: int
+    restore_value: no
+    initial_value: '1'
+  - id: switching_target
+    type: int
+    restore_value: no
+    initial_value: '-1'
+  - id: transition_msg
+    type: std::string
+    restore_value: no
+    initial_value: '""'
+  - id: reply_scroll
+    type: int
+    restore_value: no
+    initial_value: '0'
+  - id: touch_start_x
+    type: int
+    restore_value: no
+    initial_value: '0'
+  - id: touch_start_y
+    type: int
+    restore_value: no
+    initial_value: '0'
+  - id: touch_last_x
+    type: int
+    restore_value: no
+    initial_value: '0'
+  - id: touch_last_y
+    type: int
+    restore_value: no
+    initial_value: '0'
+  - id: woke_by_button
+    type: bool
+    restore_value: no
+    initial_value: 'false'
+  - id: wifi_provisioned
+    type: bool
+    restore_value: no
+    initial_value: 'false'
+  - id: last_activity_ms
+    type: uint32_t
+    restore_value: no
+    initial_value: '0'
+  - id: last_paint_ms
+    type: uint32_t
+    restore_value: no
+    initial_value: '0'
+  - id: page_index
+    type: int
+    restore_value: no
+    initial_value: '0'
+  - id: stay_awake_local
+    type: bool
+    restore_value: no
+    initial_value: 'false'
+  - id: fast_ptt_pending
+    type: bool
+    restore_value: no
+    initial_value: 'false'
+  - id: fast_ptt_boot_ms
+    type: uint32_t
+    restore_value: no
+    initial_value: '0'
+  - id: ok_ignore_release
+    type: bool
+    restore_value: no
+    initial_value: 'false'
+  - id: ok_press_start_ms
+    type: uint32_t
+    restore_value: no
+    initial_value: '0'
+  - id: ok_hold_stage
+    type: int
+    restore_value: no
+    initial_value: '0'
+
+voice_assistant:
+  id: va
+  microphone: onboard_mic
+  use_wake_word: false
+  noise_suppression_level: 2
+  auto_gain: 31dBFS
+  volume_multiplier: 4.0
+  on_listening:
+    - lambda: |-
+        id(va_status) = sticky_i18n::trBundle().msg_va_listening;
+        id(last_activity_ms) = millis();
+    - component.update: epaper_display
+  on_stt_end:
+    - lambda: |-
+        id(va_query) = x;
+        id(va_status) = sticky_i18n::trBundle().msg_va_thinking;
+        id(va_reply) = "...";
+        id(reply_scroll) = 0;
+        id(last_activity_ms) = millis();
+    - component.update: epaper_display
+  on_tts_start:
+    - lambda: |-
+        id(va_reply) = x;
+        id(va_status) = sticky_i18n::trBundle().msg_va_done;
+        id(reply_scroll) = 0;
+        id(last_activity_ms) = millis();
+    - component.update: epaper_display
+    - if:
+        condition:
+          lambda: 'return !sticky_time::isPlaceholderOrEmpty("${tts_pause_media_player}");'
+        then:
+          - homeassistant.action:
+              action: media_player.media_pause
+              data:
+                entity_id: "${tts_pause_media_player}"
+          - delay: 150ms
+    - if:
+        condition:
+          lambda: 'return !sticky_time::isPlaceholderOrEmpty("${tts_mirror_text_entity}");'
+        then:
+          - homeassistant.action:
+              action: text.set_value
+              data:
+                entity_id: "${tts_mirror_text_entity}"
+                value: !lambda |-
+                  return sticky_utf8::stripMarkdownAndTruncate(x, 210);
+  on_end:
+    - lambda: |-
+        const auto& tr = sticky_i18n::trBundle();
+        if (id(va_status) == tr.msg_va_listening || id(va_status) == tr.msg_va_thinking) {
+          id(va_status) = tr.msg_va_standby;
+        }
+        id(last_activity_ms) = millis();
+    - component.update: epaper_display
+  on_error:
+    - lambda: |-
+        id(va_status) = std::string(sticky_i18n::trBundle().lbl_err_prefix) + code.c_str();
+        id(last_activity_ms) = millis();
+    - component.update: epaper_display
+  on_timer_started:
+    - lambda: |-
+        id(last_activity_ms) = millis();
+        std::string out, line;
+        std::string key = timer.id + std::string("|");
+        for (char ch : id(timers_state) + std::string("\n")) {
+          if (ch != '\n') { line += ch; continue; }
+          if (!line.empty() && line.rfind(key, 0) != 0) out += line + "\n";
+          line.clear();
+        }
+        auto ts = id(rtc_time).now().timestamp;
+        out += timer.id + "|" + (timer.name.empty() ? sticky_i18n::trBundle().lbl_timer_default : timer.name)
+             + "|" + std::to_string((long) ts + (long) timer.seconds_left) + "\n";
+        id(timers_state) = out;
+  on_timer_finished:
+    - lambda: |-
+        std::string out, line;
+        std::string key = timer.id + std::string("|");
+        for (char ch : id(timers_state) + std::string("\n")) {
+          if (ch != '\n') { line += ch; continue; }
+          if (!line.empty() && line.rfind(key, 0) != 0) out += line + "\n";
+          line.clear();
+        }
+        id(timers_state) = out;
+    - script.execute: timer_alarm
+  on_timer_cancelled:
+    - lambda: |-
+        std::string out, line;
+        std::string key = timer.id + std::string("|");
+        for (char ch : id(timers_state) + std::string("\n")) {
+          if (ch != '\n') { line += ch; continue; }
+          if (!line.empty() && line.rfind(key, 0) != 0) out += line + "\n";
+          line.clear();
+        }
+        id(timers_state) = out;
+
+deep_sleep:
+  id: sleeper
+  esp32_ext1_wakeup:
+    pins:
+      - number: GPIO4
+        mode: INPUT_PULLUP
+        allow_other_uses: true
+      - number: GPIO5
+        mode: INPUT_PULLUP
+        allow_other_uses: true
+      - number: GPIO6
+        mode: INPUT_PULLUP
+        allow_other_uses: true
+    mode: ANY_LOW
+
+binary_sensor:
+  - platform: template
+    id: stay_awake
+    name: "Stay Awake"
+    lambda: 'return id(stay_awake_local);'
+
+  - platform: template
+    id: usb_power
+    name: "USB Power"
+    lambda: |-
+      static uint32_t last_ms = 0;
+      static bool cached = sticky_board::isVbusAdcPresent();
+      if (millis() - last_ms >= 2000) {
+        last_ms = millis();
+        cached = sticky_board::isVbusAdcPresent();
+      }
+      return cached;
+
+  - platform: template
+    id: charging
+    lambda: |-
+      if (!isnan(id(battery_current).state) && id(battery_current).state >= -5.0f) return true;
+      return id(usb_power).state;
+
+  - platform: gpio
+    pin:
+      number: GPIO5
+      mode: INPUT_PULLUP
+      inverted: true
+      allow_other_uses: true
+    id: button_up
+    on_press:
+      then:
+        - lambda: 'id(last_activity_ms) = millis();'
+        - if:
+            condition:
+              lambda: 'return id(menu_open);'
+            then:
+              - lambda: 'id(menu_sel) = (id(menu_sel) + 3) % 4;'
+              - component.update: epaper_display
+            else:
+              - if:
+                  condition:
+                    lambda: 'return id(page_index) == 0 && !id(va).is_running() && !id(va_reply).empty() && id(reply_scroll) > 0 && (millis() - id(last_paint_ms)) > 900;'
+                  then:
+                    - lambda: |-
+                        id(last_paint_ms) = millis();
+                        id(reply_scroll) = std::max(0, id(reply_scroll) - 4);
+                    - component.update: epaper_display
+                  else:
+                    - if:
+                        condition:
+                          lambda: 'return (millis() - id(last_paint_ms)) > 900;'
+                        then:
+                          - lambda: |-
+                              id(last_paint_ms) = millis();
+                              id(page_index) = (id(page_index) + 2) % 3;
+                          - component.update: epaper_display
+
+  - platform: gpio
+    pin:
+      number: GPIO6
+      mode: INPUT_PULLUP
+      inverted: true
+      allow_other_uses: true
+    id: button_down
+    on_press:
+      then:
+        - lambda: 'id(last_activity_ms) = millis();'
+        - if:
+            condition:
+              lambda: 'return id(menu_open);'
+            then:
+              - lambda: 'id(menu_sel) = (id(menu_sel) + 1) % 4;'
+              - component.update: epaper_display
+            else:
+              - if:
+                  condition:
+                    lambda: 'return id(page_index) == 0 && !id(va).is_running() && !id(va_reply).empty() && id(reply_scroll) < 12 && (millis() - id(last_paint_ms)) > 900;'
+                  then:
+                    - lambda: |-
+                        id(last_paint_ms) = millis();
+                        id(reply_scroll) = std::min(40, id(reply_scroll) + 4);
+                    - component.update: epaper_display
+                  else:
+                    - if:
+                        condition:
+                          lambda: 'return (millis() - id(last_paint_ms)) > 900;'
+                        then:
+                          - lambda: |-
+                              id(last_paint_ms) = millis();
+                              id(page_index) = (id(page_index) + 1) % 3;
+                          - component.update: epaper_display
+
+  - platform: gpio
+    pin:
+      number: GPIO4
+      mode: INPUT_PULLUP
+      inverted: true
+      allow_other_uses: true
+    id: button_ok
+    on_press:
+      then:
+        - lambda: |-
+            id(last_activity_ms) = millis();
+            if (!id(ok_ignore_release)) {
+              id(ok_press_start_ms) = millis();
+              id(ok_hold_stage) = 0;
+            }
+        - if:
+            condition:
+              lambda: 'return !id(ok_ignore_release);'
+            then:
+              - script.execute: ok_hold_watch
+    on_release:
+      then:
+        - script.stop: ok_hold_watch
+        - light.turn_off: buzzer
+        - output.ledc.set_frequency:
+            id: buzzer_pwm
+            frequency: 1000Hz
+        - lambda: 'id(last_activity_ms) = millis();'
+        - if:
+            condition:
+              lambda: 'return id(ok_ignore_release);'
+            then:
+              - lambda: 'id(ok_ignore_release) = false;'
+            else:
+              - if:
+                  condition:
+                    lambda: 'return id(ok_hold_stage) >= 3;'
+                  then:
+                    - lambda: 'id(ok_hold_stage) = 0;'
+                  else:
+                    - if:
+                        condition:
+                          lambda: |-
+                            uint32_t held = millis() - id(ok_press_start_ms);
+                            return id(ok_hold_stage) >= 1 || held >= sticky_multiboot::OK_LONG_PRESS_MS;
+                        then:
+                          - lambda: |-
+                              id(ok_hold_stage) = 0;
+                              id(menu_open) = !id(menu_open);
+                              id(menu_sel) = 1;
+                          - component.update: epaper_display
+                        else:
+                          - if:
+                              condition:
+                                lambda: |-
+                                  uint32_t held = millis() - id(ok_press_start_ms);
+                                  id(ok_hold_stage) = 0;
+                                  return held >= 30;
+                              then:
+                                - if:
+                                    condition:
+                                      lambda: 'return id(menu_open);'
+                                    then:
+                                      - script.execute:
+                                          id: handle_menu_action
+                                          idx: !lambda 'return id(menu_sel);'
+                                    else:
+                                      - script.execute: toggle_voice_capture
+
+touchscreen:
+  - platform: gt911
+    i2c_id: i2c_touch
+    id: sticky_touch
+    display: epaper_display
+    interrupt_pin: GPIO21
+    reset_pin: GPIO41
+    on_touch:
+      - lambda: |-
+          id(last_activity_ms) = millis();
+          id(touch_start_x) = touch.x;
+          id(touch_start_y) = touch.y;
+          id(touch_last_x) = touch.x;
+          id(touch_last_y) = touch.y;
+    on_update:
+      - lambda: |-
+          if (!touches.empty()) {
+            id(touch_last_x) = touches[0].x;
+            id(touch_last_y) = touches[0].y;
+          }
+    on_release:
+      - lambda: |-
+          id(last_activity_ms) = millis();
+          int dx = id(touch_last_x) - id(touch_start_x);
+          int dy = id(touch_last_y) - id(touch_start_y);
+          if (dx > -40 && dx < 40 && dy > -40 && dy < 40) {
+            int x = id(touch_start_x);
+            int y = 800 - id(touch_start_y);  // un-mirror portrait GT911 Y
+            if (id(menu_open)) {
+              // Unified Tri-Boot 4-row card bounds x:[36..444], y:[156..656], rows y:[255..566], footer >=584
+              if (x < 36 || x > 444 || y < 156 || y > 656 || y >= 584) {
+                id(menu_open) = false;
+              } else if (y >= 255 && y < 567) {
+                int idx = (y - 255) / 78;
+                if (idx >= 0 && idx < 4) {
+                  id(menu_sel) = idx;
+                  id(handle_menu_action).execute(idx);
+                  return;
+                }
+              }
+            } else {
+              // Top-right ••• hotspot or empty-state Page 0 prompt opens menu
+              if ((x >= 375 && y <= 95) ||
+                  (id(page_index) == 0 && id(va_query).empty() && id(va_reply).empty() &&
+                   x >= 130 && x <= 350 && y >= 330 && y <= 420)) {
+                id(menu_open) = true;
+                id(menu_sel) = 1;
+              } else if (y >= 742 && id(page_index) > 0) {
+                if (id(page_index) == 1) {
+                  id(page_index) = (x < 240) ? 0 : 2;
+                } else {
+                  id(page_index) = 1;
+                }
+              } else if (id(page_index) == 0 && y >= 695) {
+                id(toggle_voice_capture).execute();
+                return;
+              } else if (id(page_index) == 1) {
+                // Page 1 home control: 2x3 button grid
+                int col = -1, row = -1;
+                if (x >= 24 && x <= 227) col = 0;
+                else if (x >= 253 && x <= 456) col = 1;
+                if (y >= 130 && y <= 300) row = 0;
+                else if (y >= 320 && y <= 490) row = 1;
+                else if (y >= 510 && y <= 680) row = 2;
+                if (col >= 0 && row >= 0) {
+                  int btn = row * 2 + col;
+                  id(handle_home_button).execute(btn);
+                  return;
+                }
+              } else if (id(page_index) == 2) {
+                // Page 2 device status: fixed-Y interactive buttons
+                if (x >= 24 && x <= 456 && y >= 530 && y <= 586) {
+                  id(stay_awake_local) = !id(stay_awake_local);
+                } else if (x >= 24 && x <= 456 && y >= 604 && y <= 660) {
+                  bool ap_up = (captive_portal::global_captive_portal != nullptr &&
+                                captive_portal::global_captive_portal->is_active());
+                  if (ap_up) {
+                    id(reconnect_wifi_reboot).execute();
+                  } else {
+                    id(force_ap_mode).execute();
+                  }
+                  return;
+                }
+              }
+            }
+          } else if (!id(menu_open) && (dx > 80 || dx < -80) && (abs(dx) >= abs(dy))) {
+            // Horizontal swipe switches pages (0 <-> 1 <-> 2)
+            if (dx > 80 && id(page_index) > 0) {
+              id(page_index) = id(page_index) - 1;
+            } else if (dx < -80 && id(page_index) < 2) {
+              id(page_index) = id(page_index) + 1;
+            }
+          } else if (!id(menu_open) && id(page_index) == 0 && (dy > 60 || dy < -60)) {
+            // On voice page, vertical swipe scrolls reply
+            int next = id(reply_scroll) + ((dy > 0) ? 4 : -4);
+            id(reply_scroll) = std::max(0, std::min(40, next));
+          }
+      - component.update: epaper_display
+
+script:
+  - id: play_beep
+    parameters:
+      freq_hz: int
+      dur_ms: int
+      duty: float
+    mode: restart
+    then:
+      - if:
+          condition:
+            lambda: |-
+              auto now = id(rtc_time).now();
+              return !now.is_valid() || !sticky_board::isQuietHours(now.hour);
+          then:
+            - output.ledc.set_frequency:
+                id: buzzer_pwm
+                frequency: !lambda 'return static_cast<float>(freq_hz);'
+            - light.turn_on:
+                id: buzzer
+                brightness: !lambda 'return duty;'
+            - delay: !lambda 'return static_cast<uint32_t>(dur_ms);'
+            - light.turn_off: buzzer
+            - output.ledc.set_frequency:
+                id: buzzer_pwm
+                frequency: 1000Hz
+
+  - id: wait_epd_idle
+    mode: single
+    then:
+      - delay: 250ms
+      - lambda: |-
+          pinMode(sticky_board::kPinEpdBusy, INPUT);
+          const uint32_t t0 = millis();
+          while (digitalRead(sticky_board::kPinEpdBusy) == HIGH && (millis() - t0) < 2400) {
+            delay(15);
+          }
+
+  - id: toggle_voice_capture
+    mode: single
+    then:
+      - if:
+          condition:
+            lambda: 'return id(va).is_running();'
+          then:
+            - voice_assistant.stop:
+            - lambda: 'id(va_status) = sticky_i18n::trBundle().msg_va_cancelled;'
+            - component.update: epaper_display
+          else:
+            - script.execute:
+                id: play_beep
+                freq_hz: 1000
+                dur_ms: 90
+                duty: 0.45
+            - delay: 90ms
+            - lambda: 'id(va_status) = sticky_i18n::trBundle().msg_va_listening;'
+            - component.update: epaper_display
+            - voice_assistant.start:
+
+  - id: handle_home_button
+    parameters:
+      btn: int
+    mode: single
+    then:
+      - lambda: 'id(last_activity_ms) = millis();'
+      - script.execute:
+          id: play_beep
+          freq_hz: 1000
+          dur_ms: 50
+          duty: 0.35
+      - delay: 50ms
+      - if:
+          condition:
+            lambda: 'return btn == 0;'
+          then:
+            - homeassistant.action:
+                action: ${dev_0_action}
+                data:
+                  entity_id: ${dev_0_entity}
+      - if:
+          condition:
+            lambda: 'return btn == 1;'
+          then:
+            - homeassistant.action:
+                action: ${dev_1_action}
+                data:
+                  entity_id: ${dev_1_entity}
+      - if:
+          condition:
+            lambda: 'return btn == 2;'
+          then:
+            - homeassistant.action:
+                action: ${dev_2_action}
+                data:
+                  entity_id: ${dev_2_entity}
+      - if:
+          condition:
+            lambda: 'return btn == 3;'
+          then:
+            - homeassistant.action:
+                action: ${dev_3_action}
+                data:
+                  entity_id: ${dev_3_entity}
+      - if:
+          condition:
+            lambda: 'return btn == 4;'
+          then:
+            - homeassistant.action:
+                action: ${dev_4_action}
+                data:
+                  entity_id: ${dev_4_entity}
+      - if:
+          condition:
+            lambda: 'return btn == 5;'
+          then:
+            - homeassistant.action:
+                action: ${dev_5_action}
+                data:
+                  entity_id: ${dev_5_entity}
+      - delay: 650ms
+      - component.update: epaper_display
+
+  - id: home_state_repaint
+    mode: restart
+    then:
+      - delay: 150ms
+      - if:
+          condition:
+            lambda: 'return id(page_index) == 1 && !id(menu_open) && id(switching_target) < 0;'
+          then:
+            - component.update: epaper_display
+
+  - id: reconnect_wifi_reboot
+    mode: single
+    then:
+      - lambda: |-
+          id(stay_awake_local) = false;
+          id(transition_msg) = sticky_i18n::trBundle().msg_reboot_wifi;
+          id(switching_target) = 1;
+      - component.update: epaper_display
+      - script.execute: wait_epd_idle
+      - script.wait: wait_epd_idle
+      - lambda: 'App.safe_reboot();'
+
+  - id: force_ap_mode
+    mode: single
+    then:
+      - lambda: |-
+          id(stay_awake_local) = true;
+          id(va_status) = sticky_i18n::trBundle().msg_ap_opened;
+          id(last_activity_ms) = millis();
+      - lambda: |-
+          id(wifi_client).disable();
+          id(wifi_client).clear_sta();
+          id(wifi_client).enable();
+      - delay: 400ms
+      - component.update: epaper_display
+
+  - id: ok_hold_watch
+    mode: restart
+    then:
+      - delay: 600ms
+      - if:
+          condition:
+            lambda: 'return id(button_ok).state;'
+          then:
+            - lambda: 'id(ok_hold_stage) = 1;'
+            - script.execute:
+                id: play_beep
+                freq_hz: 2000
+                dur_ms: 20
+                duty: 0.50
+            - delay: 2400ms
+            - if:
+                condition:
+                  lambda: 'return id(button_ok).state;'
+                then:
+                  - lambda: 'id(ok_hold_stage) = 2;'
+                  - repeat:
+                      count: 3
+                      then:
+                        - output.ledc.set_frequency:
+                            id: buzzer_pwm
+                            frequency: 1800Hz
+                        - light.turn_on: { id: buzzer, brightness: 65% }
+                        - delay: 55ms
+                        - light.turn_off: buzzer
+                        - delay: 45ms
+                  - output.ledc.set_frequency:
+                      id: buzzer_pwm
+                      frequency: 1000Hz
+                  - delay: 200ms
+                  - if:
+                      condition:
+                        lambda: 'return id(button_ok).state;'
+                      then:
+                        - lambda: 'id(ok_hold_stage) = 3;'
+                        - script.execute: direct_safe_sleep
+
+  - id: direct_safe_sleep
+    mode: single
+    then:
+      - lambda: |-
+          id(menu_open) = false;
+          id(switching_target) = 99;
+          id(transition_msg) = sticky_i18n::trBundle().msg_sleep_return_board;
+          sticky_multiboot::setBootIntent(sticky_multiboot::BootIntent::Normal);
+          const esp_partition_t* ota0 = esp_partition_find_first(
+              ESP_PARTITION_TYPE_APP, ESP_PARTITION_SUBTYPE_APP_OTA_0, nullptr);
+          if (ota0 && sticky_multiboot::isSlotBootable(ESP_PARTITION_SUBTYPE_APP_OTA_0)) {
+            esp_ota_set_boot_partition(ota0);
+          }
+      - component.update: epaper_display
+      - script.execute: wait_epd_idle
+      - script.wait: wait_epd_idle
+      - lambda: 'id(epaper_display).on_safe_shutdown();'
+      - output.turn_off: mic_power_enable
+      - output.turn_off: bsp_sd_enable
+      - switch.turn_off: touch_power_enable
+      - delay: 50ms
+      - lambda: |-
+          // Enforces 50ms stable HIGH Wait-for-Release (3s timeout) before arming EXT1 ANY_LOW
+          sticky_multiboot::enterSafeDeepSleep(sticky_multiboot::kWakeMaskOkOnly, 0);
+
+  - id: handle_menu_action
+    parameters:
+      idx: int
+    mode: single
+    then:
+      - lambda: |-
+          id(menu_open) = false;
+      - if:
+          condition:
+            lambda: 'return idx == 1;'
+          then:
+            - component.update: epaper_display
+          else:
+            - if:
+                condition:
+                  lambda: 'return idx == 3;'
+                then:
+                  - script.execute: direct_safe_sleep
+                else:
+                  - lambda: |-
+                      const auto& tr = sticky_i18n::trBundle();
+                      esp_partition_subtype_t target = ESP_PARTITION_SUBTYPE_APP_OTA_0;
+                      if (idx == 2) target = ESP_PARTITION_SUBTYPE_APP_OTA_2;
+                      const char *label = sticky_multiboot::slotDisplayName(target);
+                      char msg[64];
+                      if (!sticky_multiboot::isSlotBootable(target)) {
+                        snprintf(msg, sizeof(msg), tr.msg_not_installed_fmt, label);
+                        id(va_status) = msg;
+                        id(switching_target) = -1;
+                      } else {
+                        id(switching_target) = idx;
+                        snprintf(msg, sizeof(msg), tr.msg_switching_fmt, label);
+                        id(transition_msg) = msg;
+                      }
+                  - component.update: epaper_display
+                  - if:
+                      condition:
+                        lambda: 'return id(switching_target) >= 0;'
+                      then:
+                        - script.execute: wait_epd_idle
+                        - script.wait: wait_epd_idle
+                        - lambda: |-
+                            esp_partition_subtype_t target = ESP_PARTITION_SUBTYPE_APP_OTA_0;
+                            if (id(switching_target) == 2) target = ESP_PARTITION_SUBTYPE_APP_OTA_2;
+                            sticky_multiboot::switchToSlot(target, sticky_multiboot::BootIntent::Normal);
+
+  - id: followup_repaint
+    mode: restart
+    then:
+      - wait_until:
+          condition:
+            lambda: 'return !id(va).is_running();'
+          timeout: 15s
+      - component.update: epaper_display
+
+  - id: timer_alarm
+    mode: single
+    then:
+      - repeat:
+          count: 3
+          then:
+            - light.turn_on: { id: buzzer, brightness: 85% }
+            - delay: 160ms
+            - light.turn_off: buzzer
+            - delay: 120ms
+
+interval:
+  - interval: 5s
+    then:
+      - lambda: |-
+          // Prune expired timers (>120s past end)
+          if (!id(timers_state).empty()) {
+            auto now_ts = id(rtc_time).now().timestamp;
+            std::string out, line;
+            for (char ch : id(timers_state) + std::string("\n")) {
+              if (ch != '\n') { line += ch; continue; }
+              if (!line.empty()) {
+                auto p = line.rfind('|');
+                long end_ts = (p == std::string::npos) ? 0 : atol(line.c_str() + p + 1);
+                if (end_ts + 120 > (long) now_ts) out += line + "\n";
+              }
+              line.clear();
+            }
+            id(timers_state) = out;
+          }
+          // Fallback if Fast-PTT booted without HA connecting within 12s
+          if (id(fast_ptt_pending) && (millis() - id(fast_ptt_boot_ms)) >= 12000) {
+            id(fast_ptt_pending) = false;
+            id(va_status) = sticky_i18n::trBundle().msg_ha_not_conn;
+            id(epaper_display).update();
+          }
+          // Auto-return to ota_0 when on battery & idle (60s Page 0, 120s control/status pages, 30s if low battery; paused in Dock Mode GPIO9)
+          float cur_bat = id(battery_level).state;
+          bool usb_docked = id(usb_power).state;
+          bool low_bat = !isnan(cur_bat) && cur_bat < static_cast<float>(sticky_board::kLowBatteryPct) && !usb_docked;
+          uint32_t idle_timeout = low_bat ? 30000 : ((id(page_index) > 0) ? 120000 : 60000);
+          bool wifi_ok = id(wifi_client).is_connected();
+          bool ap_active = (captive_portal::global_captive_portal != nullptr &&
+                            captive_portal::global_captive_portal->is_active());
+          if (!usb_docked && !id(va).is_running() && !id(menu_open) && id(switching_target) < 0 &&
+              id(timers_state).empty() && !id(stay_awake).state && !ap_active && !id(fast_ptt_pending) &&
+              (wifi_ok || millis() >= 180000) &&
+              (millis() - id(last_activity_ms)) >= idle_timeout &&
+              sticky_multiboot::isSlotBootable(ESP_PARTITION_SUBTYPE_APP_OTA_0)) {
+            const auto& tr = sticky_i18n::trBundle();
+            id(switching_target) = 0;
+            id(transition_msg) = low_bat ? tr.msg_lowbat_return : tr.msg_idle_return;
+            id(epaper_display).update();
+            delay(250);
+            pinMode(sticky_board::kPinEpdBusy, INPUT);
+            uint32_t t0 = millis();
+            while (digitalRead(sticky_board::kPinEpdBusy) == HIGH && (millis() - t0) < 2400) {
+              delay(15);
+            }
+            sticky_multiboot::switchToSlot(ESP_PARTITION_SUBTYPE_APP_OTA_0, sticky_multiboot::BootIntent::Normal);
+          }
+
+display:
+  - platform: epaper_spi
+    id: epaper_display
+    model: seeed-reterminal-sticky-gray4
+    monochrome_partial_updates: true
+    rotation: 90
+    full_update_every: 30
+    update_interval: never
+    lambda: |-
+      const auto& tr = sticky_i18n::trBundle();
+      const bool is_en = sticky_i18n::isEn();
+      it.fill(COLOR_ON);
+      // Seamless transition overlay
+      if (id(switching_target) >= 0) {
+        it.rectangle(30, 310, 420, 160, COLOR_OFF);
+        it.rectangle(32, 312, 416, 156, COLOR_OFF);
+        it.printf(240, 355, id(font_medium), COLOR_OFF, TextAlign::TOP_CENTER, "%s", id(transition_msg).c_str());
+        if (id(switching_target) == 99) {
+          it.printf(240, 405, id(font_small), COLOR_OFF, TextAlign::TOP_CENTER, "%s", tr.msg_release_wake_ok);
+        } else {
+          it.printf(240, 405, id(font_small), COLOR_OFF, TextAlign::TOP_CENTER, "%s", tr.msg_wait_2_4s);
+        }
+        return;
+      }
+
+      // Focus-mode full-screen content (no persistent top status bar or bottom nav bar)
+      auto now = id(rtc_time).now();
+
+      // Page indicator dots (subtle, bottom-right)
+      for (int p = 0; p < 3; p++) {
+        int cx = 420 + p * 16;
+        if (p == id(page_index)) {
+          it.filled_circle(cx, 12, 4, COLOR_OFF);
+        } else {
+          it.circle(cx, 12, 3, COLOR_OFF);
+        }
+      }
+
+      // Subtle ••• trigger icon at top-right corner
+      it.filled_circle(426, 36, 3, COLOR_OFF);
+      it.filled_circle(440, 36, 3, COLOR_OFF);
+      it.filled_circle(454, 36, 3, COLOR_OFF);
+
+      // ===== PAGE 0: Voice Conversation =====
+      if (id(page_index) == 0) {
+        if (now.is_valid()) {
+          it.strftime(24, 20, id(font_xl), COLOR_OFF, "%H:%M", now);
+          it.strftime(24, 92, id(font_small), COLOR_OFF, "%Y-%m-%d", now);
+        } else {
+          it.printf(24, 24, id(font_large), COLOR_OFF, "%s", tr.title_voice);
+        }
+        it.line(24, 124, 456, 124, COLOR_OFF);
+
+        // Status banner
+        it.printf(24, 138, id(font_small), COLOR_OFF, "%s", id(va_status).c_str());
+
+        // Active timers preview if any
+        int content_y = 176;
+        if (!id(timers_state).empty() && now.is_valid()) {
+          auto ts = now.timestamp;
+          std::string line;
+          for (char ch : id(timers_state) + std::string("\n")) {
+            if (ch != '\n') { line += ch; continue; }
+            if (!line.empty()) {
+              size_t p0 = line.find('|');
+              size_t p1 = (p0 == std::string::npos) ? std::string::npos : line.find('|', p0 + 1);
+              if (p1 != std::string::npos) {
+                std::string tname = line.substr(p0 + 1, p1 - p0 - 1);
+                long left = atol(line.substr(p1 + 1).c_str()) - (long) ts;
+                if (left > 0) {
+                  it.printf(24, content_y, id(font_small), COLOR_OFF, tr.lbl_timer_running_fmt, tname.c_str(), left / 60, left % 60);
+                  content_y += 28;
+                }
+              }
+            }
+            line.clear();
+          }
+        }
+
+        // UTF-8 safe wrapping helper
+        auto draw_wrapped = [&](const std::string &txt, int start_x, int start_y, int max_w, int max_y, int skip_lines) -> int {
+          int y = start_y;
+          int line_idx = 0;
+          std::string cur;
+          size_t i = 0;
+          while (i < txt.size() && y <= max_y) {
+            if (txt[i] == '\n') {
+              if (line_idx >= skip_lines) {
+                it.printf(start_x, y, id(font_medium), COLOR_OFF, "%s", cur.c_str());
+                y += 32;
+              }
+              line_idx++;
+              cur.clear();
+              i++;
+              continue;
+            }
+            size_t clen = 1;
+            unsigned char c = static_cast<unsigned char>(txt[i]);
+            if ((c & 0xE0) == 0xC0) clen = 2;
+            else if ((c & 0xF0) == 0xE0) clen = 3;
+            else if ((c & 0xF8) == 0xF0) clen = 4;
+            if (i + clen > txt.size()) clen = txt.size() - i;
+            std::string ch = txt.substr(i, clen);
+            std::string cand = cur + ch;
+            int x1 = 0, y1 = 0, tw = 0, th = 0;
+            it.get_text_bounds(0, 0, cand.c_str(), id(font_medium), TextAlign::TOP_LEFT, &x1, &y1, &tw, &th);
+            if (tw > max_w && !cur.empty()) {
+              if (line_idx >= skip_lines) {
+                it.printf(start_x, y, id(font_medium), COLOR_OFF, "%s", cur.c_str());
+                y += 32;
+              }
+              line_idx++;
+              cur = ch;
+            } else {
+              cur = cand;
+            }
+            i += clen;
+          }
+          if (!cur.empty() && y <= max_y && line_idx >= skip_lines) {
+            it.printf(start_x, y, id(font_medium), COLOR_OFF, "%s", cur.c_str());
+            y += 32;
+          }
+          return y;
+        };
+
+        if (!id(va_query).empty()) {
+          it.printf(24, content_y, id(font_small), COLOR_OFF, "%s", tr.lbl_ask_prefix);
+          content_y = draw_wrapped(id(va_query), 56, content_y - 2, 400, 320, 0) + 12;
+          it.line(24, content_y - 4, 456, content_y - 4, COLOR_OFF);
+        }
+        if (!id(va_reply).empty()) {
+          draw_wrapped(id(va_reply), 24, content_y + 4, 432, 675, id(reply_scroll));
+        } else if (id(va_query).empty()) {
+          it.printf(240, 350, id(font_medium), COLOR_OFF, TextAlign::TOP_CENTER, "%s", tr.msg_prompt_ok_voice);
+          it.printf(240, 392, id(font_small), COLOR_OFF, TextAlign::TOP_CENTER, "%s", tr.msg_prompt_menu);
+        }
+
+        // Touch fallback voice button at bottom
+        if (id(va).is_running()) {
+          it.filled_rectangle(24, 712, 432, 62, COLOR_OFF);
+          it.printf(240, 730, id(font_medium), COLOR_ON, TextAlign::TOP_CENTER, "%s", tr.btn_stop_voice);
+        } else {
+          it.rectangle(24, 712, 432, 62, COLOR_OFF);
+          it.printf(240, 730, id(font_medium), COLOR_OFF, TextAlign::TOP_CENTER, "%s", tr.btn_start_voice);
+        }
+
+      // ===== PAGE 1: Home Device Control =====
+      } else if (id(page_index) == 1) {
+        it.printf(24, 24, id(font_large), COLOR_OFF, "%s", tr.title_home_ctrl);
+        it.line(24, 72, 456, 72, COLOR_OFF);
+        it.printf(24, 84, id(font_small), COLOR_OFF, "%s", tr.lbl_home_hint);
+        it.line(24, 112, 456, 112, COLOR_OFF);
+
+        // 2×3 button grid layout (cols: 24-227, 253-456; rows: 130-300, 320-490, 510-680)
+        struct DevBtn {
+          const char *label;
+          const char *icon;
+          text_sensor::TextSensor *state_sensor;
+        };
+        DevBtn btns[6] = {
+          {is_en ? "${dev_0_label_en}" : "${dev_0_label}", is_en ? "${dev_0_icon_en}" : "${dev_0_icon}", id(ha_dev_0)},
+          {is_en ? "${dev_1_label_en}" : "${dev_1_label}", is_en ? "${dev_1_icon_en}" : "${dev_1_icon}", id(ha_dev_1)},
+          {is_en ? "${dev_2_label_en}" : "${dev_2_label}", is_en ? "${dev_2_icon_en}" : "${dev_2_icon}", id(ha_dev_2)},
+          {is_en ? "${dev_3_label_en}" : "${dev_3_label}", is_en ? "${dev_3_icon_en}" : "${dev_3_icon}", id(ha_dev_3)},
+          {is_en ? "${dev_4_label_en}" : "${dev_4_label}", is_en ? "${dev_4_icon_en}" : "${dev_4_icon}", id(ha_dev_4)},
+          {is_en ? "${dev_5_label_en}" : "${dev_5_label}", is_en ? "${dev_5_icon_en}" : "${dev_5_icon}", id(ha_dev_5)},
+        };
+        for (int i = 0; i < 6; i++) {
+          int col = i % 2;
+          int row = i / 2;
+          int bx = col == 0 ? 24 : 253;
+          int by = 130 + row * 190;
+          int bw = 203;
+          int bh = 170;
+          bool is_on = (btns[i].state_sensor->state == "on");
+          if (is_on) {
+            it.filled_rectangle(bx, by, bw, bh, COLOR_OFF);
+            it.printf(bx + bw/2, by + 30, id(font_large), COLOR_ON, TextAlign::TOP_CENTER, "%s", btns[i].icon);
+            it.printf(bx + bw/2, by + 80, id(font_medium), COLOR_ON, TextAlign::TOP_CENTER, "%s", btns[i].label);
+            it.printf(bx + bw/2, by + 120, id(font_small), COLOR_ON, TextAlign::TOP_CENTER, "%s", tr.lbl_state_on);
+          } else {
+            it.rectangle(bx, by, bw, bh, COLOR_OFF);
+            it.printf(bx + bw/2, by + 30, id(font_large), COLOR_OFF, TextAlign::TOP_CENTER, "%s", btns[i].icon);
+            it.printf(bx + bw/2, by + 80, id(font_medium), COLOR_OFF, TextAlign::TOP_CENTER, "%s", btns[i].label);
+            it.printf(bx + bw/2, by + 120, id(font_small), COLOR_OFF, TextAlign::TOP_CENTER, "%s", tr.lbl_state_off);
+          }
+        }
+
+        // Page hint at bottom
+        it.printf(240, 760, id(font_small), COLOR_OFF, TextAlign::TOP_CENTER, "%s", tr.lbl_nav_p1_footer);
+
+      // ===== PAGE 2: Device & Environment Status =====
+      } else if (id(page_index) == 2) {
+        it.printf(24, 24, id(font_large), COLOR_OFF, "%s", tr.title_dev_status);
+        it.line(24, 72, 456, 72, COLOR_OFF);
+
+        int sy = 88;
+        // Battery info
+        float bat = id(battery_level).state;
+        float bv = id(battery_voltage).state;
+        float bi = id(battery_current).state;
+        bool usb_on = id(usb_power).state;
+        bool low_bat = !isnan(bat) && bat < static_cast<float>(sticky_board::kLowBatteryPct) && !usb_on;
+        const char *bat_tag = (!isnan(bi) && bi >= -5.0f) ? tr.tag_charging : (usb_on ? tr.tag_usb_pwr : (low_bat ? tr.tag_low_bat : ""));
+        it.printf(24, sy, id(font_medium), COLOR_OFF, tr.lbl_bat_status_fmt,
+                  isnan(bat) ? "--%" : (std::to_string((int) bat) + "%").c_str(),
+                  bat_tag);
+        sy += 32;
+        it.printf(24, sy, id(font_small), COLOR_OFF, tr.lbl_volt_curr_fmt,
+                  isnan(bv) ? "--" : std::to_string((int) bv).c_str(),
+                  isnan(bi) ? "--" : std::to_string((int) bi).c_str());
+        sy += 28;
+        it.line(24, sy, 456, sy, COLOR_OFF);
+        sy += 10;
+
+        // Temperature & Humidity (SHT40)
+        float temp_v = id(temp_sensor).state;
+        float hum_v = id(hum_sensor).state;
+        auto fmt_t10 = [](float v, char *buf, size_t n) {
+          if (isnan(v)) { snprintf(buf, n, "--"); return; }
+          int t10 = (int) roundf(v * 10.0f);
+          snprintf(buf, n, "%s%d.%d", t10 < 0 ? "-" : "", abs(t10) / 10, abs(t10) % 10);
+        };
+        char tbuf[16];
+        fmt_t10(temp_v, tbuf, sizeof(tbuf));
+        it.printf(24, sy, id(font_medium), COLOR_OFF, tr.lbl_in_temp_fmt, tbuf);
+        sy += 32;
+        it.printf(24, sy, id(font_medium), COLOR_OFF, tr.lbl_in_hum_fmt,
+                  isnan(hum_v) ? "--" : std::to_string((int) hum_v).c_str());
+        sy += 32;
+
+        // Outdoor weather from HA
+        float out_temp = id(ha_out_temp).state;
+        fmt_t10(out_temp, tbuf, sizeof(tbuf));
+        it.printf(24, sy, id(font_medium), COLOR_OFF, tr.lbl_out_temp_fmt,
+                  tbuf,
+                  id(ha_weather_state).state.c_str());
+        sy += 32;
+        it.line(24, sy, 456, sy, COLOR_OFF);
+        sy += 10;
+
+        // Wi-Fi info
+        bool wok = id(wifi_client).is_connected();
+        bool ap_up = (captive_portal::global_captive_portal != nullptr &&
+                      captive_portal::global_captive_portal->is_active());
+        it.printf(24, sy, id(font_medium), COLOR_OFF, "Wi-Fi: %s",
+                  ap_up ? tr.lbl_wifi_ap : (wok ? id(wifi_ssid_info).state.c_str() : tr.lbl_wifi_disc));
+        sy += 32;
+        if (ap_up) {
+          it.printf(24, sy, id(font_small), COLOR_OFF, "%s", tr.msg_ap_guide);
+          sy += 28;
+        } else if (wok) {
+          float rssi_v = id(wifi_rssi).state;
+          it.printf(24, sy, id(font_small), COLOR_OFF, "RSSI: %s dBm  IP: %s",
+                    isnan(rssi_v) ? "--" : std::to_string((int) rssi_v).c_str(),
+                    id(wifi_ip_info).state.c_str());
+          sy += 28;
+        }
+        it.line(24, sy, 456, sy, COLOR_OFF);
+        sy += 10;
+
+        // Time
+        if (now.is_valid()) {
+          it.strftime(24, sy, id(font_medium), COLOR_OFF, tr.lbl_time_fmt, now);
+          sy += 36;
+        }
+
+        // Fixed-Y interactive buttons (match touchscreen handler: 530..586 and 604..660)
+        constexpr int stay_y = 530;
+        if (id(stay_awake_local)) {
+          it.filled_rectangle(24, stay_y, 432, 56, COLOR_OFF);
+          it.printf(240, stay_y + 14, id(font_medium), COLOR_ON, TextAlign::TOP_CENTER, "%s", tr.btn_pinned_on);
+        } else {
+          it.rectangle(24, stay_y, 432, 56, COLOR_OFF);
+          it.printf(240, stay_y + 14, id(font_medium), COLOR_OFF, TextAlign::TOP_CENTER, "%s", tr.btn_pinned_off);
+        }
+
+        constexpr int ap_y = 604;
+        if (ap_up) {
+          it.filled_rectangle(24, ap_y, 432, 56, COLOR_OFF);
+          it.printf(240, ap_y + 14, id(font_medium), COLOR_ON, TextAlign::TOP_CENTER, "%s", tr.btn_ap_reboot);
+        } else {
+          it.rectangle(24, ap_y, 432, 56, COLOR_OFF);
+          it.printf(240, ap_y + 14, id(font_medium), COLOR_OFF, TextAlign::TOP_CENTER, "%s", tr.btn_ap_open);
+        }
+
+        // Page hint at bottom
+        it.printf(240, 760, id(font_small), COLOR_OFF, TextAlign::TOP_CENTER, "%s", tr.lbl_nav_p2_footer);
+      }
+
+      // Floating ••• System Switcher Menu (expanded overlay only, unified 4-row Tri-Boot card)
+      if (id(menu_open)) {
+        it.filled_rectangle(36, 156, 408, 500, COLOR_ON);
+        it.rectangle(36, 156, 408, 500, COLOR_OFF);
+        it.rectangle(38, 158, 404, 496, COLOR_OFF);
+
+        // Status header ONLY visible when ••• menu is expanded
+        float bat = id(battery_level).state;
+        float bi = id(battery_current).state;
+        bool usb_on = id(usb_power).state;
+        bool wok = id(wifi_client).is_connected();
+        const char *m_tag = (!isnan(bi) && bi >= -5.0f) ? tr.tag_charging : (usb_on ? tr.tag_usb_pwr : "");
+        if (isnan(bat)) {
+          it.printf(54, 170, id(font_small), COLOR_OFF, tr.lbl_bat_na_fmt, m_tag);
+        } else {
+          it.printf(54, 170, id(font_small), COLOR_OFF, tr.lbl_bat_fmt, static_cast<unsigned>(bat), m_tag);
+        }
+        it.printf(54, 198, id(font_small), COLOR_OFF, "Wi-Fi: %s",
+                  wok ? id(wifi_ssid_info).state.c_str() : tr.lbl_wifi_disc);
+        it.line(50, 232, 430, 232, COLOR_OFF);
+
+        const char *titles[3] = {tr.title_ota0, tr.title_ota1, tr.title_ota2};
+        for (int i = 0; i < 4; i++) {
+          int by = 255 + i * 78;
+          bool sel = (id(menu_sel) == i);
+          char row_lbl[56];
+          if (i < 3) {
+            if (i == 1) snprintf(row_lbl, sizeof(row_lbl), tr.lbl_current_fmt, titles[i]);
+            else snprintf(row_lbl, sizeof(row_lbl), "%s (ota_%d)", titles[i], i);
+          } else {
+            snprintf(row_lbl, sizeof(row_lbl), "%s", tr.btn_deep_sleep);
+          }
+          if (sel) {
+            it.filled_rectangle(54, by, 372, 64, COLOR_OFF);
+            it.printf(74, by + 18, id(font_medium), COLOR_ON, "%s", row_lbl);
+          } else {
+            it.rectangle(54, by, 372, 64, COLOR_OFF);
+            it.printf(74, by + 18, id(font_medium), COLOR_OFF, "%s", row_lbl);
+          }
+        }
+        it.line(50, 584, 430, 584, COLOR_OFF);
+        it.printf(240, 606, id(font_small), COLOR_OFF, TextAlign::TOP_CENTER, "%s", tr.btn_close_menu_ok);
+      }

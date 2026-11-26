@@ -1,0 +1,241 @@
+# Home Assistant Package for reTerminal Sticky Tri-Boot Dashboard & Bidirectional Sync
+# 部署方式：將本檔放入 Home Assistant `packages/` 目錄，並於 HA `secrets.yaml` 加入：
+#   sticky_sync_auth: "Bearer <YOUR_STICKY_SYNC_TOKEN>"
+
+homeassistant:
+  customize:
+    sensor.sticky_dashboard_sync:
+      friendly_name: "Sticky 看板同步狀態"
+      icon: mdi:card-text-outline
+    sensor.sticky_stocks_page_1:
+      friendly_name: "Sticky 第1頁股票"
+      icon: mdi:chart-areaspline
+    sensor.sticky_stocks_page_2:
+      friendly_name: "Sticky 第2頁股票"
+      icon: mdi:chip
+    sensor.sticky_stocks_page_3:
+      friendly_name: "Sticky 第3頁股票"
+      icon: mdi:chart-box-outline
+    sensor.sticky_current_notice:
+      friendly_name: "Sticky 目前通知"
+      icon: mdi:bell-badge-outline
+
+rest:
+  - resource: http://127.0.0.1:8765/sticky-ha-state
+    scan_interval: 30
+    timeout: 12
+    headers:
+      Authorization: !secret sticky_sync_auth
+    sensor:
+      - name: sticky_dashboard_sync
+        unique_id: sticky_dashboard_sync
+        value_template: >-
+          {% if value_json is defined and value_json.cached_at is defined %}
+            {{ value_json.cached_at[:19] | replace('T', ' ') }}
+          {% else %}
+            offline
+          {% endif %}
+        json_attributes:
+          - locale
+          - timezone
+          - pages
+          - stocks_config
+          - control
+          - notice
+          - in_market
+          - us_session
+          - close_freeze
+          - alternatives
+
+template:
+  - sensor:
+      - name: sticky_stocks_page_1
+        unique_id: sticky_stocks_page_1
+        state: >-
+          {% set p = (state_attr('sensor.sticky_dashboard_sync', 'pages') or []) %}
+          {{ p[0].ts if (p | length) >= 1 else '--' }}
+        attributes:
+          title: "{{ ((state_attr('sensor.sticky_dashboard_sync', 'pages') or [{}])[0]).get('title', '第1頁') }}"
+          items: "{{ ((state_attr('sensor.sticky_dashboard_sync', 'pages') or [{}])[0]).get('items', []) }}"
+      - name: sticky_stocks_page_2
+        unique_id: sticky_stocks_page_2
+        state: >-
+          {% set p = (state_attr('sensor.sticky_dashboard_sync', 'pages') or []) %}
+          {{ p[1].ts if (p | length) >= 2 else '--' }}
+        attributes:
+          title: "{{ ((state_attr('sensor.sticky_dashboard_sync', 'pages') or [{}, {}])[1]).get('title', '第2頁') }}"
+          items: "{{ ((state_attr('sensor.sticky_dashboard_sync', 'pages') or [{}, {}])[1]).get('items', []) }}"
+      - name: sticky_stocks_page_3
+        unique_id: sticky_stocks_page_3
+        state: >-
+          {% set p = (state_attr('sensor.sticky_dashboard_sync', 'pages') or []) %}
+          {{ p[2].ts if (p | length) >= 3 else '--' }}
+        attributes:
+          title: "{{ ((state_attr('sensor.sticky_dashboard_sync', 'pages') or [{}, {}, {}])[2]).get('title', '第3頁') }}"
+          items: "{{ ((state_attr('sensor.sticky_dashboard_sync', 'pages') or [{}, {}, {}])[2]).get('items', []) }}"
+      - name: sticky_current_notice
+        unique_id: sticky_current_notice
+        state: >-
+          {% set n = state_attr('sensor.sticky_dashboard_sync', 'notice') or {} %}
+          {{ (n.get('title', '無通知'))[:60] }}
+        attributes:
+          ts: "{{ (state_attr('sensor.sticky_dashboard_sync', 'notice') or {}).get('ts', '') }}"
+          body: "{{ (state_attr('sensor.sticky_dashboard_sync', 'notice') or {}).get('body', '') }}"
+
+input_select:
+  sticky_target_page:
+    name: "Sticky 顯示分頁"
+    options:
+      - "0 - 時鐘與即時通知"
+      - "1 - 大盤與核心指數"
+      - "2 - 大型權值與金融"
+      - "3 - 全球焦點 / 美股夜盤"
+    initial: "0 - 時鐘與即時通知"
+    icon: mdi:book-open-page-variant
+  sticky_edit_page:
+    name: "編輯股票目標分頁"
+    options:
+      - "1 - 大盤與核心指數"
+      - "2 - 大型權值與金融"
+      - "3 - 全球焦點代表"
+    initial: "2 - 大型權值與金融"
+    icon: mdi:numeric
+  sticky_edit_slot:
+    name: "編輯股票欄位 (1~4)"
+    options:
+      - "1 - 第 1 格"
+      - "2 - 第 2 格"
+      - "3 - 第 3 格"
+      - "4 - 第 4 格"
+    initial: "1 - 第 1 格"
+    icon: mdi:view-grid
+  sticky_locale:
+    name: "Sticky 三系統介面語系"
+    options:
+      - "zh-TW - 繁體中文"
+      - "en-US - English"
+    initial: "zh-TW - 繁體中文"
+    icon: mdi:translate
+  sticky_timezone:
+    name: "Sticky 顯示與筆記時區"
+    options:
+      - "Asia/Taipei"
+      - "Asia/Tokyo"
+      - "Asia/Hong_Kong"
+      - "Asia/Singapore"
+      - "Europe/London"
+      - "Europe/Berlin"
+      - "America/New_York"
+      - "America/Los_Angeles"
+      - "UTC"
+    initial: "Asia/Taipei"
+    icon: mdi:clock-outline
+
+input_text:
+  sticky_notice_title:
+    name: "Sticky 通知標題"
+    max: 40
+    initial: "Home Assistant 通知"
+    icon: mdi:format-title
+  sticky_notice_body:
+    name: "Sticky 通知內容"
+    max: 255
+    initial: ""
+    icon: mdi:message-text-outline
+  sticky_stock_code:
+    name: "股票代號 (台股/美股, 如 2330 / NVDA)"
+    max: 16
+    initial: "2330"
+    icon: mdi:chart-line
+  sticky_stock_name:
+    name: "顯示名稱 (留空自動查詢)"
+    max: 32
+    initial: ""
+    icon: mdi:tag-text-outline
+
+rest_command:
+  sticky_ha_control:
+    url: "http://127.0.0.1:8765/sticky-ha-control"
+    method: POST
+    headers:
+      Authorization: !secret sticky_sync_auth
+      Content-Type: "application/json"
+    payload: "{{ payload_json }}"
+
+script:
+  sticky_apply_target_page:
+    alias: "切換 Sticky 看板顯示分頁"
+    icon: mdi:cellphone-arrow-down
+    mode: single
+    sequence:
+      - action: rest_command.sticky_ha_control
+        data:
+          payload_json: "{{ {'action': 'set_page', 'page': states('input_select.sticky_target_page')} | to_json }}"
+      - action: homeassistant.update_entity
+        target:
+          entity_id: sensor.sticky_dashboard_sync
+
+  sticky_send_notice:
+    alias: "推播通知至 Sticky 看板"
+    icon: mdi:send
+    mode: single
+    sequence:
+      - action: rest_command.sticky_ha_control
+        data:
+          payload_json: >-
+            {{ {
+              'action': 'push_notice',
+              'title': states('input_text.sticky_notice_title'),
+              'body': states('input_text.sticky_notice_body')
+            } | to_json }}
+      - action: homeassistant.update_entity
+        target:
+          entity_id: sensor.sticky_dashboard_sync
+
+  sticky_update_stock:
+    alias: "更新並同步 Sticky 股票項目"
+    icon: mdi:content-save-edit
+    mode: single
+    sequence:
+      - action: rest_command.sticky_ha_control
+        data:
+          payload_json: >-
+            {{ {
+              'action': 'update_stock_slot',
+              'page': states('input_select.sticky_edit_page'),
+              'slot': states('input_select.sticky_edit_slot'),
+              'code': states('input_text.sticky_stock_code'),
+              'name': states('input_text.sticky_stock_name')
+            } | to_json }}
+      - action: homeassistant.update_entity
+        target:
+          entity_id: sensor.sticky_dashboard_sync
+
+  sticky_apply_preferences:
+    alias: "套用 Sticky 三系統語系與時區"
+    icon: mdi:earth
+    mode: single
+    sequence:
+      - action: rest_command.sticky_ha_control
+        data:
+          payload_json: >-
+            {{ {
+              'action': 'set_preferences',
+              'locale': states('input_select.sticky_locale'),
+              'timezone': states('input_select.sticky_timezone')
+            } | to_json }}
+      - action: homeassistant.update_entity
+        target:
+          entity_id: sensor.sticky_dashboard_sync
+
+  sticky_force_refresh:
+    alias: "立即重抓最新股票報價"
+    icon: mdi:refresh
+    mode: single
+    sequence:
+      - action: rest_command.sticky_ha_control
+        data:
+          payload_json: '{"action": "force_refresh"}'
+      - action: homeassistant.update_entity
+        target:
+          entity_id: sensor.sticky_dashboard_sync

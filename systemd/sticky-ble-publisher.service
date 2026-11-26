@@ -1,0 +1,16 @@
+# Template systemd user unit — deploy via envsubst < sticky-ble-publisher.service > ~/.config/systemd/user/sticky-ble-publisher.service
+[Unit]
+Description=reTerminal Sticky BLE Dashboard Publisher (Time, 3-Page TW Stocks, Notices)
+After=bluetooth.target network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+EnvironmentFile=${STICKY_HOME_DIR}/pi_services/.env
+WorkingDirectory=${STICKY_HOME_DIR}/pi_services
+ExecStart=${STICKY_HOME_DIR}/.venv/bin/python -u ${STICKY_HOME_DIR}/pi_services/sticky_ble_publisher.py --interval 60
+Restart=always
+RestartSec=10
+
+[Install]
+WantedBy=default.target

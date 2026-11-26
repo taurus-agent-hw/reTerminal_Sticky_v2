@@ -1,0 +1,656 @@
+diff --git a/freeink-sdk b/freeink-sdk
+--- a/freeink-sdk
++++ b/freeink-sdk
+@@ -1 +1 @@
+-Subproject commit ca8ac410502f647235415d601ec1a04f90b87866
++Subproject commit ca8ac410502f647235415d601ec1a04f90b87866-dirty
+diff --git a/lib/hal/HalGPIO.cpp b/lib/hal/HalGPIO.cpp
+index 97cd1d2..8762575 100644
+--- a/lib/hal/HalGPIO.cpp
++++ b/lib/hal/HalGPIO.cpp
+@@ -257,6 +257,11 @@ bool HalGPIO::isUsbConnected() const {
+   // A charger IC that reports its input rail (BQ25896, SGM41562, M5 PMIC)
+   // answers directly; otherwise infer from charging state, where charge
+   // termination at 100% reads as "not connected".
++#if defined(FREEINK_DEVICE_STICKY) && FREEINK_DEVICE_STICKY
++  if (BoardConfig::isSticky() && analogReadMilliVolts(9) >= 1000) {
++    return true;
++  }
++#endif
+   static const BatteryMonitor battery;
+   bool known = false;
+   const bool present = battery.isExternalPowerPresent(&known);
+diff --git a/src/CrossPointSettings.h b/src/CrossPointSettings.h
+index 5cb1576..20599e4 100644
+--- a/src/CrossPointSettings.h
++++ b/src/CrossPointSettings.h
+@@ -265,12 +265,21 @@ class CrossPointSettings : public PersistableStore<CrossPointSettings> {
+   // Sleep screen cover filter
+   uint8_t sleepScreenCoverFilter = NO_FILTER;
+   // Status bar settings
++#if defined(STICKY_MULTIBOOT) && STICKY_MULTIBOOT
++  uint8_t statusBarChapterPageCount = 0;
++  uint8_t statusBarBookProgressPercentage = 0;
++  uint8_t statusBarProgressBar = HIDE_PROGRESS;
++  uint8_t statusBarProgressBarThickness = PROGRESS_BAR_NORMAL;
++  uint8_t statusBarTitle = HIDE_TITLE;
++  uint8_t statusBarBattery = 0;
++#else
+   uint8_t statusBarChapterPageCount = 1;
+   uint8_t statusBarBookProgressPercentage = 1;
+   uint8_t statusBarProgressBar = HIDE_PROGRESS;
+   uint8_t statusBarProgressBarThickness = PROGRESS_BAR_NORMAL;
+   uint8_t statusBarTitle = CHAPTER_TITLE;
+   uint8_t statusBarBattery = 1;
++#endif
+   uint8_t xtcStatusBarMode = XTC_STATUS_BAR_HIDE;
+   // Clock display in status bar (any board whose RTC probe succeeds)
+   uint8_t statusBarClock = STATUS_BAR_CLOCK_HIDE;
+diff --git a/src/activities/Activity.h b/src/activities/Activity.h
+index d471a73..b78183c 100644
+--- a/src/activities/Activity.h
++++ b/src/activities/Activity.h
+@@ -53,6 +53,7 @@ class Activity {
+   // Returns true when the activity schedules its own forced refresh.
+   virtual bool handleForcedRefresh() { return false; }
+   virtual bool isHomeActivity() const { return false; }
++  virtual bool isSystemMenuActivity() const { return false; }
+   virtual bool handleHomeGesture() { return false; }
+   virtual ScreenshotInfo getScreenshotInfo() const { return {}; }
+ 
+diff --git a/src/activities/ActivityManager.cpp b/src/activities/ActivityManager.cpp
+index f8388c9..8f55f43 100644
+--- a/src/activities/ActivityManager.cpp
++++ b/src/activities/ActivityManager.cpp
+@@ -35,6 +35,7 @@
+ #include "util/BmpViewerActivity.h"
+ #include "util/FrontlightPanelActivity.h"
+ #include "util/FullScreenMessageActivity.h"
++#include "util/StickySystemMenuActivity.h"
+ 
+ static portMUX_TYPE activityManagerSpinlock = portMUX_INITIALIZER_UNLOCKED;
+ 
+@@ -58,7 +59,11 @@ void ActivityManager::begin() {
+   // (~3.5KB on Xtensa) with the scan converter's FT_RENDER_POOL_SIZE (4KB)
+   // stack-resident band pool on top — a measured ~8KB peak that trips the
+   // canary on an 8KB stack. Vector-font boards all have PSRAM-class RAM.
++#ifdef FREEINK_FONT_ENABLE_CFF
++  constexpr uint32_t renderTaskStackBytes = 32768;
++#else
+   constexpr uint32_t renderTaskStackBytes = 16384;
++#endif
+ #else
+   constexpr uint32_t renderTaskStackBytes = 8192;
+ #endif
+@@ -143,18 +148,29 @@ void ActivityManager::loop() {
+     // panels' etched glass makes unreliable). The reader keeps its clean page
+     // (no status bar there to tap). Touch boards only, like the swipe itself.
+     bool statusBarTap = false;
+-    if (mappedInput.hasTouch() && (currentActivity->name == "Home" || currentActivity->name == "FileBrowser" ||
+-                                   currentActivity->name == "Settings" || currentActivity->name == "SettingsList" ||
++    if (mappedInput.hasTouch() && (currentActivity->name == "Home" || currentActivity->name == "LibraryList" ||
++                                   currentActivity->name == "FileBrowser" || currentActivity->name == "Settings" ||
++                                   currentActivity->name == "SettingsList" ||
+                                    currentActivity->name == "NetworkModeSelection")) {
+       int tx = 0;
+       int ty = 0;
+       // The header back button shares this band; its taps stay Back.
+-      statusBarTap = mappedInput.wasScreenTapped(tx, ty) && ty < 44 && !HeaderBackTapTarget::contains(tx, ty);
++      const int maxY = (currentActivity->name == "Home") ? 95 : 44;
++      if (mappedInput.wasScreenTapped(tx, ty)) {
++        const bool cornerHit = (currentActivity->name == "Home" && tx >= renderer.getScreenWidth() - 105 && ty < 95);
++        statusBarTap = cornerHit || (ty < maxY && currentActivity->name != "Home" && !HeaderBackTapTarget::contains(tx, ty));
++        if (currentActivity->name == "Home" && ty < 44) statusBarTap = true;
++      }
+     }
+     if (mappedInput.hasTouch() && currentActivity->name != "FrontlightPanel" &&
++        currentActivity->name != "StickySystemMenu" &&
+         (statusBarTap || mappedInput.wasLightPanelGesture())) {
+       haptic_feedback::touchAction();
++#if defined(STICKY_MULTIBOOT) && STICKY_MULTIBOOT
++      pushActivity(std::make_unique<StickySystemMenuActivity>(renderer, mappedInput));
++#else
+       pushActivity(std::make_unique<FrontlightPanelActivity>(renderer, mappedInput));
++#endif
+       return;
+     }
+ 
+@@ -428,6 +444,10 @@ bool ActivityManager::isReaderActivity() const {
+          (currentActivity && currentActivity->isReaderActivity());
+ }
+ 
++bool ActivityManager::isSystemMenuActivity() const {
++  return currentActivity && currentActivity->isSystemMenuActivity();
++}
++
+ bool ActivityManager::isForegroundReader() const {
+   return pendingAction == PendingAction::None && currentActivity && currentActivity->isReaderActivity();
+ }
+diff --git a/src/activities/ActivityManager.h b/src/activities/ActivityManager.h
+index 401fa57..2368b45 100644
+--- a/src/activities/ActivityManager.h
++++ b/src/activities/ActivityManager.h
+@@ -110,6 +110,7 @@ class ActivityManager {
+   bool preventAutoSleep() const;
+   bool requiresExclusiveStorageLoop() const;
+   bool isReaderActivity() const;
++  bool isSystemMenuActivity() const;
+   // Bluetooth page turner (lib/BlePageTurner): the book in front, whether it has painted a page, and
+   // a page or chapter turn from a remote. False when no book in front took the turn.
+   bool isForegroundReader() const;
+diff --git a/src/activities/home/HomeActivity.cpp b/src/activities/home/HomeActivity.cpp
+index 6e7290d..41ba672 100644
+--- a/src/activities/home/HomeActivity.cpp
++++ b/src/activities/home/HomeActivity.cpp
+@@ -519,6 +519,11 @@ void HomeActivity::render(RenderLock&&) {
+         requestUpdate();
+       }
+     }
++#if defined(STICKY_MULTIBOOT) && STICKY_MULTIBOOT
++    for (int dx : {-54, -40, -26}) {
++      renderer.fillRoundedRect(pageWidth + dx - 3, 33, 6, 6, 3, Color::Black);
++    }
++#endif
+     renderer.displayBuffer(cleanInitialRefresh && !firstRenderDone ? HalDisplay::HALF_REFRESH
+                                                                    : HalDisplay::FAST_REFRESH);
+     firstRenderDone = true;
+@@ -582,6 +587,11 @@ void HomeActivity::render(RenderLock&&) {
+                                             tr(STR_DIR_DOWN));
+   GUI.drawButtonHints(renderer, labels.btn1, labels.btn2, labels.btn3, labels.btn4);
+ 
++#if defined(STICKY_MULTIBOOT) && STICKY_MULTIBOOT
++  for (int dx : {-54, -40, -26}) {
++    renderer.fillRoundedRect(pageWidth + dx - 3, 33, 6, 6, 3, Color::Black);
++  }
++#endif
+   renderer.displayBuffer(cleanInitialRefresh && !firstRenderDone ? HalDisplay::HALF_REFRESH : HalDisplay::FAST_REFRESH);
+ 
+   firstRenderDone = true;
+diff --git a/src/activities/reader/EpubReaderActivity.cpp b/src/activities/reader/EpubReaderActivity.cpp
+index c08ca82..91e5f56 100644
+--- a/src/activities/reader/EpubReaderActivity.cpp
++++ b/src/activities/reader/EpubReaderActivity.cpp
+@@ -58,6 +58,9 @@
+ #include "clippings/ClippingText.h"
+ #include "clippings/ClippingsManager.h"
+ #include "components/UITheme.h"
++#if defined(STICKY_MULTIBOOT) && STICKY_MULTIBOOT
++#include "util/StickyVoiceNote.h"
++#endif
+ #include "fontIds.h"
+ #include "sync/SyncEngine.h"
+ #include "util/BookmarkUtil.h"
+@@ -837,6 +840,12 @@ void EpubReaderActivity::loop() {
+     pendingReadFolderMove = false;
+   }
+ 
++#if defined(STICKY_MULTIBOOT) && STICKY_MULTIBOOT
++  if (overlay == Overlay::None && handleStickyVoiceNoteInput()) {
++    return;
++  }
++#endif
++
+   const auto touch =
+       ReaderUtils::detectTouchPageTurn(renderer, mappedInput, ReaderUtils::isRtlBookLanguage(epub->getLanguage()));
+ 
+@@ -1025,7 +1034,15 @@ void EpubReaderActivity::loop() {
+   }
+ 
+   const bool touchMenu = ReaderUtils::isTouchMenuGesture(renderer, mappedInput);
++#if defined(STICKY_MULTIBOOT) && STICKY_MULTIBOOT
++  if (confirmReleased && !mappedInput.wasPowerReleaseConsumed() && !atEndOfBook) {
++    startStickyVoiceNote();
++    return;
++  }
++  if (touchMenu) {
++#else
+   if (confirmReleased || touchMenu) {
++#endif
+     if (touchMenu) haptic_feedback::touchAction();
+     // Toolbar style: the page is on screen and in the framebuffer, so paint the
+     // toolbar over it (one refresh) instead of pushing a full-screen menu.
+@@ -2632,6 +2649,54 @@ std::string EpubReaderActivity::currentChapterTitle() const {
+   return tr(STR_UNNAMED);
+ }
+ 
++#if defined(STICKY_MULTIBOOT) && STICKY_MULTIBOOT
++void EpubReaderActivity::startStickyVoiceNote() {
++  sticky_note::NoteContext ctx;
++  ctx.bookTitle = epub ? epub->getTitle() : "";
++  ctx.bookFile = ctx.bookTitle.empty() ? "Books/unknown.epub" : ("Books/" + ctx.bookTitle + ".epub");
++  ctx.chapterTitle = currentChapterTitle();
++  const int currentPage = section ? (section->currentPage + 1) : 1;
++  const int totalPages = section ? std::max<int>(1, section->estimatedTotalPages()) : 1;
++  const float chapterProg = (totalPages > 0) ? (static_cast<float>(currentPage) / totalPages) : 0.0f;
++  ctx.page = currentPage;
++  ctx.totalPages = totalPages;
++  ctx.progressPercent = epub ? (epub->calculateProgress(currentSpineIndex, chapterProg) * 100.0f) : 0.0f;
++  ctx.hasTextLayer = true;
++  if (section) {
++    ctx.currentPageText = section->getTextFromSectionFile();
++  }
++  sticky_note::voiceNoteManager().startRecording(renderer, std::move(ctx));
++}
++
++bool EpubReaderActivity::handleStickyVoiceNoteInput() {
++  auto& noteMgr = sticky_note::voiceNoteManager();
++  const auto tickRes = noteMgr.tick(renderer);
++  if (tickRes.needsPageRedraw) {
++    requestUpdate();
++  }
++  if (tickRes.active) {
++    if (mappedInput.wasReleased(MappedInputManager::Button::Back)) {
++      noteMgr.cancel();
++      requestUpdate();
++      return true;
++    }
++    const bool stopTapped = sticky_note::StickyVoiceNoteManager::isStopTouchHotspot(renderer, mappedInput);
++    const bool okPressed =
++        mappedInput.wasReleased(MappedInputManager::Button::Confirm) && !mappedInput.wasPowerReleaseConsumed();
++    if (okPressed || stopTapped) {
++      noteMgr.stopAndUpload(renderer);
++    }
++    return true;
++  }
++  const bool atEndOfBook = !epub || (currentSpineIndex > 0 && currentSpineIndex >= epub->getSpineItemsCount());
++  if (!atEndOfBook && noteMgr.isStartDoubleTapHotspot(renderer, mappedInput)) {
++    startStickyVoiceNote();
++    return true;
++  }
++  return false;
++}
++#endif
++
+ std::string EpubReaderActivity::textRowName(int row) const {
+   return row >= 0 && row < kTextRowCount ? I18N.get(kTextRowNames[row]) : "";
+ }
+diff --git a/src/activities/reader/EpubReaderActivity.h b/src/activities/reader/EpubReaderActivity.h
+index 3bb2beb..12bc7a7 100644
+--- a/src/activities/reader/EpubReaderActivity.h
++++ b/src/activities/reader/EpubReaderActivity.h
+@@ -77,6 +77,10 @@ class EpubReaderActivity final : public ReaderActivity {
+   static constexpr unsigned long PANEL_HOLD_MS = 1500;
+   static constexpr int PANEL_HOLD_STEP = 10;
+   bool panelHoldJumped = false;
++#if defined(STICKY_MULTIBOOT) && STICKY_MULTIBOOT
++  bool handleStickyVoiceNoteInput();
++  void startStickyVoiceNote();
++#endif
+   // Whether the panel draws its cursor row. Button boards always do; touch
+   // boards only once a button has moved it, so a tapped row is not left inverted.
+   bool panelCursorShown = false;
+diff --git a/src/activities/reader/ReaderActivity.cpp b/src/activities/reader/ReaderActivity.cpp
+index b956ab2..7311095 100644
+--- a/src/activities/reader/ReaderActivity.cpp
++++ b/src/activities/reader/ReaderActivity.cpp
+@@ -100,8 +100,15 @@ void ReaderActivity::rememberBookOnceRendered() {
+   pluginevents::emit(pluginevents::Event::ReaderOpen, openVars, 1);
+ }
+ 
++#if defined(STICKY_MULTIBOOT) && STICKY_MULTIBOOT
++#include "util/StickyVoiceNote.h"
++#endif
++
+ void ReaderActivity::onExit() {
+   Activity::onExit();
++#if defined(STICKY_MULTIBOOT) && STICKY_MULTIBOOT
++  sticky_note::voiceNoteManager().cancel();
++#endif
+ 
+   // The first page can finish rendering after the last reader loop.
+   rememberBookOnceRendered();
+@@ -135,7 +142,12 @@ void ReaderActivity::onExit() {
+   endOfBookOptionsReady.store(false, std::memory_order_release);
+ }
+ 
+-void ReaderActivity::prepareForSleep() { flushReaderSession(); }
++void ReaderActivity::prepareForSleep() {
++#if defined(STICKY_MULTIBOOT) && STICKY_MULTIBOOT
++  sticky_note::voiceNoteManager().cancel();
++#endif
++  flushReaderSession();
++}
+ 
+ void ReaderActivity::flushReaderSession() {
+   if (!readerSession.isEmitWorthy()) {
+diff --git a/src/activities/reader/XtcReaderActivity.cpp b/src/activities/reader/XtcReaderActivity.cpp
+index 76af939..6ecaea3 100644
+--- a/src/activities/reader/XtcReaderActivity.cpp
++++ b/src/activities/reader/XtcReaderActivity.cpp
+@@ -44,14 +44,63 @@ void XtcReaderActivity::openChapterSelection() {
+   }
+ }
+ 
++#if defined(STICKY_MULTIBOOT) && STICKY_MULTIBOOT
++#include "util/StickyVoiceNote.h"
++#endif
++
+ bool XtcReaderActivity::handleFormatInput() {
+   if (!xtc) {
+     return false;
+   }
+ 
+-  // Enter chapter selection activity on Confirm release or touch menu gesture
++#if defined(STICKY_MULTIBOOT) && STICKY_MULTIBOOT
++  auto& noteMgr = sticky_note::voiceNoteManager();
++  const auto tickRes = noteMgr.tick(renderer);
++  if (tickRes.needsPageRedraw) {
++    requestUpdate();
++  }
++  if (tickRes.active) {
++    if (mappedInput.wasReleased(MappedInputManager::Button::Back)) {
++      noteMgr.cancel();
++      requestUpdate();
++      return true;
++    }
++    const bool stopTapped = sticky_note::StickyVoiceNoteManager::isStopTouchHotspot(renderer, mappedInput);
++    const bool okPressed =
++        mappedInput.wasReleased(MappedInputManager::Button::Confirm) && !mappedInput.wasPowerReleaseConsumed();
++    if (okPressed || stopTapped) {
++      noteMgr.stopAndUpload(renderer);
++    }
++    return true;
++  }
++  const bool hotspotDoubleTapped = noteMgr.isStartDoubleTapHotspot(renderer, mappedInput);
++  const bool okStart =
++      mappedInput.wasReleased(MappedInputManager::Button::Confirm) && !mappedInput.wasPowerReleaseConsumed();
++  if (hotspotDoubleTapped || okStart) {
++    const auto info = getStatusBarInfo();
++    const int pageCount = std::max(1, static_cast<int>(xtc->getPageCount()));
++    const int pageNum = static_cast<int>(currentPage) + 1;
++    sticky_note::NoteContext ctx;
++    ctx.bookTitle = xtc->getTitle();
++    ctx.bookFile = ctx.bookTitle.empty() ? "Books/unknown.xtch" : ("Books/" + ctx.bookTitle + ".xtch");
++    ctx.chapterTitle = info.title;
++    ctx.page = pageNum;
++    ctx.totalPages = pageCount;
++    ctx.progressPercent = (static_cast<float>(pageNum) * 100.0f) / static_cast<float>(pageCount);
++    ctx.hasTextLayer = false;
++    noteMgr.startRecording(renderer, std::move(ctx));
++    return true;
++  }
++#endif
++
++  // Enter chapter selection activity on touch menu gesture (or Confirm on non-Sticky builds)
+   const bool touchMenu = ReaderUtils::isTouchMenuGesture(renderer, mappedInput);
+-  if (mappedInput.wasReleased(MappedInputManager::Button::Confirm) || touchMenu) {
++#if defined(STICKY_MULTIBOOT) && STICKY_MULTIBOOT
++  const bool openMenu = touchMenu;
++#else
++  const bool openMenu = mappedInput.wasReleased(MappedInputManager::Button::Confirm) || touchMenu;
++#endif
++  if (openMenu) {
+     if (touchMenu && xtc->hasChapters() && !xtc->getChapters().empty()) haptic_feedback::touchAction();
+     openChapterSelection();
+     return true;
+diff --git a/src/main.cpp b/src/main.cpp
+index 30cd81b..bcb70fc 100644
+--- a/src/main.cpp
++++ b/src/main.cpp
+@@ -46,6 +46,42 @@
+ #include "activities/Activity.h"
+ #include "activities/ActivityManager.h"
+ #include "activities/settings/SdFirmwareUpdateActivity.h"
++#if defined(STICKY_MULTIBOOT) && STICKY_MULTIBOOT
++#include <I18n.h>
++#include <Wire.h>
++#include <sticky_i18n.h>
++#include <sticky_multiboot.h>
++#include <sticky_time.h>
++#include <sticky_wifi_secrets.h>
++#include <type_traits>
++
++#include "activities/util/StickySystemMenuActivity.h"
++
++namespace sticky_cp_i18n {
++template <typename T, typename S>
++auto syncBuiltInUiLang(T& i18n, S& settings, bool wantEn, int)
++    -> decltype(i18n.getLanguageCode(static_cast<decltype(i18n.getLanguage())>(0)),
++                i18n.setLanguage(static_cast<decltype(i18n.getLanguage())>(0)),
++                settings.language, void()) {
++  using LangEnum = decltype(i18n.getLanguage());
++  int best = -1;
++  for (int idx = 0; idx < 64; ++idx) {
++    const std::string code = i18n.getLanguageCode(static_cast<LangEnum>(idx));
++    if (code.empty() || (idx > 0 && code == i18n.getLanguageCode(static_cast<LangEnum>(0)))) continue;
++    if (wantEn && (code == "en" || code == "en-US" || code == "en_US")) { best = idx; break; }
++    if (!wantEn && (code == "zh-TW" || code == "zh_TW" || code == "zh-Hant" || code == "zh_Hant" || code == "tw")) { best = idx; break; }
++    if (!wantEn && best < 0 && (code == "zh" || code == "zh-CN" || code == "zh_CN")) { best = idx; }
++  }
++  if (best >= 0 && static_cast<int>(settings.language) != best) {
++    settings.language = static_cast<decltype(settings.language)>(best);
++    i18n.setLanguage(static_cast<LangEnum>(best));
++    settings.saveToFile();
++  }
++}
++template <typename T, typename S>
++void syncBuiltInUiLang(T&, S&, bool, long) {}
++}  // namespace sticky_cp_i18n
++#endif
+ #include "components/UITheme.h"
+ #include "fontIds.h"
+ #include "platform/UsbSerialJtagHandoff.h"
+@@ -669,6 +705,9 @@ void setupDisplayAndFonts(bool seamless = false) {
+ 
+ void setup() {
+   BoardConfig::holdPowerRails();
++#if defined(STICKY_MULTIBOOT) && STICKY_MULTIBOOT
++  sticky_multiboot::checkBootRecovery();
++#endif
+ 
+ #ifdef ENABLE_SERIAL_LOG
+ #ifdef CROSSPOINT_WAIT_FOR_USB_SERIAL
+@@ -775,9 +814,116 @@ void setup() {
+     SETTINGS.readerMenuStyle = CrossPointSettings::READER_MENU_TOOLBAR;
+   }
+   SETTINGS.loadFromFile();
++#if defined(STICKY_MULTIBOOT) && STICKY_MULTIBOOT
++  const bool firstSettingsBoot = !Storage.exists("/.crosspoint/settings.json") && !Storage.exists("/.crosspoint/settings.bin");
++  WIFI_STORE.loadFromFile();
++  {
++    bool wifiDirty = false;
++    if (!sticky_time::isPlaceholderOrEmpty(STICKY_WIFI_SSID_1) &&
++        !WIFI_STORE.findCredential(STICKY_WIFI_SSID_1)) {
++      wifiDirty |= WIFI_STORE.addCredential(
++          STICKY_WIFI_SSID_1,
++          sticky_time::isPlaceholderOrEmpty(STICKY_WIFI_PASS_1) ? "" : STICKY_WIFI_PASS_1);
++    }
++    if (!sticky_time::isPlaceholderOrEmpty(STICKY_WIFI_SSID_2) &&
++        !WIFI_STORE.findCredential(STICKY_WIFI_SSID_2)) {
++      wifiDirty |= WIFI_STORE.addCredential(
++          STICKY_WIFI_SSID_2,
++          sticky_time::isPlaceholderOrEmpty(STICKY_WIFI_PASS_2) ? "" : STICKY_WIFI_PASS_2);
++    }
++    if (wifiDirty) {
++      WIFI_STORE.saveToFile();
++    }
++    if (WIFI_STORE.getCredentialCount() > 0) {
++      if (!Storage.exists("/sticky")) Storage.mkdir("/sticky");
++      auto escJson = [](const std::string& in) {
++        String out;
++        for (char c : in) {
++          if (c == '\\' || c == '"') out += '\\';
++          out += c;
++        }
++        return out;
++      };
++      String wifiJson = "[";
++      const size_t wc = WIFI_STORE.getCredentialCount();
++      for (size_t i = 0; i < wc; ++i) {
++        if (const auto cred = WIFI_STORE.getCredentialAt(i)) {
++          if (i > 0) wifiJson += ",";
++          wifiJson += "{\"ssid\":\"" + escJson(cred->ssid) + "\",\"pass\":\"" + escJson(cred->password) + "\"}";
++        }
++      }
++      wifiJson += "]";
++      Storage.writeFile("/sticky/wifi_profiles.json", wifiJson);
++    }
++  }
++  if (Storage.exists("/fonts/NotoSansTC/NotoSansTC-Regular.otf")) {
++    bool fontDirty = false;
++    if (SETTINGS.sdFontFamilyName[0] == '\0') {
++      snprintf(SETTINGS.sdFontFamilyName, sizeof(SETTINGS.sdFontFamilyName), "%s", "NotoSansTC");
++      fontDirty = true;
++    }
++    if (SETTINGS.uiFontFamilyName[0] == '\0') {
++      snprintf(SETTINGS.uiFontFamilyName, sizeof(SETTINGS.uiFontFamilyName), "%s", "NotoSansTC");
++      fontDirty = true;
++    }
++    if (fontDirty) {
++      SETTINGS.saveToFile();
++    }
++  }
++#endif
+   // Push the saved timezone's POSIX rule into the clock (migrating the legacy
+   // UTC-offset setting on first boot after the update).
+   timezones::applyToClock();
++#if defined(STICKY_MULTIBOOT) && STICKY_MULTIBOOT
++  {
++    bool appliedSdTz = false;
++    String sdLocVal;
++    if (Storage.exists("/sticky/ota0_config.json")) {
++      const String sharedCfg = Storage.readFile("/sticky/ota0_config.json");
++      auto extractJsonStr = [&](const char* key) -> String {
++        const int kPos = sharedCfg.indexOf(key);
++        const int colon = (kPos >= 0) ? sharedCfg.indexOf(':', kPos) : -1;
++        const int q1 = (colon >= 0) ? sharedCfg.indexOf('"', colon + 1) : -1;
++        const int q2 = (q1 >= 0) ? sharedCfg.indexOf('"', q1 + 1) : -1;
++        return (q1 >= 0 && q2 > q1 + 1) ? sharedCfg.substring(q1 + 1, q2) : String();
++      };
++      const String tzVal = extractJsonStr("\"timezone\"");
++      if (!sticky_time::isPlaceholderOrEmpty(tzVal.c_str())) {
++        sticky_time::applyTimeZone(tzVal.c_str(), nullptr, 0, true);
++        appliedSdTz = true;
++      }
++      sdLocVal = extractJsonStr("\"locale\"");
++    }
++    uint8_t nvsLocRev = 0;
++    sticky_i18n::Locale activeLoc = sticky_i18n::Locale::ZhTw;
++    const bool hasNvsLoc = sticky_i18n::loadLocaleFromNvs(activeLoc, &nvsLocRev);
++    if (hasNvsLoc) {
++      sticky_i18n::setActiveLocale(activeLoc, false);
++    } else if (!sticky_time::isPlaceholderOrEmpty(sdLocVal.c_str())) {
++      activeLoc = sticky_i18n::setActiveLocale(sticky_i18n::parseLocale(sdLocVal.c_str()), true);
++    } else {
++#ifdef STICKY_LOCALE
++      activeLoc = sticky_i18n::bootInitLocale(STICKY_LOCALE);
++#else
++      activeLoc = sticky_i18n::bootInitLocale("zh-TW");
++#endif
++    }
++    if (firstSettingsBoot || nvsLocRev > 0 || !sticky_time::isPlaceholderOrEmpty(sdLocVal.c_str())) {
++      sticky_cp_i18n::syncBuiltInUiLang(I18N, SETTINGS, activeLoc == sticky_i18n::Locale::EnUs, 0);
++    }
++    if (!appliedSdTz) {
++#ifdef STICKY_TIMEZONE
++      sticky_time::ensureTimeZoneApplied(STICKY_TIMEZONE);
++#else
++      sticky_time::ensureTimeZoneApplied("Asia/Taipei");
++#endif
++    }
++    if (time(nullptr) < sticky_time::kMinValidEpoch) {
++      Wire.begin(sticky_board::kPinSensorSda, sticky_board::kPinSensorScl, 400000);
++      sticky_time::syncSystemClockFromPcf8563(Wire);
++    }
++  }
++#endif
+   RECENT_BOOKS.loadFromFile();
+   I18N.setLanguage(static_cast<Language>(SETTINGS.language));
+   KOREADER_STORE.loadFromFile();
+@@ -825,7 +971,7 @@ void setup() {
+       // Most devices return to sleep after a USB-powered cold boot.
+       LOG_DBG("MAIN", "Wakeup reason: After USB Power");
+ #if FREEINK_DEVICE_X4PRO || FREEINK_DEVICE_X4CLASSIC || FREEINK_DEVICE_PAPERMONO || FREEINK_DEVICE_EEGO_A4 || \
+-    FREEINK_DEVICE_METALIO_EINK4 || FREEINK_DEVICE_PICCO
++    FREEINK_DEVICE_METALIO_EINK4 || FREEINK_DEVICE_PICCO || FREEINK_DEVICE_STICKY
+       // X4 Pro must stay awake so USB Serial/JTAG remains available after leaving
+       // USB Drive and reconnecting the cable. Paper Mono has no armable GPIO wake
+       // (its button is behind the PMIC). Metalio also needs native USB available
+@@ -973,8 +1119,58 @@ void loop() {
+   const unsigned long loopStartTime = millis();
+   static unsigned long lastMemPrint = 0;
+ 
++#if defined(STICKY_MULTIBOOT) && STICKY_MULTIBOOT
++  gpio.setSharedConfirmPowerShortPressEmitsPower(false);
++#else
+   gpio.setSharedConfirmPowerShortPressEmitsPower(SETTINGS.shortPwrBtn == CrossPointSettings::SHORT_PWRBTN::SLEEP);
++#endif
+   mappedInputManager.update();
++#if defined(STICKY_MULTIBOOT) && STICKY_MULTIBOOT
++  {
++    static sticky_multiboot::OkHoldTracker sOkHold;
++    static bool sOkHoldInited = false;
++    const bool okLow = (digitalRead(sticky_board::kPinBtnOk) == LOW);
++    if (!sOkHoldInited) {
++      sOkHold.reset(okLow, loopStartTime);
++      sOkHoldInited = true;
++    }
++    auto okTone = [](uint32_t freqHz, uint32_t durMs) {
++      const uint32_t halfUs = std::max<uint32_t>(100U, 500000U / freqHz);
++      gpio_reset_pin(static_cast<gpio_num_t>(sticky_board::kPinBuzzer));
++      gpio_set_direction(static_cast<gpio_num_t>(sticky_board::kPinBuzzer), GPIO_MODE_OUTPUT);
++      const unsigned long tEnd = micros() + durMs * 1000UL;
++      while (static_cast<long>(tEnd - micros()) > 0) {
++        gpio_set_level(static_cast<gpio_num_t>(sticky_board::kPinBuzzer), 1);
++        delayMicroseconds(halfUs);
++        gpio_set_level(static_cast<gpio_num_t>(sticky_board::kPinBuzzer), 0);
++        delayMicroseconds(halfUs);
++      }
++    };
++    const auto holdEvt = sOkHold.update(okLow && !gpio.isPressed(HalGPIO::BTN_DOWN), loopStartTime);
++    if (holdEvt == sticky_multiboot::OkHoldEvent::MenuBeep600) {
++      mappedInputManager.consumePowerGesture();
++      okTone(2000, 20);
++    } else if (holdEvt == sticky_multiboot::OkHoldEvent::MenuRelease) {
++      mappedInputManager.consumePowerGesture();
++      if (!activityManager.isSystemMenuActivity()) {
++        activityManager.pushActivity(std::make_unique<StickySystemMenuActivity>(renderer, mappedInputManager));
++      }
++      return;
++    } else if (holdEvt == sticky_multiboot::OkHoldEvent::SleepWarn3000) {
++      mappedInputManager.consumePowerGesture();
++      for (int b = 0; b < 3; ++b) {
++        okTone(1800, 55);
++        if (b < 2) delay(45);
++      }
++    } else if (holdEvt == sticky_multiboot::OkHoldEvent::SleepCommit3500) {
++      mappedInputManager.consumePowerGesture();
++      APP_STATE.saveToFile();
++      sticky_multiboot::waitForWakeButtonsRelease(sticky_multiboot::kWakeMaskOkOnly);
++      enterDeepSleep();
++      return;
++    }
++  }
++#endif
+ 
+   // Bluetooth page turner, before the USB drive's early return: a card handed to USB stops the radio
+   // before anything else.
+@@ -1127,10 +1323,15 @@ void loop() {
+     if (gpio.isPressed(HalGPIO::BTN_DOWN)) {
+       return;
+     }
++#if defined(STICKY_MULTIBOOT) && STICKY_MULTIBOOT
++    mappedInputManager.consumePowerGesture();
++    return;
++#else
+     LOG_DBG("MAIN", "Power button held %lums, sleeping", gpio.getPowerButtonHeldTime());
+     enterDeepSleep();
+     // This should never be hit as `enterDeepSleep` calls esp_deep_sleep_start
+     return;
++#endif
+   }
+ 
+   // A completed long hold stays consumed even when sleep is temporarily blocked.
+diff --git a/src/util/PowerButtonInput.h b/src/util/PowerButtonInput.h
+index e7d85a8..33efc6c 100644
+--- a/src/util/PowerButtonInput.h
++++ b/src/util/PowerButtonInput.h
+@@ -4,7 +4,7 @@
+ 
+ class PowerButtonInput {
+  public:
+-  static constexpr uint16_t LONG_PRESS_MS = 400;
++  static constexpr uint16_t LONG_PRESS_MS = 600;
+ 
+   void begin(bool suppressHold, bool held) {
+     state = !held ? State::Normal : suppressHold ? State::Suppressed : State::LongOnly;
