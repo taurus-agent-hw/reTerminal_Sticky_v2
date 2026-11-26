@@ -194,17 +194,40 @@ inline void releaseAllGpioHolds() {
     gpio_hold_dis(pin);
   }
 
-  static constexpr gpio_num_t kRtcWakeOrRailPins[] = {
-      static_cast<gpio_num_t>(sticky_board::kPinBtnOk),    // OK button (4)
-      static_cast<gpio_num_t>(sticky_board::kPinBtnUp),    // UP button (5)
-      static_cast<gpio_num_t>(sticky_board::kPinBtnDown),  // DOWN button (6)
-      static_cast<gpio_num_t>(sticky_board::kPinImuInt),   // IMU_INT (7)
-      static_cast<gpio_num_t>(sticky_board::kPinSdCs),     // SD_CS (8)
-      static_cast<gpio_num_t>(sticky_board::kPinSdPwrEn),  // SD_PWR_EN (10)
-      static_cast<gpio_num_t>(sticky_board::kPinSdCdDet),  // SD_CD_DET (11)
-      static_cast<gpio_num_t>(sticky_board::kPinEpdRst),   // EPD_RST (17)
+  gpio_deep_sleep_hold_dis();
+  static constexpr gpio_num_t kAllDigitalHoldPins[] = {
+      static_cast<gpio_num_t>(sticky_board::kPinSensorScl),  // 0
+      static_cast<gpio_num_t>(sticky_board::kPinSensorSda),  // 1
+      static_cast<gpio_num_t>(sticky_board::kPinTouchScl),   // 2
+      static_cast<gpio_num_t>(sticky_board::kPinTouchSda),   // 3
+      static_cast<gpio_num_t>(sticky_board::kPinBtnOk),      // 4
+      static_cast<gpio_num_t>(sticky_board::kPinBtnUp),      // 5
+      static_cast<gpio_num_t>(sticky_board::kPinBtnDown),    // 6
+      static_cast<gpio_num_t>(sticky_board::kPinImuInt),     // 7
+      static_cast<gpio_num_t>(sticky_board::kPinSdCs),       // 8
+      static_cast<gpio_num_t>(sticky_board::kPinPwrInVolt),  // 9
+      static_cast<gpio_num_t>(sticky_board::kPinSdPwrEn),    // 10
+      static_cast<gpio_num_t>(sticky_board::kPinSdCdDet),    // 11
+      static_cast<gpio_num_t>(sticky_board::kPinSpiMiso),    // 12
+      static_cast<gpio_num_t>(sticky_board::kPinSpiSck),     // 13
+      static_cast<gpio_num_t>(sticky_board::kPinSpiMosi),    // 14
+      static_cast<gpio_num_t>(sticky_board::kPinEpdCs),      // 15
+      static_cast<gpio_num_t>(sticky_board::kPinEpdDc),      // 16
+      static_cast<gpio_num_t>(sticky_board::kPinEpdRst),     // 17
+      static_cast<gpio_num_t>(sticky_board::kPinEpdBusy),    // 18
+      static_cast<gpio_num_t>(sticky_board::kPinPdmClk),     // 19
+      static_cast<gpio_num_t>(sticky_board::kPinPdmData),    // 20
+      static_cast<gpio_num_t>(sticky_board::kPinTouchInt),   // 21
+      static_cast<gpio_num_t>(sticky_board::kPinPdmEn),      // 38
+      static_cast<gpio_num_t>(sticky_board::kPinChgEn),      // 39
+      static_cast<gpio_num_t>(sticky_board::kPinTouchRst),   // 41
+      static_cast<gpio_num_t>(sticky_board::kPinTouchEn),    // 42
+      static_cast<gpio_num_t>(sticky_board::kPinPwrHold),    // 45
+      static_cast<gpio_num_t>(sticky_board::kPinPwrLock),    // 46
+      static_cast<gpio_num_t>(sticky_board::kPinBuzzer),     // 48
   };
-  for (gpio_num_t pin : kRtcWakeOrRailPins) {
+  for (gpio_num_t pin : kAllDigitalHoldPins) {
+    gpio_hold_dis(pin);
     if (rtc_gpio_is_valid_gpio(pin)) {
       rtc_gpio_hold_dis(pin);
       rtc_gpio_deinit(pin);

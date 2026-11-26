@@ -11,3 +11,126 @@ index 5bd8743..1505946 100644
    static constexpr unsigned long TWO_BUTTON_HOLD_MS = 650;
  
    // Touch timing / protocol constants (ported from the Murphy M3 CHSC6x
+diff --git a/libs/hardware/SDCardManager/src/SDCardManager.cpp b/libs/hardware/SDCardManager/src/SDCardManager.cpp
+index e0deaaa..8809294 100644
+--- a/libs/hardware/SDCardManager/src/SDCardManager.cpp
++++ b/libs/hardware/SDCardManager/src/SDCardManager.cpp
+@@ -3,6 +3,10 @@
+ #include <BoardConfig.h>
+ #include <SPI.h>
+ #include <driver/gpio.h>
++#include <soc/soc_caps.h>
++#if SOC_RTCIO_PIN_COUNT > 0
++#include <driver/rtc_io.h>
++#endif
+ #include <esp_task_wdt.h>
+ 
+ #include <new>
+@@ -183,26 +187,44 @@ bool SDCardManager::begin() {
+   // Boards that gate the SD rail with a plain GPIO (e.g. Sticky's SD_PWR_EN on
+   // GPIO10) must power it before probing. Active-high enable + a brief settle.
+   // No-op when unassigned, and complements _powerHook for PMIC-gated boards.
++  auto releaseSdPinHold = [](int8_t pin) {
++    if (pin < 0) return;
++    const auto g = static_cast<gpio_num_t>(pin);
++    gpio_hold_dis(g);
++#if SOC_RTCIO_PIN_COUNT > 0
++    if (rtc_gpio_is_valid_gpio(g)) {
++      rtc_gpio_hold_dis(g);
++      rtc_gpio_deinit(g);
++    }
++#endif
++  };
++  releaseSdPinHold(SD_CS);
++  releaseSdPinHold(SD_SCLK);
++  releaseSdPinHold(SD_MISO);
++  releaseSdPinHold(SD_MOSI);
++  releaseSdPinHold(BoardConfig::ACTIVE.display.cs);
++  releaseSdPinHold(BoardConfig::ACTIVE.sd.powerEnable);
++
++  // Shared SPI bus: deselect any display controller on the same SCLK before powering SD
++  // so it never interprets SD rail transients or dummy clocks as display commands.
++  if (BoardConfig::ACTIVE.display.cs >= 0 && BoardConfig::ACTIVE.display.sclk == SD_SCLK) {
++    pinMode(BoardConfig::ACTIVE.display.cs, OUTPUT);
++    digitalWrite(BoardConfig::ACTIVE.display.cs, HIGH);
++  }
++  pinMode(SD_CS, OUTPUT);
++  digitalWrite(SD_CS, HIGH);
++
+   // gpio_hold_dis first: the sleep path holds this pin LOW and the hold survives
+   // the deep-sleep wake reset; the HIGH write is a no-op until it is released.
+   if (BoardConfig::ACTIVE.sd.powerEnable >= 0) {
+-    gpio_hold_dis(static_cast<gpio_num_t>(BoardConfig::ACTIVE.sd.powerEnable));
+     pinMode(BoardConfig::ACTIVE.sd.powerEnable, OUTPUT);
+     // ON level: HIGH for active-high enables, LOW for active-low ones.
+     digitalWrite(BoardConfig::ACTIVE.sd.powerEnable, BoardConfig::ACTIVE.sd.powerActiveHigh ? HIGH : LOW);
+-    delay(BoardConfig::isOnePage() ? 80 : 10);
+-  }
+-
+-  // Shared SPI bus: when the display controller sits on the same SCLK as the SD
+-  // card (e.g. M5Paper's IT8951 on 14/12/13), deselect it (CS high) before
+-  // probing the card. SD init runs before the display driver's begin(), so a
+-  // powered, never-deselected panel can drive the shared MISO and break
+-  // detection. Harmless when the display is on a separate bus or has no CS pin.
+-  if (BoardConfig::ACTIVE.display.cs >= 0 && BoardConfig::ACTIVE.display.sclk == SD_SCLK) {
+-    pinMode(BoardConfig::ACTIVE.display.cs, OUTPUT);
+-    digitalWrite(BoardConfig::ACTIVE.display.cs, HIGH);
++    delay((BoardConfig::isOnePage() || BoardConfig::isSticky()) ? 60 : 10);
+   }
+ 
++  pinMode(SD_CS, OUTPUT);
++  digitalWrite(SD_CS, HIGH);
+   // A board with a dedicated SD SPI bus (separateSpi) MUST NOT reconfigure the
+   // global SPI object: that bus belongs to the display, and Arduino's second
+   // SPI.begin() won't remap its pins, so the panel would end up transmitting on
+@@ -216,15 +238,46 @@ bool SDCardManager::begin() {
+                 sd.begin(SdSpiConfig(SD_CS, SHARED_SPI | USER_SPI_BEGIN, SPI_FQ, &dedicatedSdSpi));
+   } else {
+ #endif
++    auto pulseDummySdClocks = [&]() {
++      if (BoardConfig::ACTIVE.display.cs >= 0 && BoardConfig::ACTIVE.display.sclk == SD_SCLK) {
++        pinMode(BoardConfig::ACTIVE.display.cs, OUTPUT);
++        digitalWrite(BoardConfig::ACTIVE.display.cs, HIGH);
++      }
++      pinMode(SD_CS, OUTPUT);
++      digitalWrite(SD_CS, HIGH);
++      SPI.beginTransaction(SPISettings(400000, MSBFIRST, SPI_MODE0));
++      for (int i = 0; i < 10; ++i) {
++        SPI.transfer(0xFF);
++      }
++      SPI.endTransaction();
++    };
++
+     if (SD_SCLK >= 0 && SD_MOSI >= 0 && SD_MISO >= 0) {
+       SPI.begin(SD_SCLK, SD_MISO, SD_MOSI, SD_CS);
++      pulseDummySdClocks();
+     }
+-    // Other boards keep the single attempt so a missing card fails fast.
+-    const int attempts = BoardConfig::isOnePage() ? 5 : 1;
++    // Sticky retries power-cycling the switched SD rail and stepping SPI clock down after deep sleep.
++    const int attempts = BoardConfig::isOnePage() ? 5 : (BoardConfig::isSticky() ? 3 : 1);
+     for (int attempt = 0; attempt < attempts; ++attempt) {
+-      cardReady = sd.begin(SD_CS, SPI_FQ);
++      uint32_t attemptFreq = SPI_FQ;
++      if (BoardConfig::isSticky()) {
++        if (attempt == 1 && attemptFreq > 20000000UL) attemptFreq = 20000000UL;
++        else if (attempt >= 2 && attemptFreq > 10000000UL) attemptFreq = 10000000UL;
++      }
++      cardReady = sd.begin(SD_CS, attemptFreq);
+       if (cardReady || attempt + 1 == attempts) break;
+-      delay(80);
++      if (BoardConfig::isSticky() && BoardConfig::ACTIVE.sd.powerEnable >= 0) {
++        digitalWrite(BoardConfig::ACTIVE.sd.powerEnable, BoardConfig::ACTIVE.sd.powerActiveHigh ? LOW : HIGH);
++        delay(60);
++        digitalWrite(BoardConfig::ACTIVE.sd.powerEnable, BoardConfig::ACTIVE.sd.powerActiveHigh ? HIGH : LOW);
++        delay(60);
++        if (SD_SCLK >= 0 && SD_MOSI >= 0 && SD_MISO >= 0) {
++          SPI.begin(SD_SCLK, SD_MISO, SD_MOSI, SD_CS);
++          pulseDummySdClocks();
++        }
++      } else {
++        delay(80);
++      }
+     }
+ #if FREEINK_MCU_S3 || FREEINK_MCU_ESP32
+   }

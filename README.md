@@ -62,6 +62,7 @@ reTerminal_Sticky/
 │   ├── flash_all.sh                   # 三系統完整燒錄腳本 (含 DIO 與容量檢查)
 │   ├── gen_otadata.py                 # 產生 8KB otadata 映像
 │   ├── prepare_sd_card.py             # MicroSD 目錄建立、繁中字型萃取、自動去重與 EPUB/XTCH 轉檔
+│   ├── set_sleep_image.py             # 圖片轉 480x800 抖動休眠圖並寫入 Flash/SD（支援 --usb / --sd-root / --clear）
 │   ├── gen_sticky_fonts.py            # 產生 ota_0 20/26/88px 點陣字庫
 │   └── gen_sticky_note_font.py        # 產生 ota_2 錄音橫幅 20px 輕量字庫
 └── systemd/
@@ -152,6 +153,11 @@ ${STICKY_VENV_PYTHON} pi_services/sticky_ble_publisher.py --fetch-only
 # 測試 ota_0 USB 副屏模式並恢復看板
 ${STICKY_VENV_PYTHON} pi_services/usb_display_host.py --ping --demo-dashboard --listen 20
 ${STICKY_VENV_PYTHON} pi_services/usb_display_host.py --exit
+
+# 設定（或清除）跨 ota_0 / ota_1 / ota_2 共用自訂深度休眠圖片
+${STICKY_VENV_PYTHON} scripts/set_sleep_image.py /path/to/wallpaper.jpg --usb /dev/ttyACM0 --preview
+${STICKY_VENV_PYTHON} scripts/set_sleep_image.py /path/to/wallpaper.jpg --sd-root /mnt/sticky_sd
+${STICKY_VENV_PYTHON} scripts/set_sleep_image.py --clear --usb /dev/ttyACM0
 ```
 
 ---

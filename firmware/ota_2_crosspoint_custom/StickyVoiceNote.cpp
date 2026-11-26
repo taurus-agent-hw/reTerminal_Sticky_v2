@@ -152,8 +152,13 @@ time_t syncNoteClockAndTz() {
   }
   time_t nowT = time(nullptr);
   if (nowT < sticky_time::kMinValidEpoch) {
+#if SOC_I2C_NUM > 1
+    Wire1.begin(sticky_board::kPinSensorSda, sticky_board::kPinSensorScl, 400000);
+    nowT = sticky_time::syncSystemClockFromPcf8563(Wire1);
+#else
     Wire.begin(sticky_board::kPinSensorSda, sticky_board::kPinSensorScl, 400000);
     nowT = sticky_time::syncSystemClockFromPcf8563(Wire);
+#endif
   }
   return nowT;
 }
@@ -443,8 +448,13 @@ void ensureTlsWallClock() {
   while (millis() < deadline) {
     const time_t nowT = time(nullptr);
     if (nowT >= sticky_time::kMinValidEpoch) {
+#if SOC_I2C_NUM > 1
+      Wire1.begin(sticky_board::kPinSensorSda, sticky_board::kPinSensorScl, 400000);
+      sticky_time::writePcf8563Utc(nowT, Wire1);
+#else
       Wire.begin(sticky_board::kPinSensorSda, sticky_board::kPinSensorScl, 400000);
       sticky_time::writePcf8563Utc(nowT, Wire);
+#endif
       return;
     }
     delay(50);

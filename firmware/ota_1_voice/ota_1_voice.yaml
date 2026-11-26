@@ -53,6 +53,7 @@ esphome:
     - ../common/sticky_time.h
     - ../common/sticky_utf8.h
     - ../common/sticky_multiboot.h
+    - ../common/sticky_sleep_image.h
   platformio_options:
     board_build.arduino.memory_type: dio_opi
   on_boot:
@@ -820,6 +821,7 @@ touchscreen:
     i2c_id: i2c_touch
     id: sticky_touch
     display: epaper_display
+    update_interval: never
     interrupt_pin: GPIO21
     reset_pin: GPIO41
     on_touch:
@@ -888,6 +890,7 @@ touchscreen:
                 // Page 2 device status: fixed-Y interactive buttons
                 if (x >= 24 && x <= 456 && y >= 530 && y <= 586) {
                   id(stay_awake_local) = !id(stay_awake_local);
+                  id(stay_awake).publish_state(id(stay_awake_local));
                 } else if (x >= 24 && x <= 456 && y >= 604 && y <= 660) {
                   bool ap_up = (captive_portal::global_captive_portal != nullptr &&
                                 captive_portal::global_captive_portal->is_active());
@@ -1237,7 +1240,7 @@ interval:
           bool ap_active = (captive_portal::global_captive_portal != nullptr &&
                             captive_portal::global_captive_portal->is_active());
           if (!usb_docked && !id(va).is_running() && !id(menu_open) && id(switching_target) < 0 &&
-              id(timers_state).empty() && !id(stay_awake).state && !ap_active && !id(fast_ptt_pending) &&
+              id(timers_state).empty() && !(id(stay_awake).state || id(stay_awake_local)) && !ap_active && !id(fast_ptt_pending) &&
               (wifi_ok || millis() >= 180000) &&
               (millis() - id(last_activity_ms)) >= idle_timeout &&
               sticky_multiboot::isSlotBootable(ESP_PARTITION_SUBTYPE_APP_OTA_0)) {
@@ -1266,7 +1269,33 @@ display:
       const auto& tr = sticky_i18n::trBundle();
       const bool is_en = sticky_i18n::isEn();
       it.fill(COLOR_ON);
-      // Seamless transition overlay
+      // Seamless transition overlay (and custom flash sleep image when switching_target == 99)
+      if (id(switching_target) == 99 && sticky_sleep_image::hasValidFlashImage()) {
+        uint8_t* sleepBuf = static_cast<uint8_t*>(
+            heap_caps_malloc(sticky_sleep_image::kFrameBytes, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
+        if (!sleepBuf) {
+          sleepBuf = static_cast<uint8_t*>(malloc(sticky_sleep_image::kFrameBytes));
+        }
+        if (sleepBuf) {
+          const bool okImg = sticky_sleep_image::loadFromFlash(sleepBuf, sticky_sleep_image::kFrameBytes);
+          if (okImg) {
+            constexpr int kPanelStride = 100;  // 800 / 8
+            for (int py = 0; py < 800; ++py) {
+              const int byteX = py >> 3;
+              const uint8_t mask = static_cast<uint8_t>(0x80u >> (py & 7));
+              for (int px = 0; px < 480; ++px) {
+                const int phyY = 479 - px;
+                if ((sleepBuf[phyY * kPanelStride + byteX] & mask) == 0) {
+                  it.draw_pixel_at(px, py, COLOR_OFF);
+                }
+              }
+            }
+            free(sleepBuf);
+            return;
+          }
+          free(sleepBuf);
+        }
+      }
       if (id(switching_target) >= 0) {
         it.rectangle(30, 310, 420, 160, COLOR_OFF);
         it.rectangle(32, 312, 416, 156, COLOR_OFF);

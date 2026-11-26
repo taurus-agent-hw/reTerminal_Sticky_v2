@@ -10,6 +10,7 @@
 #include "sticky_board.h"
 #include "sticky_gfx.h"
 #include "sticky_multiboot.h"
+#include "sticky_sleep_image.h"
 
 namespace sticky_menu {
 
@@ -165,8 +166,13 @@ class SystemMenu {
 
   [[noreturn]] static void enterMenuSafeDeepSleep(freeink::FreeInkDisplay& disp,
                                                   const sticky_gfx::Canvas& canvas) {
-    const auto& tr = sticky_i18n::trBundle();
-    drawTransitionBox(disp, canvas, tr.msg_entering_sleep, tr.msg_release_wake_ok);
+    uint8_t* fb = disp.getFrameBuffer();
+    if (fb && sticky_sleep_image::loadFromFlash(fb, sticky_sleep_image::kFrameBytes)) {
+      disp.displayBuffer(freeink::FreeInkDisplay::FULL_REFRESH);
+    } else {
+      const auto& tr = sticky_i18n::trBundle();
+      drawTransitionBox(disp, canvas, tr.msg_entering_sleep, tr.msg_release_wake_ok);
+    }
     sticky_multiboot::waitForWakeButtonsRelease(sticky_multiboot::kWakeMaskOkOnly);
     disp.deepSleep();
     freeink::PowerManager::powerDownRailsForSleep();

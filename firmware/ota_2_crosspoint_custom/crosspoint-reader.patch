@@ -1,9 +1,3 @@
-diff --git a/freeink-sdk b/freeink-sdk
---- a/freeink-sdk
-+++ b/freeink-sdk
-@@ -1 +1 @@
--Subproject commit ca8ac410502f647235415d601ec1a04f90b87866
-+Subproject commit ca8ac410502f647235415d601ec1a04f90b87866-dirty
 diff --git a/lib/hal/HalGPIO.cpp b/lib/hal/HalGPIO.cpp
 index 97cd1d2..8762575 100644
 --- a/lib/hal/HalGPIO.cpp
@@ -384,10 +378,10 @@ index 76af939..6ecaea3 100644
      openChapterSelection();
      return true;
 diff --git a/src/main.cpp b/src/main.cpp
-index 30cd81b..bcb70fc 100644
+index 30cd81b..c5563ae 100644
 --- a/src/main.cpp
 +++ b/src/main.cpp
-@@ -46,6 +46,42 @@
+@@ -46,6 +46,43 @@
  #include "activities/Activity.h"
  #include "activities/ActivityManager.h"
  #include "activities/settings/SdFirmwareUpdateActivity.h"
@@ -396,6 +390,7 @@ index 30cd81b..bcb70fc 100644
 +#include <Wire.h>
 +#include <sticky_i18n.h>
 +#include <sticky_multiboot.h>
++#include <sticky_sleep_image.h>
 +#include <sticky_time.h>
 +#include <sticky_wifi_secrets.h>
 +#include <type_traits>
@@ -430,7 +425,56 @@ index 30cd81b..bcb70fc 100644
  #include "components/UITheme.h"
  #include "fontIds.h"
  #include "platform/UsbSerialJtagHandoff.h"
-@@ -669,6 +705,9 @@ void setupDisplayAndFonts(bool seamless = false) {
+@@ -595,7 +632,47 @@ void enterDeepSleep(bool fromTimeout = false) {
+ 
+   APP_STATE.saveToFile();
+ 
+-  activityManager.goToSleep(fromTimeout);
++  bool renderedStickyCustomSleep = false;
++#if defined(STICKY_MULTIBOOT) && STICKY_MULTIBOOT
++  const bool useStickyCustomSleep =
++      !isQuickResumeSleep &&
++      (SETTINGS.sleepScreen == CrossPointSettings::SLEEP_SCREEN_MODE::DARK ||
++       (SETTINGS.sleepScreen == CrossPointSettings::SLEEP_SCREEN_MODE::CUSTOM && !Storage.exists("/sleep.bmp")));
++  if (useStickyCustomSleep) {
++    auto* sleepBuf = static_cast<uint8_t*>(
++        heap_caps_malloc(sticky_sleep_image::kFrameBytes, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
++    if (!sleepBuf) sleepBuf = static_cast<uint8_t*>(malloc(sticky_sleep_image::kFrameBytes));
++    if (sleepBuf) {
++      bool gotImg = false;
++      HalFile f;
++      if (Storage.exists(sticky_sleep_image::kSdSleepBinPath) &&
++          Storage.openFileForRead("SLP", sticky_sleep_image::kSdSleepBinPath, f) &&
++          f.fileSize() == sticky_sleep_image::kFrameBytes) {
++        gotImg =
++            (f.read(sleepBuf, sticky_sleep_image::kFrameBytes) == static_cast<int>(sticky_sleep_image::kFrameBytes));
++      }
++      if (!gotImg) {
++        gotImg = sticky_sleep_image::loadFromFlash(sleepBuf, sticky_sleep_image::kFrameBytes);
++      }
++      if (gotImg) {
++        if (auto* fcm = renderer.getFontCacheManager()) {
++          fcm->releaseSdFontCaches();
++        }
++        display.setInverted(false);
++        uint8_t* fb = display.getFrameBuffer();
++        if (fb) {
++          memcpy(fb, sleepBuf, sticky_sleep_image::kFrameBytes);
++          display.displayBuffer(HalDisplay::FULL_REFRESH);
++          renderedStickyCustomSleep = true;
++        }
++      }
++      free(sleepBuf);
++    }
++  }
++#endif
++  if (!renderedStickyCustomSleep) {
++    activityManager.goToSleep(fromTimeout);
++  }
+ 
+   if (isQuickResumeSleep) {
+     saveSleepFrameBuffer();
+@@ -669,6 +746,9 @@ void setupDisplayAndFonts(bool seamless = false) {
  
  void setup() {
    BoardConfig::holdPowerRails();
@@ -440,11 +484,32 @@ index 30cd81b..bcb70fc 100644
  
  #ifdef ENABLE_SERIAL_LOG
  #ifdef CROSSPOINT_WAIT_FOR_USB_SERIAL
-@@ -775,9 +814,116 @@ void setup() {
+@@ -775,9 +855,142 @@ void setup() {
      SETTINGS.readerMenuStyle = CrossPointSettings::READER_MENU_TOOLBAR;
    }
    SETTINGS.loadFromFile();
 +#if defined(STICKY_MULTIBOOT) && STICKY_MULTIBOOT
++  if (Storage.exists(sticky_sleep_image::kSdSleepBinPath)) {
++    HalFile sf;
++    if (Storage.openFileForRead("MAIN", sticky_sleep_image::kSdSleepBinPath, sf) &&
++        sf.fileSize() == sticky_sleep_image::kFrameBytes) {
++      auto* sleepBuf = static_cast<uint8_t*>(
++          heap_caps_malloc(sticky_sleep_image::kFrameBytes, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
++      if (!sleepBuf) sleepBuf = static_cast<uint8_t*>(malloc(sticky_sleep_image::kFrameBytes));
++      if (sleepBuf) {
++        if (sf.read(sleepBuf, sticky_sleep_image::kFrameBytes) ==
++            static_cast<int>(sticky_sleep_image::kFrameBytes)) {
++          sticky_sleep_image::saveToFlash(sleepBuf, sticky_sleep_image::kFlagOriginSd);
++        }
++        free(sleepBuf);
++      }
++    }
++  } else {
++    sticky_sleep_image::Header hdr{};
++    if (sticky_sleep_image::readHeader(hdr) && (hdr.flags & sticky_sleep_image::kFlagOriginSd) != 0) {
++      sticky_sleep_image::clearFlash();
++    }
++  }
 +  const bool firstSettingsBoot = !Storage.exists("/.crosspoint/settings.json") && !Storage.exists("/.crosspoint/settings.bin");
 +  WIFI_STORE.loadFromFile();
 +  {
@@ -549,15 +614,20 @@ index 30cd81b..bcb70fc 100644
 +#endif
 +    }
 +    if (time(nullptr) < sticky_time::kMinValidEpoch) {
++#if SOC_I2C_NUM > 1
++      Wire1.begin(sticky_board::kPinSensorSda, sticky_board::kPinSensorScl, 400000);
++      sticky_time::syncSystemClockFromPcf8563(Wire1);
++#else
 +      Wire.begin(sticky_board::kPinSensorSda, sticky_board::kPinSensorScl, 400000);
 +      sticky_time::syncSystemClockFromPcf8563(Wire);
++#endif
 +    }
 +  }
 +#endif
    RECENT_BOOKS.loadFromFile();
    I18N.setLanguage(static_cast<Language>(SETTINGS.language));
    KOREADER_STORE.loadFromFile();
-@@ -825,7 +971,7 @@ void setup() {
+@@ -825,7 +1038,7 @@ void setup() {
        // Most devices return to sleep after a USB-powered cold boot.
        LOG_DBG("MAIN", "Wakeup reason: After USB Power");
  #if FREEINK_DEVICE_X4PRO || FREEINK_DEVICE_X4CLASSIC || FREEINK_DEVICE_PAPERMONO || FREEINK_DEVICE_EEGO_A4 || \
@@ -566,7 +636,7 @@ index 30cd81b..bcb70fc 100644
        // X4 Pro must stay awake so USB Serial/JTAG remains available after leaving
        // USB Drive and reconnecting the cable. Paper Mono has no armable GPIO wake
        // (its button is behind the PMIC). Metalio also needs native USB available
-@@ -973,8 +1119,58 @@ void loop() {
+@@ -973,8 +1186,58 @@ void loop() {
    const unsigned long loopStartTime = millis();
    static unsigned long lastMemPrint = 0;
  
@@ -625,7 +695,7 @@ index 30cd81b..bcb70fc 100644
  
    // Bluetooth page turner, before the USB drive's early return: a card handed to USB stops the radio
    // before anything else.
-@@ -1127,10 +1323,15 @@ void loop() {
+@@ -1127,10 +1390,15 @@ void loop() {
      if (gpio.isPressed(HalGPIO::BTN_DOWN)) {
        return;
      }

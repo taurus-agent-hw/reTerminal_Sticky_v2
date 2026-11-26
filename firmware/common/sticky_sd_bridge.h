@@ -8,6 +8,7 @@
 #include <FS.h>
 #include <SD.h>
 #include <SPI.h>
+#include <driver/gpio.h>
 
 #include <algorithm>
 #include <cstdio>
@@ -50,15 +51,43 @@ struct Ota0Preferences {
 class ScopedSdMount {
  public:
   ScopedSdMount() {
+    static constexpr int kSdPins[] = {
+        sticky_board::kPinSdCs,    sticky_board::kPinSdPwrEn, sticky_board::kPinSdCdDet,
+        sticky_board::kPinSpiMiso, sticky_board::kPinSpiSck,   sticky_board::kPinSpiMosi,
+        sticky_board::kPinEpdCs,
+    };
+    for (int p : kSdPins) {
+      gpio_hold_dis(static_cast<gpio_num_t>(p));
+    }
+
     sticky_board::deselectSpiSlaves();
+    const bool cdInserted = sticky_board::isSdCardDetectLow();
     pinMode(sticky_board::kPinSdPwrEn, OUTPUT);
     digitalWrite(sticky_board::kPinSdPwrEn, HIGH);
-    delay(12);
-    SPI.begin(sticky_board::kPinSpiSck, sticky_board::kPinSpiMiso, sticky_board::kPinSpiMosi);
-    mounted_ = SD.begin(sticky_board::kPinSdCs, SPI, kSdSpiFreqHz);
-    if (!mounted_) {
+    delay(cdInserted ? 45 : 15);
+
+    const int maxAttempts = cdInserted ? 3 : 1;
+    static constexpr uint32_t kFreqs[3] = {kSdSpiFreqHz, 12000000u, 8000000u};
+    for (int attempt = 0; attempt < maxAttempts; ++attempt) {
+      SPI.begin(sticky_board::kPinSpiSck, sticky_board::kPinSpiMiso, sticky_board::kPinSpiMosi);
+      sticky_board::deselectSpiSlaves();
+      SPI.beginTransaction(SPISettings(400000u, MSBFIRST, SPI_MODE0));
+      for (int i = 0; i < 10; ++i) SPI.transfer(0xFF);
+      SPI.endTransaction();
+
+      mounted_ = SD.begin(sticky_board::kPinSdCs, SPI, kFreqs[attempt]);
+      if (mounted_) break;
       SD.end();
       sticky_board::deselectSpiSlaves();
+      if (attempt + 1 < maxAttempts) {
+        digitalWrite(sticky_board::kPinSdPwrEn, LOW);
+        delay(45);
+        digitalWrite(sticky_board::kPinSdPwrEn, HIGH);
+        delay(45);
+      }
+    }
+    if (!mounted_) {
+      digitalWrite(sticky_board::kPinSdPwrEn, LOW);
     }
   }
 
@@ -67,6 +96,7 @@ class ScopedSdMount {
       SD.end();
     }
     sticky_board::deselectSpiSlaves();
+    digitalWrite(sticky_board::kPinSdPwrEn, LOW);
   }
 
   bool ok() const { return mounted_; }
@@ -127,6 +157,33 @@ inline bool readBinaryExact(const char* path, uint8_t* dst, const size_t expecte
   }
   f.close();
   return total == expectedBytes;
+}
+
+inline bool writeBinaryExact(const char* path, const uint8_t* data, const size_t len) {
+  if (!path || !data || len == 0) return false;
+  ScopedSdMount sd;
+  if (!sd.ok()) return false;
+  if (!SD.exists(kSharedDir)) SD.mkdir(kSharedDir);
+  const std::string tmpPath = std::string(path) + ".tmp";
+  File f = SD.open(tmpPath.c_str(), FILE_WRITE);
+  if (!f) return false;
+  const size_t written = f.write(data, len);
+  f.flush();
+  f.close();
+  if (written != len) {
+    SD.remove(tmpPath.c_str());
+    return false;
+  }
+  if (SD.exists(path)) SD.remove(path);
+  return SD.rename(tmpPath.c_str(), path);
+}
+
+inline bool removeFileIfExists(const char* path) {
+  if (!path) return false;
+  ScopedSdMount sd;
+  if (!sd.ok()) return false;
+  if (!SD.exists(path)) return true;
+  return SD.remove(path);
 }
 
 #if STICKY_SD_HAS_JSON

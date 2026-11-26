@@ -471,6 +471,9 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--min-text-chars", type=float, default=None, help="Auto-detect scanned PDF below N chars/page")
     ap.add_argument("--skip-fonts", action="store_true", help="Skip extracting Noto CJK OTF fonts")
     ap.add_argument("--skip-ebooks", action="store_true", help="Only initialize directories and fonts")
+    ap.add_argument("--sleep-image", default=None, help="Optional PNG/JPG/BMP written to /sticky/sleep_screen.bin & /sleep.bmp")
+    ap.add_argument("--sleep-fit", choices=["crop", "contain", "stretch"], default="crop")
+    ap.add_argument("--sleep-dither", choices=["floyd", "threshold"], default="floyd")
     ap.add_argument("--build-fonts-only", action="store_true", help="Only extract firmware/ota_1_voice/fonts/NotoSansTC-Regular.otf without SD card")
     args = ap.parse_args(argv)
 
@@ -508,6 +511,17 @@ def main(argv: list[str] | None = None) -> int:
         d.mkdir(parents=True, exist_ok=True)
 
     sync_sd_shared_config(sd_root, tz_val, loc_val)
+
+    if args.sleep_image:
+        src_img = Path(args.sleep_image)
+        if not src_img.is_file():
+            print(f"ERROR: Sleep image not found: {src_img}", file=sys.stderr)
+            return 1
+        sys.path.insert(0, str(Path(__file__).resolve().parent))
+        from set_sleep_image import write_sleep_files_to_sd  # type: ignore
+
+        bin_p, bmp_p = write_sleep_files_to_sd(src_img, sd_root, fit=args.sleep_fit, dither=args.sleep_dither)
+        print(f"[SLEEP] Installed {bin_p} & {bmp_p}")
 
     if not args.skip_fonts:
         extract_tc_fonts(fonts_dir, extra_font_dir)

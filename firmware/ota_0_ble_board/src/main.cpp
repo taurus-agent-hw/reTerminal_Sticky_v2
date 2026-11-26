@@ -40,6 +40,7 @@
 #include "sticky_menu.h"
 #include "sticky_multiboot.h"
 #include "sticky_sd_bridge.h"
+#include "sticky_sleep_image.h"
 #include "sticky_time.h"
 
 #if __has_include("sticky_wifi_secrets.h")
@@ -95,6 +96,8 @@ enum CmdType : uint8_t {
   CMD_CLEAR = 0x05,
   CMD_OPEN_MENU = 0x06,
   CMD_EXIT = 0x07,
+  CMD_SET_SLEEP_IMG = 0x08,
+  CMD_CLEAR_SLEEP_IMG = 0x09,
 };
 
 enum EventType : uint8_t {
@@ -278,8 +281,13 @@ void beepShort(uint16_t freqHz, uint16_t durMs) {
 uint32_t rtcNowEpoch(struct tm* outLocalTm = nullptr) {
   time_t ep = time(nullptr);
   if (ep < sticky_time::kMinValidEpoch) {
+#if SOC_I2C_NUM > 1
+    Wire1.begin(sticky_board::kPinSensorSda, sticky_board::kPinSensorScl, 400000);
+    ep = sticky_time::syncSystemClockFromPcf8563(Wire1);
+#else
     Wire.begin(sticky_board::kPinSensorSda, sticky_board::kPinSensorScl, 400000);
     ep = sticky_time::syncSystemClockFromPcf8563(Wire);
+#endif
   }
   if (ep < sticky_time::kMinValidEpoch) return 0;
   struct tm loc{};
@@ -457,8 +465,13 @@ bool applyTimeObject(JsonObjectConst doc) {
 
   struct timeval tv{utcEpoch, 0};
   settimeofday(&tv, nullptr);
+#if SOC_I2C_NUM > 1
+  Wire1.begin(sticky_board::kPinSensorSda, sticky_board::kPinSensorScl, 400000);
+  sticky_time::writePcf8563Utc(utcEpoch, Wire1);
+#else
   Wire.begin(sticky_board::kPinSensorSda, sticky_board::kPinSensorScl, 400000);
   sticky_time::writePcf8563Utc(utcEpoch, Wire);
+#endif
 
   struct tm loc{};
   if (!localtime_r(&utcEpoch, &loc)) return false;
@@ -601,6 +614,21 @@ void loadSdCardSharedState() {
       sticky_sd_bridge::readBinaryExact(sticky_sd_bridge::kUsbStandbyPath, sdStandbyBackup, kFrame1BitSize)) {
     hasSdStandby = true;
   }
+
+  // Sync optional custom Deep Sleep artwork (/sticky/sleep_screen.bin -> storage flash cache)
+  auto* tmpSleep = static_cast<uint8_t*>(
+      heap_caps_malloc(kFrame1BitSize, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
+  if (tmpSleep) {
+    if (sticky_sd_bridge::readBinaryExact(sticky_sleep_image::kSdSleepBinPath, tmpSleep, kFrame1BitSize)) {
+      sticky_sleep_image::saveToFlash(tmpSleep, sticky_sleep_image::kFlagOriginSd);
+    } else if (sticky_board::isSdCardDetectLow()) {
+      sticky_sleep_image::Header shdr{};
+      if (sticky_sleep_image::readHeader(shdr) && (shdr.flags & sticky_sleep_image::kFlagOriginSd) != 0) {
+        sticky_sleep_image::clearFlash();
+      }
+    }
+    free(tmpSleep);
+  }
 }
 
 bool isUsbAttached() {
@@ -644,8 +672,40 @@ void stopBleIfActive() {
   stopBleIfActive();
   Serial.flush();
 
+  if (manualPowerOff && displayInited) {
+    uint8_t* fb = display.getFrameBuffer();
+    if (fb) {
+      bool renderedCustom =
+          sticky_sd_bridge::readBinaryExact(sticky_sleep_image::kSdSleepBinPath, fb, kFrame1BitSize);
+      if (!renderedCustom) {
+        renderedCustom = sticky_sleep_image::loadFromFlash(fb, kFrame1BitSize);
+      }
+      if (renderedCustom) {
+        display.displayBuffer(freeink::FreeInkDisplay::FULL_REFRESH);
+      } else {
+        const auto& tr = sticky_i18n::trBundle();
+        sticky_menu::SystemMenu::drawTransitionBox(
+            display, canvas, tr.msg_entering_sleep, tr.msg_release_wake_ok);
+      }
+    }
+    sticky_multiboot::waitForWakeButtonsRelease(sticky_multiboot::kWakeMaskOkOnly);
+  }
+
   uint64_t wakeMask = manualPowerOff ? sticky_multiboot::kWakeMaskOkOnly
                                      : sticky_multiboot::kWakeMaskAllButtons;
+#if SOC_I2C_NUM > 1
+  if (!manualPowerOff && rtcState.imuTapWake) {
+    Wire1.begin(sticky_board::kPinSensorSda, sticky_board::kPinSensorScl, 400000);
+    if (sticky_imu::armDoubleTapWakeActiveLow(Wire1)) {
+      wakeMask |= sticky_multiboot::kWakeMaskImuInt;
+    } else {
+      sticky_imu::powerDown(Wire1);
+    }
+  } else {
+    Wire1.begin(sticky_board::kPinSensorSda, sticky_board::kPinSensorScl, 400000);
+    sticky_imu::powerDown(Wire1);
+  }
+#else
   if (!manualPowerOff && rtcState.imuTapWake) {
     Wire.begin(sticky_board::kPinSensorSda, sticky_board::kPinSensorScl, 400000);
     if (sticky_imu::armDoubleTapWakeActiveLow(Wire)) {
@@ -657,6 +717,7 @@ void stopBleIfActive() {
     Wire.begin(sticky_board::kPinSensorSda, sticky_board::kPinSensorScl, 400000);
     sticky_imu::powerDown(Wire);
   }
+#endif
 
   if (displayInited) {
     display.deepSleep();
@@ -859,8 +920,13 @@ void ensureTlsWallClock() {
   while (millis() < deadline) {
     const time_t nowT = time(nullptr);
     if (nowT >= sticky_time::kMinValidEpoch) {
+#if SOC_I2C_NUM > 1
+      Wire1.begin(sticky_board::kPinSensorSda, sticky_board::kPinSensorScl, 400000);
+      sticky_time::writePcf8563Utc(nowT, Wire1);
+#else
       Wire.begin(sticky_board::kPinSensorSda, sticky_board::kPinSensorScl, 400000);
       sticky_time::writePcf8563Utc(nowT, Wire);
+#endif
       return;
     }
     delay(50);
@@ -1313,8 +1379,13 @@ void enterUsbDisplayMode() {
   runMode = RunMode::UsbDisplay;
   isSlowUsbIdle = false;
   setCpuFrequencyMhz(240);
+#if SOC_I2C_NUM > 1
+  Wire1.begin(sticky_board::kPinSensorSda, sticky_board::kPinSensorScl, 400000);
+  sticky_imu::beginOrientationMode(Wire1);
+#else
   Wire.begin(sticky_board::kPinSensorSda, sticky_board::kPinSensorScl, 400000);
   sticky_imu::beginOrientationMode(Wire);
+#endif
   lastImuOrientation = 0xFF;
   snprintf(statusHeaderLine, sizeof(statusHeaderLine), "%s", sticky_i18n::trBundle().msg_usb_streaming);
 }
@@ -1365,6 +1436,55 @@ void processSerialFrames() {
       sendUsbEvent(EVT_ACK, 0, hdr.cmd, 0);
       exitUsbDisplayModeToDashboard();
       return;
+    }
+
+    if (hdr.cmd == CMD_SET_SLEEP_IMG) {
+      uint8_t statusCode = 1;
+      uint8_t* stage = static_cast<uint8_t*>(
+          heap_caps_malloc(kFrame1BitSize, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
+      if (!stage) stage = static_cast<uint8_t*>(malloc(kFrame1BitSize));
+      if (stage) {
+        bool decoded = false;
+        if ((hdr.flags & 0x04) && hdr.len > 0) {
+          decoded = (tinfl_decompress_mem_to_mem(
+                         stage, kFrame1BitSize, rxPayloadBuf, hdr.len, TINFL_FLAG_PARSE_ZLIB_HEADER) ==
+                     kFrame1BitSize);
+        } else if (hdr.len == kFrame1BitSize) {
+          memcpy(stage, rxPayloadBuf, kFrame1BitSize);
+          decoded = true;
+        }
+        if (decoded) {
+          const uint16_t originFlag =
+              sticky_board::isSdCardDetectLow() ? sticky_sleep_image::kFlagOriginSd : 0u;
+          if (sticky_sleep_image::saveToFlash(stage, originFlag)) {
+            statusCode = 0;
+          }
+          if (sticky_board::isSdCardDetectLow()) {
+            sticky_sd_bridge::writeBinaryExact(sticky_sleep_image::kSdSleepBinPath, stage, kFrame1BitSize);
+          }
+          if ((hdr.flags & 0x08) && displayInited) {
+            uint8_t* fb = display.getFrameBuffer();
+            if (fb) {
+              memcpy(fb, stage, kFrame1BitSize);
+              display.displayBuffer(freeink::FreeInkDisplay::FULL_REFRESH);
+            }
+          }
+        } else {
+          statusCode = 5;
+        }
+        free(stage);
+      }
+      sendUsbEvent(EVT_ACK, statusCode, hdr.cmd, 0);
+      continue;
+    }
+
+    if (hdr.cmd == CMD_CLEAR_SLEEP_IMG) {
+      const bool clearedFlash = sticky_sleep_image::clearFlash();
+      if (sticky_board::isSdCardDetectLow()) {
+        sticky_sd_bridge::removeFileIfExists(sticky_sleep_image::kSdSleepBinPath);
+      }
+      sendUsbEvent(EVT_ACK, clearedFlash ? 0 : 1, hdr.cmd, 0);
+      continue;
     }
 
     enterUsbDisplayMode();
@@ -1543,7 +1663,11 @@ void setup() {
   Serial.begin(kUartBaud);
   setCpuFrequencyMhz(80);
   analogReadResolution(12);
+#if SOC_I2C_NUM > 1
+  Wire1.begin(sticky_board::kPinSensorSda, sticky_board::kPinSensorScl, 400000);
+#else
   Wire.begin(sticky_board::kPinSensorSda, sticky_board::kPinSensorScl, 400000);
+#endif
   rtc.begin();
 
   const esp_sleep_wakeup_cause_t wakeCause = esp_sleep_get_wakeup_cause();
@@ -1562,7 +1686,11 @@ void setup() {
     sticky_time::bootInitTimezone(rtcState.posixTz[0] ? rtcState.posixTz : STICKY_TIMEZONE,
                                   rtcState.posixTz, sizeof(rtcState.posixTz));
   }
+#if SOC_I2C_NUM > 1
+  sticky_time::syncSystemClockFromPcf8563(Wire1);
+#else
   sticky_time::syncSystemClockFromPcf8563(Wire);
+#endif
 
   currentPage = std::max(0, std::min(3, rtcState.currentPage));
   lastRenderedMinute = rtcState.lastRenderedMinute;
@@ -1619,11 +1747,11 @@ void setup() {
     rtcState.wakeSeq = 0;
   }
 
-  initInteractivePeripherals();
   loadPersistedData();
   if (wakeCause != ESP_SLEEP_WAKEUP_EXT1 || !rtcState.prefsLoaded) {
     loadSdCardSharedState();
   }
+  initInteractivePeripherals();
   updateRtcStrings();
 
   // If woken from deep sleep by a brief OK tap (<600ms already released), honor Fast-PTT optional or wake view:
@@ -1643,6 +1771,7 @@ void setup() {
   dirtyScreen = true;
   renderDashboardFrame();
   publishTelemetry();
+  Serial.printf("[OTA0] ready ms=%lu usb=%d\n", millis(), cachedUsbAttached ? 1 : 0);
 }
 
 void loop() {
@@ -1795,7 +1924,11 @@ void loop() {
 
       if (nowMs - lastImuPollMs >= 600UL) {
         lastImuPollMs = nowMs;
+#if SOC_I2C_NUM > 1
+        const uint8_t ori = sticky_imu::readOrientationCode(Wire1);
+#else
         const uint8_t ori = sticky_imu::readOrientationCode(Wire);
+#endif
         if (ori != 0xFF && ori != lastImuOrientation) {
           lastImuOrientation = ori;
           static constexpr uint16_t kDeg[4] = {0, 90, 180, 270};
