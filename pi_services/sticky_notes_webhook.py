@@ -8,26 +8,33 @@ import base64
 import datetime as dt
 import hashlib
 import hmac
+import io
 import json
 import os
 import re
 import subprocess
+import sys
 from collections import OrderedDict
 from pathlib import Path
 from typing import Any
 
 import aiohttp
 from aiohttp import web
+from PIL import Image
 
 from sticky_stock_feed import (
     ENV_PATH,
+    SLEEP_BIN_FILE,
     active_locale,
     active_tz_info,
+    append_memo_entry,
     bump_control_stocks_rev,
     clean_env_val,
+    delete_memo_entry,
     get_ha_state,
     get_sync_snapshot,
     load_env,
+    load_recent_memos,
     normalize_locale,
     now_local,
     read_control_state,
@@ -35,6 +42,10 @@ from sticky_stock_feed import (
     update_stock_slot,
     write_control_state,
 )
+from sticky_studio_html import STUDIO_HTML
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "scripts"))
+import set_sleep_image as sleep_img_lib  # type: ignore
 
 
 def collect_gemini_keys(env: dict[str, str]) -> list[str]:
@@ -57,7 +68,7 @@ def safe_slug(name: str, fallback: str = "未分類書摘") -> str:
 
 
 def normalize_meta(meta: dict[str, Any]) -> dict[str, Any]:
-    """Normalize Tri-Boot v2.1 metadata fields alongside backward-compatible keys."""
+    """Normalize Tri-Boot v2.1+ metadata fields alongside quick voice memos."""
     chapter = meta.get("chapter_title") or meta.get("chapter") or ""
     prog = meta.get("reading_progress_pct")
     if prog is None:
@@ -68,11 +79,16 @@ def normalize_meta(meta: dict[str, Any]) -> dict[str, Any]:
     raw_text = meta.get("current_page_text")
     has_text_layer = raw_text is not None
     excerpt = str(raw_text).strip() if has_text_layer else ""
+    book_title = str(meta.get("book_title") or "").strip()
+    book_file = str(meta.get("book_file") or "").strip()
+    raw_type = str(meta.get("note_type") or "").strip().lower()
+    note_type = "memo" if (raw_type == "memo" or (not raw_type and not book_title and not book_file)) else "reading"
     return {
         "note_id": str(meta.get("note_id") or ""),
+        "note_type": note_type,
         "recorded_at": str(meta.get("recorded_at") or ""),
-        "book_file": str(meta.get("book_file") or ""),
-        "book_title": str(meta.get("book_title") or ""),
+        "book_file": book_file,
+        "book_title": book_title,
         "chapter_title": str(chapter),
         "page": meta.get("page", "?"),
         "total_pages": meta.get("total_pages", "?"),
@@ -97,14 +113,32 @@ async def call_gemini_audio(
     keys: list[str],
     wav_bytes: bytes,
     norm_meta: dict[str, Any],
-) -> tuple[str | None, str | None, str]:
-    """Send WAV + page metadata to Gemini for TC transcription + insight."""
+) -> tuple[str | None, str | None, str | None, str]:
+    """Send WAV + metadata to Gemini for TC transcription, title, and insight/memo."""
     if not keys:
-        return None, None, "no GEMINI_API_KEY configured"
+        return None, None, None, "no GEMINI_API_KEY configured"
 
     b64_audio = base64.b64encode(wav_bytes).decode("ascii")
     is_en = active_locale() == "en-US"
-    if is_en:
+    is_memo = norm_meta.get("note_type") == "memo"
+    if is_memo:
+        if is_en:
+            prompt = (
+                "Act as a concise personal voice-memo assistant in **English**.\n"
+                "Return a pure JSON object (no markdown code fences):\n"
+                '{"title": "short 3-8 word memo title", '
+                '"transcript": "cleaned verbatim transcript with punctuation", '
+                '"summary": "concise bullet action items / key memo summary (<=120 chars)"}\n'
+            )
+        else:
+            prompt = (
+                "請你扮演使用者的個人語音備忘錄秘書，以**繁體中文（台灣用語）**整理這段語音備忘。\n"
+                "請回傳純 JSON 物件（不要 markdown code fence），格式為：\n"
+                '{"title": "不超過16字的簡潔備忘主旨標題", '
+                '"transcript": "語音逐字稿（修正同音錯字並補上標點）", '
+                '"summary": "精煉重點摘要或待辦提醒事項（120字內）"}\n'
+            )
+    elif is_en:
         page_ctx = (
             norm_meta["current_page_text"]
             if norm_meta["has_text_layer"] and norm_meta["current_page_text"]
@@ -113,7 +147,8 @@ async def call_gemini_audio(
         prompt = (
             "Act as a concise reading research assistant in **English**.\n"
             "Return a pure JSON object (no markdown code fences) in the format:\n"
-            '{"transcript": "cleaned verbatim transcript with punctuation", '
+            '{"title": "short note heading", '
+            '"transcript": "cleaned verbatim transcript with punctuation", '
             '"summary": "2-4 bullet insights linking the spoken note to the book page"}\n\n'
             f"Book Title: {norm_meta['book_title']}\n"
             f"Chapter: {norm_meta['chapter_title']}\n"
@@ -129,7 +164,8 @@ async def call_gemini_audio(
         prompt = (
             "請你扮演使用者的閱讀研究助理，以**繁體中文（台灣用語）**處理這段閱讀當下的語音筆記。\n"
             "請回傳純 JSON 物件（不要 markdown code fence），格式為：\n"
-            '{"transcript": "語音逐字稿（修正同音錯字並補上標點）", '
+            '{"title": "不超過16字的書摘標題", '
+            '"transcript": "語音逐字稿（修正同音錯字並補上標點）", '
             '"summary": "精煉重點整理與書頁內容的關聯分析（2~4 點條列）"}\n\n'
             f"書籍標題：{norm_meta['book_title']}\n"
             f"章節：{norm_meta['chapter_title']}\n"
@@ -161,30 +197,59 @@ async def call_gemini_audio(
                     cleaned = re.sub(r"^```(?:json)?\s*|\s*```$", "", cand, flags=re.S).strip()
                     try:
                         parsed = json.loads(cleaned)
-                        return parsed.get("transcript", ""), parsed.get("summary", ""), "ok"
+                        return parsed.get("title", ""), parsed.get("transcript", ""), parsed.get("summary", ""), "ok"
                     except Exception:
-                        return cand, "", "raw"
+                        return "", cand, "", "raw"
                 last_err = f"HTTP {resp.status}: {txt[:200]}"
         except Exception as exc:
             last_err = str(exc)
-    return None, None, last_err
+    return None, None, None, last_err
 
 
 def render_note_markdown(
     ts: dt.datetime,
     norm_meta: dict[str, Any],
+    ai_title: str | None,
     transcript: str | None,
     summary: str | None,
     audio_rel: str,
     ai_status: str,
 ) -> str:
     is_en = active_locale() == "en-US"
+    is_memo = norm_meta.get("note_type") == "memo"
+    secs = norm_meta["duration_sec"]
+    if is_memo:
+        heading = ai_title.strip() if ai_title and ai_title.strip() else ("Voice Memo" if is_en else "語音備忘錄")
+        if is_en:
+            lines = [
+                f"## {ts.strftime('%Y-%m-%d %H:%M:%S')} | {heading}",
+                "",
+                f"- **Duration**: {secs:.1f} s | **Audio**: `{audio_rel}`",
+            ]
+            if norm_meta["note_id"]:
+                lines.append(f"- **Memo ID**: `{norm_meta['note_id']}`")
+            if summary:
+                lines.extend(["", "### AI Summary", "", summary.strip()])
+            lines.extend(["", "### Transcript", "", transcript.strip() if transcript else f"(Pending transcription: {ai_status})"])
+        else:
+            lines = [
+                f"## {ts.strftime('%Y-%m-%d %H:%M:%S')}｜{heading}",
+                "",
+                f"- **錄音長度**：{secs:.1f} 秒｜**音檔**：`{audio_rel}`",
+            ]
+            if norm_meta["note_id"]:
+                lines.append(f"- **備忘錄編號**：`{norm_meta['note_id']}`")
+            if summary:
+                lines.extend(["", "### AI 重點摘要與待辦", "", summary.strip()])
+            lines.extend(["", "### 語音逐字稿", "", transcript.strip() if transcript else f"（待補轉錄：{ai_status}）"])
+        lines.extend(["", "---", ""])
+        return "\n".join(lines)
+
     book = norm_meta["book_title"] or ("Untitled Book" if is_en else "未命名書籍")
     chapter = norm_meta["chapter_title"] or "—"
     page = norm_meta["page"]
     total_pages = norm_meta["total_pages"]
     pct = norm_meta["reading_progress_pct"]
-    secs = norm_meta["duration_sec"]
     excerpt = norm_meta["current_page_text"]
 
     if is_en:
@@ -227,14 +292,17 @@ def write_outputs(
     ts: dt.datetime,
     norm_meta: dict[str, Any],
     wav_bytes: bytes,
+    ai_title: str | None,
     transcript: str | None,
     summary: str | None,
     ai_status: str,
 ) -> dict[str, str]:
     nc_base = Path(clean_env_val("NEXTCLOUD_READING_NOTES_DIR", "./reading_notes/nextcloud", env))
     oc_base = Path(clean_env_val("OPENCLAW_READING_NOTES_DIR", "./reading_notes/openclaw", env))
+    studio_audio_dir = Path(__file__).resolve().parent / "reading_notes" / "_audio"
     month_dir = ts.strftime("%Y-%m")
-    slug = safe_slug(norm_meta["book_title"])
+    is_memo = norm_meta.get("note_type") == "memo"
+    slug = safe_slug("VoiceMemo" if is_memo else norm_meta["book_title"], fallback="語音備忘錄" if is_memo else "未分類書摘")
     audio_name = f"{ts.strftime('%Y%m%d_%H%M%S')}_{slug[:32]}.wav"
 
     nc_parent = nc_base if nc_base.exists() else nc_base.parent
@@ -242,11 +310,16 @@ def write_outputs(
     gid = nc_parent.stat().st_gid if (nc_parent.exists() and hasattr(os, "getgid")) else 0
 
     audio_rel = f"_audio/{month_dir}/{audio_name}"
-    nc_md_path = nc_base / month_dir / f"{slug}.md"
-    nc_audio_path = nc_base / audio_rel
-    oc_md_path = oc_base / f"{ts.strftime('%Y-%m-%d')}_{slug}.md"
+    if is_memo:
+        nc_md_path = nc_base / "VoiceMemos" / month_dir / f"{ts.strftime('%Y-%m-%d')}_VoiceMemos.md"
+        nc_audio_path = nc_base / "VoiceMemos" / audio_rel
+        oc_md_path = oc_base / "voice_memos" / f"{ts.strftime('%Y-%m-%d')}_memos.md"
+    else:
+        nc_md_path = nc_base / month_dir / f"{slug}.md"
+        nc_audio_path = nc_base / audio_rel
+        oc_md_path = oc_base / f"{ts.strftime('%Y-%m-%d')}_{slug}.md"
 
-    md_block = render_note_markdown(ts, norm_meta, transcript, summary, audio_rel, ai_status)
+    md_block = render_note_markdown(ts, norm_meta, ai_title, transcript, summary, audio_rel, ai_status)
 
     for target_dir in [nc_md_path.parent, nc_audio_path.parent]:
         target_dir.mkdir(parents=True, exist_ok=True)
@@ -257,14 +330,20 @@ def write_outputs(
                 pass
 
     nc_audio_path.write_bytes(wav_bytes)
+    studio_audio_dir.mkdir(parents=True, exist_ok=True)
+    (studio_audio_dir / audio_name).write_bytes(wav_bytes)
     if hasattr(os, "chown"):
         try:
             os.chown(nc_audio_path, uid, gid)
         except PermissionError:
             pass
 
-    title_str = norm_meta["book_title"] or slug
-    header = f"# {title_str} Reading Notes\n\n" if active_locale() == "en-US" else f"# {title_str} 閱讀筆記\n\n"
+    title_str = ("Voice Memos" if active_locale() == "en-US" else "語音備忘錄") if is_memo else (norm_meta["book_title"] or slug)
+    header = (
+        f"# {title_str}\n\n"
+        if is_memo
+        else (f"# {title_str} Reading Notes\n\n" if active_locale() == "en-US" else f"# {title_str} 閱讀筆記\n\n")
+    )
     if not nc_md_path.exists():
         nc_md_path.write_text(header + md_block, encoding="utf-8")
     else:
@@ -283,7 +362,12 @@ def write_outputs(
         with oc_md_path.open("a", encoding="utf-8") as f:
             f.write(md_block)
 
-    return {"nextcloud_md": str(nc_md_path), "nextcloud_wav": str(nc_audio_path), "openclaw_md": str(oc_md_path)}
+    return {
+        "nextcloud_md": str(nc_md_path),
+        "nextcloud_wav": str(nc_audio_path),
+        "openclaw_md": str(oc_md_path),
+        "studio_audio_name": audio_name,
+    }
 
 
 def scan_nextcloud(env: dict[str, str]) -> None:
@@ -322,11 +406,17 @@ class NoteServer:
             return False
         return (request.remote or "") in ("127.0.0.1", "::1", "localhost")
 
-    def _authorized(self, request: web.Request, expected: str) -> bool:
+    def _authorized(self, request: web.Request, expected: str, allow_query_token: bool = False) -> bool:
         if not expected:
             return self._is_loopback_direct(request)
         got = request.headers.get("Authorization", "")
-        return hmac.compare_digest(got, f"Bearer {expected}")
+        if got and hmac.compare_digest(got, f"Bearer {expected}"):
+            return True
+        if allow_query_token:
+            qtok = str(request.query.get("token") or "")
+            if qtok and hmac.compare_digest(qtok, expected):
+                return True
+        return False
 
     async def on_startup(self, _app: web.Application) -> None:
         self.session = aiohttp.ClientSession()
@@ -423,8 +513,18 @@ class NoteServer:
                     tz_tok = raw_tz.split(" ")[0].strip()
                     if tz_tok and "${" not in tz_tok:
                         patch["timezone"] = tz_tok
+                if "sleep_mode" in payload:
+                    sm = str(payload.get("sleep_mode") or "").strip().lower()
+                    patch["sleep_mode"] = "image" if sm in ("image", "custom", "1") else "calendar"
+                if "clock_view" in payload:
+                    patch["clock_view"] = 1 if self._parse_int(payload.get("clock_view"), 0) == 1 else 0
+                if "day_include_clock" in payload:
+                    raw_dc = payload.get("day_include_clock")
+                    patch["day_include_clock"] = bool(raw_dc) if isinstance(raw_dc, bool) else str(raw_dc).lower() in ("1", "true", "on")
+                if "rotate_sec" in payload:
+                    patch["rotate_sec"] = max(10, min(600, self._parse_int(payload.get("rotate_sec"), 20)))
                 if not patch:
-                    return web.json_response({"ok": False, "error": "missing locale or timezone"}, status=400)
+                    return web.json_response({"ok": False, "error": "missing preference fields"}, status=400)
                 patch["prefs_rev"] = int(cur.get("prefs_rev", 0)) + 1
                 patch["stocks_rev"] = int(cur.get("stocks_rev", 0)) + 1
                 ctrl = write_control_state(patch)
@@ -472,54 +572,188 @@ class NoteServer:
 
         norm_meta = normalize_meta(meta)
         now = now_local()
+        ai_title: str | None = None
         transcript: str | None = None
         summary: str | None = None
         ai_status = "pending"
 
         assert self.session is not None
         try:
-            transcript, summary, ai_status = await asyncio.wait_for(
+            ai_title, transcript, summary, ai_status = await asyncio.wait_for(
                 call_gemini_audio(self.session, self.gemini_keys, wav_bytes, norm_meta),
                 timeout=22.5,
             )
         except asyncio.TimeoutError:
             ai_status = "timeout (>22s), saved raw audio"
 
-        paths = write_outputs(self.env, now, norm_meta, wav_bytes, transcript, summary, ai_status)
+        paths = write_outputs(self.env, now, norm_meta, wav_bytes, ai_title, transcript, summary, ai_status)
         asyncio.get_running_loop().run_in_executor(None, scan_nextcloud, self.env)
         summary_short = make_short_summary(summary, transcript)
 
-        # Synchronize latest AI reading note onto Pi notice feed so ota_0 BLE/Wi-Fi & Home Assistant show it cleanly
+        # Synchronize latest AI reading note / memo onto Pi notice feed & rolling memos list
         is_en = active_locale() == "en-US"
-        book_short = (norm_meta["book_title"] or ("E-Book" if is_en else "電子書"))[:24]
-        n_title = (f"AI Note: {book_short}" if is_en else f"AI 讀書筆記：{book_short}")[:40]
-        if summary_short:
-            n_body = f"[{book_short}] {summary_short}" if is_en else f"《{book_short}》{summary_short}"
+        is_memo = norm_meta.get("note_type") == "memo"
+        if is_memo:
+            clean_title = (ai_title or ("Voice Memo" if is_en else "語音備忘錄")).strip()[:40]
+            n_title = clean_title
+            n_body = summary_short or (transcript or ("Voice memo archived." if is_en else "語音備忘錄已存檔。"))[:260]
         else:
-            n_body = (
-                f"[{book_short}] p.{norm_meta['page']}/{norm_meta['total_pages']} voice note archived."
-                if is_en
-                else f"《{book_short}》第 {norm_meta['page']}/{norm_meta['total_pages']} 頁語音筆記已歸檔。"
-            )
+            book_short = (norm_meta["book_title"] or ("E-Book" if is_en else "電子書"))[:24]
+            n_title = (ai_title or (f"AI Note: {book_short}" if is_en else f"AI 讀書筆記：{book_short}"))[:40]
+            if summary_short:
+                n_body = f"[{book_short}] {summary_short}" if is_en else f"《{book_short}》{summary_short}"
+            else:
+                n_body = (
+                    f"[{book_short}] p.{norm_meta['page']}/{norm_meta['total_pages']} voice note archived."
+                    if is_en
+                    else f"《{book_short}》第 {norm_meta['page']}/{norm_meta['total_pages']} 頁語音筆記已歸檔。"
+                )
+        append_memo_entry(
+            {
+                "id": norm_meta["note_id"] or f"memo_{int(now.timestamp())}",
+                "ts": now.strftime("%Y-%m-%d %H:%M"),
+                "note_type": norm_meta["note_type"],
+                "book_title": norm_meta["book_title"],
+                "title": n_title,
+                "summary": summary or "",
+                "summary_short": summary_short,
+                "transcript": transcript or "",
+                "audio_name": paths.get("studio_audio_name", ""),
+                "ai_status": ai_status,
+                "source": "ota0" if is_memo else "ota2",
+            }
+        )
         save_notice_packet(n_title, n_body)
         bump_control_stocks_rev()
 
         print(
-            f"[{now.isoformat()}] Saved note for '{norm_meta['book_title']}' p.{norm_meta['page']} "
+            f"[{now.isoformat()}] Saved {norm_meta['note_type']} '{norm_meta['book_title'] or n_title}' "
             f"({len(wav_bytes)} B) -> {ai_status}",
             flush=True,
         )
 
         resp_payload = {
             "ok": True,
+            "note_type": norm_meta["note_type"],
             "ai_status": ai_status,
+            "title": n_title,
+            "summary": summary or "",
             "summary_short": summary_short,
+            "transcript": transcript or "",
             "paths": paths,
         }
         self.recent_hashes[audio_digest] = resp_payload
         if len(self.recent_hashes) > 64:
             self.recent_hashes.popitem(last=False)
         return web.json_response(resp_payload)
+
+    async def handle_studio_page(self, _request: web.Request) -> web.Response:
+        return web.Response(text=STUDIO_HTML, content_type="text/html", charset="utf-8")
+
+    async def handle_studio_state(self, request: web.Request) -> web.Response:
+        if not self._authorized(request, self.sync_token):
+            return web.json_response({"ok": False, "error": "unauthorized"}, status=401)
+        snap = await get_sync_snapshot(force=False)
+        return web.json_response(
+            {
+                "ok": True,
+                "locale": snap["locale"],
+                "timezone": snap["timezone"],
+                "cached_at": snap["cached_at"],
+                "control": read_control_state(),
+                "pages": snap["pages"],
+                "memos": load_recent_memos(limit=50),
+                "has_sleep_image": SLEEP_BIN_FILE.is_file() and SLEEP_BIN_FILE.stat().st_size == 48000,
+            }
+        )
+
+    async def handle_studio_delete_memo(self, request: web.Request) -> web.Response:
+        if not self._authorized(request, self.sync_token):
+            return web.json_response({"ok": False, "error": "unauthorized"}, status=401)
+        memo_id = request.match_info.get("memo_id", "")
+        delete_memo_entry(memo_id)
+        return web.json_response({"ok": True})
+
+    async def handle_studio_audio(self, request: web.Request) -> web.Response:
+        if not self._authorized(request, self.sync_token, allow_query_token=True):
+            return web.json_response({"ok": False, "error": "unauthorized"}, status=401)
+        raw_name = Path(request.match_info.get("filename", "")).name
+        aud_path = Path(__file__).resolve().parent / "reading_notes" / "_audio" / raw_name
+        if not aud_path.is_file():
+            return web.json_response({"ok": False, "error": "not found"}, status=404)
+        return web.FileResponse(aud_path)
+
+    async def handle_studio_sleep_image_upload(self, request: web.Request) -> web.Response:
+        if not self._authorized(request, self.sync_token):
+            return web.json_response({"ok": False, "error": "unauthorized"}, status=401)
+        reader = await request.multipart()
+        img_bytes = b""
+        fit = "crop"
+        invert = False
+        usb_push = False
+        while True:
+            part = await reader.next()
+            if part is None:
+                break
+            if part.name == "image":
+                img_bytes = await part.read(decode=False)
+            elif part.name == "fit":
+                fit = (await part.text()).strip() or "crop"
+            elif part.name == "invert":
+                invert = (await part.text()).strip().lower() in ("true", "1", "yes")
+            elif part.name == "usb_push":
+                usb_push = (await part.text()).strip().lower() in ("true", "1", "yes")
+        if not img_bytes:
+            return web.json_response({"ok": False, "error": "empty image"}, status=400)
+        try:
+            src_img = Image.open(io.BytesIO(img_bytes))
+            gray = sleep_img_lib.prepare_portrait(src_img, fit=fit, invert=invert)
+            bw = sleep_img_lib.quantize_portrait(gray, dither="floyd")
+            panel_bin = sleep_img_lib.portrait_to_panel_1bit(bw)
+        except Exception as exc:
+            return web.json_response({"ok": False, "error": f"image decode failed: {exc}"}, status=400)
+
+        SLEEP_BIN_FILE.parent.mkdir(parents=True, exist_ok=True)
+        tmp = SLEEP_BIN_FILE.with_suffix(".bin.tmp")
+        tmp.write_bytes(panel_bin)
+        tmp.replace(SLEEP_BIN_FILE)
+
+        cur = read_control_state()
+        ctrl = write_control_state(
+            {
+                "sleep_img_rev": int(cur.get("sleep_img_rev", 0)) + 1,
+                "prefs_rev": int(cur.get("prefs_rev", 0)) + 1,
+            }
+        )
+        usb_ok = False
+        if usb_push:
+            port = clean_env_val("STICKY_USB_PORT", "/dev/ttyACM0", self.env)
+            try:
+                usb_ok = await asyncio.get_running_loop().run_in_executor(
+                    None, sleep_img_lib.push_sleep_via_usb, port, 921600, panel_bin, False, False
+                )
+            except Exception:
+                usb_ok = False
+        return web.json_response({"ok": True, "control": ctrl, "usb_pushed": usb_ok})
+
+    async def handle_studio_sleep_image_png(self, request: web.Request) -> web.Response:
+        if not self._authorized(request, self.sync_token, allow_query_token=True):
+            return web.json_response({"ok": False, "error": "unauthorized"}, status=401)
+        if not SLEEP_BIN_FILE.is_file() or SLEEP_BIN_FILE.stat().st_size != 48000:
+            return web.Response(status=404)
+        panel_bin = SLEEP_BIN_FILE.read_bytes()
+        img_panel = Image.frombytes("1", (800, 480), panel_bin)
+        portrait = img_panel.transpose(Image.ROTATE_270)
+        buf = io.BytesIO()
+        portrait.save(buf, format="PNG")
+        return web.Response(body=buf.getvalue(), content_type="image/png")
+
+    async def handle_sleep_bin(self, request: web.Request) -> web.Response:
+        if not self._authorized(request, self.sync_token):
+            return web.json_response({"ok": False, "error": "unauthorized"}, status=401)
+        if not SLEEP_BIN_FILE.is_file() or SLEEP_BIN_FILE.stat().st_size != 48000:
+            return web.Response(status=404)
+        return web.Response(body=SLEEP_BIN_FILE.read_bytes(), content_type="application/octet-stream")
 
 
 def main() -> None:
@@ -528,7 +762,7 @@ def main() -> None:
     port_raw = clean_env_val("STICKY_NOTES_LISTEN_PORT", "8765", env)
     port = int(port_raw) if port_raw.isdigit() else 8765
     srv = NoteServer(env)
-    app = web.Application(client_max_size=6 * 1024 * 1024)
+    app = web.Application(client_max_size=12 * 1024 * 1024)
     app.on_startup.append(srv.on_startup)
     app.on_cleanup.append(srv.on_cleanup)
     app.router.add_get("/reading-note/health", srv.health)
@@ -536,6 +770,13 @@ def main() -> None:
     app.router.add_get("/sticky-ble-sync", srv.handle_ble_sync)
     app.router.add_get("/sticky-ha-state", srv.handle_ha_state)
     app.router.add_post("/sticky-ha-control", srv.handle_ha_control)
+    app.router.add_get("/sticky-studio", srv.handle_studio_page)
+    app.router.add_get("/sticky-sleep-screen.bin", srv.handle_sleep_bin)
+    app.router.add_get("/api/studio/state", srv.handle_studio_state)
+    app.router.add_post("/api/studio/sleep-image", srv.handle_studio_sleep_image_upload)
+    app.router.add_get("/api/studio/sleep-image.png", srv.handle_studio_sleep_image_png)
+    app.router.add_delete("/api/studio/memos/{memo_id}", srv.handle_studio_delete_memo)
+    app.router.add_get("/api/studio/audio/{filename}", srv.handle_studio_audio)
     tz_name, _ = active_tz_info()
     print(
         f"Starting Sticky Webhook & Sync Server on http://{host}:{port} (locale={active_locale()}, TZ={tz_name})",

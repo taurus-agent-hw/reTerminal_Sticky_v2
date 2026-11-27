@@ -218,7 +218,18 @@ async def daemon_loop(
                 continue
 
             send_freeze = bool(state.get("close_freeze_pending", False)) or is_tw_close_freeze_window()
-            batch: list[dict[str, Any]] = [build_time_packet()]
+            batch: list[dict[str, Any]] = [
+                build_time_packet(),
+                {
+                    "t": "prefs",
+                    "sleep_mode": str(ctrl.get("sleep_mode") or "calendar"),
+                    "clock_view": int(ctrl.get("clock_view", 0)),
+                    "day_include_clock": bool(ctrl.get("day_include_clock", False)),
+                    "rotate_sec": int(ctrl.get("rotate_sec", 20)),
+                    "prefs_rev": cur_prefs_rev,
+                    "sleep_img_rev": int(ctrl.get("sleep_img_rev", 0)),
+                },
+            ]
             if content_changed or prefs_changed or woke_from_sleep or last_push_mono == 0 or send_freeze:
                 batch.extend(state["pages"])
                 batch.append(cur_notice)

@@ -7,7 +7,7 @@ substitutions:
   tts_pause_media_player: ""
   tts_mirror_text_entity: ""
   dev_0_entity: light.living_room_main
-  dev_0_label: "客廳燈"
+  dev_0_label: "客廳檯燈"
   dev_0_label_en: "Living Light"
   dev_0_icon: "[燈]"
   dev_0_icon_en: "[LGT]"
@@ -19,13 +19,13 @@ substitutions:
   dev_1_icon_en: "[LGT]"
   dev_1_action: light.toggle
   dev_2_entity: light.bedroom_lamp
-  dev_2_label: "臥室燈"
+  dev_2_label: "臥室檯燈"
   dev_2_label_en: "Bedroom Lamp"
   dev_2_icon: "[燈]"
   dev_2_icon_en: "[LGT]"
   dev_2_action: light.toggle
   dev_3_entity: light.study_desk
-  dev_3_label: "書房燈"
+  dev_3_label: "房間燈"
   dev_3_label_en: "Study Desk"
   dev_3_icon: "[燈]"
   dev_3_icon_en: "[LGT]"
@@ -42,6 +42,15 @@ substitutions:
   dev_5_icon: "[響]"
   dev_5_icon_en: "[SPK]"
   dev_5_action: media_player.media_play_pause
+  spk_cmd_0_label: "播輕音樂"
+  spk_cmd_0_label_en: "Relax"
+  spk_cmd_0_text: "播放輕音樂"
+  spk_cmd_1_label: "今日新聞"
+  spk_cmd_1_label_en: "News"
+  spk_cmd_1_text: "播報今日新聞"
+  spk_cmd_2_label: "明日天氣"
+  spk_cmd_2_label_en: "Weather"
+  spk_cmd_2_text: "查詢明日天氣"
 
 esphome:
   name: ${device_name}
@@ -53,7 +62,11 @@ esphome:
     - ../common/sticky_time.h
     - ../common/sticky_utf8.h
     - ../common/sticky_multiboot.h
+    - ../common/sticky_preferences.h
+    - ../common/sticky_calendar_font.h
+    - ../common/sticky_sleep_calendar.h
     - ../common/sticky_sleep_image.h
+    - sticky_ha_helpers.h
   platformio_options:
     board_build.arduino.memory_type: dio_opi
   on_boot:
@@ -146,6 +159,11 @@ font:
     glyphs:
       - "0123456789:.-/ []ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz語音對話切換系統電子書看板副屏深度休眠錄製聆聽中正在至家控制設備狀態頁釘選保持配網熱點開啟關閉繁燈扇響待機喚醒低量供充成功失敗連重離線新冷氣門窗簾視插座風除濕掃人車庫鎖"
   - file: "fonts/NotoSansTC-Regular.otf"
+    id: font_tile
+    size: 30
+    glyphs:
+      - "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz .-/:客廳檯燈餐臥室房間風扇小米音響"
+  - file: "fonts/NotoSansTC-Regular.otf"
     id: font_xl
     size: 64
     glyphs:
@@ -197,6 +215,22 @@ switch:
     internal: true
     restore_mode: ALWAYS_ON
     setup_priority: 1100
+  - platform: template
+    id: va_text_only_switch
+    name: "Voice Text-Only Reply"
+    optimistic: true
+    restore_mode: RESTORE_DEFAULT_OFF
+    lambda: 'return id(text_only_reply);'
+    turn_on_action:
+      - lambda: |-
+          id(text_only_reply) = true;
+          sticky_prefs::setVoiceTextOnly(true);
+      - component.update: epaper_display
+    turn_off_action:
+      - lambda: |-
+          id(text_only_reply) = false;
+          sticky_prefs::setVoiceTextOnly(false);
+      - component.update: epaper_display
 
 light:
   - platform: monochromatic
@@ -242,6 +276,106 @@ sensor:
     id: ha_out_temp
     entity_id: ${weather_entity}
     attribute: temperature
+
+  # Layer 2 internal numeric attributes (Lights, Dyson Fan, Speaker)
+  - platform: homeassistant
+    id: ha_lgt0_bri
+    entity_id: ${dev_0_entity}
+    attribute: brightness
+    internal: true
+    on_value:
+      - script.execute: home_state_repaint
+  - platform: homeassistant
+    id: ha_lgt0_ct
+    entity_id: ${dev_0_entity}
+    attribute: color_temp_kelvin
+    internal: true
+    on_value:
+      - script.execute: home_state_repaint
+  - platform: homeassistant
+    id: ha_lgt1_bri
+    entity_id: ${dev_1_entity}
+    attribute: brightness
+    internal: true
+    on_value:
+      - script.execute: home_state_repaint
+  - platform: homeassistant
+    id: ha_lgt1_ct
+    entity_id: ${dev_1_entity}
+    attribute: color_temp_kelvin
+    internal: true
+    on_value:
+      - script.execute: home_state_repaint
+  - platform: homeassistant
+    id: ha_lgt2_bri
+    entity_id: ${dev_2_entity}
+    attribute: brightness
+    internal: true
+    on_value:
+      - script.execute: home_state_repaint
+  - platform: homeassistant
+    id: ha_lgt2_ct
+    entity_id: ${dev_2_entity}
+    attribute: color_temp_kelvin
+    internal: true
+    on_value:
+      - script.execute: home_state_repaint
+  - platform: homeassistant
+    id: ha_lgt3_bri
+    entity_id: ${dev_3_entity}
+    attribute: brightness
+    internal: true
+    on_value:
+      - script.execute: home_state_repaint
+  - platform: homeassistant
+    id: ha_lgt3_ct
+    entity_id: ${dev_3_entity}
+    attribute: color_temp_kelvin
+    internal: true
+    on_value:
+      - script.execute: home_state_repaint
+  - platform: homeassistant
+    id: ha_fan_pct
+    entity_id: ${dev_4_entity}
+    attribute: percentage
+    internal: true
+    on_value:
+      - script.execute: home_state_repaint
+  - platform: homeassistant
+    id: ha_fan_timer
+    entity_id: number.living_room_fan_sleep_timer
+    attribute: ""
+    internal: true
+    on_value:
+      - script.execute: home_state_repaint
+  - platform: homeassistant
+    id: ha_fan_pm25
+    entity_id: sensor.living_room_fan_pm2_5
+    attribute: ""
+    internal: true
+    on_value:
+      - script.execute: home_state_repaint
+  - platform: homeassistant
+    id: ha_fan_aqi
+    entity_id: sensor.living_room_fan_air_quality_index
+    attribute: ""
+    internal: true
+    on_value:
+      - script.execute: home_state_repaint
+  - platform: homeassistant
+    id: ha_fan_hepa
+    entity_id: sensor.living_room_fan_hepa_filter_life
+    attribute: ""
+    internal: true
+    on_value:
+      - script.execute: home_state_repaint
+  - platform: homeassistant
+    id: ha_spk_vol
+    entity_id: ${dev_5_entity}
+    attribute: volume_level
+    internal: true
+    on_value:
+      - script.execute: home_state_repaint
 
   # BQ27220 Fuel Gauge (I2C @0x55)
   - platform: template
@@ -351,6 +485,43 @@ text_sensor:
     entity_id: ${weather_entity}
     attribute: ""
     name: "Weather State"
+
+  # Layer 2 internal HA state attributes
+  - platform: homeassistant
+    id: ha_fan_preset
+    entity_id: ${dev_4_entity}
+    attribute: preset_mode
+    internal: true
+    on_value:
+      - script.execute: home_state_repaint
+  - platform: homeassistant
+    id: ha_fan_osc
+    entity_id: ${dev_4_entity}
+    attribute: oscillating
+    internal: true
+    on_value:
+      - script.execute: home_state_repaint
+  - platform: homeassistant
+    id: ha_fan_night
+    entity_id: switch.living_room_fan_night_mode
+    attribute: ""
+    internal: true
+    on_value:
+      - script.execute: home_state_repaint
+  - platform: homeassistant
+    id: ha_spk_muted
+    entity_id: ${dev_5_entity}
+    attribute: is_volume_muted
+    internal: true
+    on_value:
+      - script.execute: home_state_repaint
+  - platform: homeassistant
+    id: ha_spk_title
+    entity_id: ${dev_5_entity}
+    attribute: media_title
+    internal: true
+    on_value:
+      - script.execute: home_state_repaint
 
 wifi:
   id: wifi_client
@@ -542,6 +713,18 @@ globals:
     type: int
     restore_value: no
     initial_value: '0'
+  - id: text_only_reply
+    type: bool
+    restore_value: yes
+    initial_value: 'false'
+  - id: subpage_dev
+    type: int
+    restore_value: no
+    initial_value: '-1'
+  - id: touch_start_ms
+    type: uint32_t
+    restore_value: no
+    initial_value: '0'
 
 voice_assistant:
   id: va
@@ -572,7 +755,7 @@ voice_assistant:
     - component.update: epaper_display
     - if:
         condition:
-          lambda: 'return !sticky_time::isPlaceholderOrEmpty("${tts_pause_media_player}");'
+          lambda: 'return !id(text_only_reply) && !sticky_time::isPlaceholderOrEmpty("${tts_pause_media_player}");'
         then:
           - homeassistant.action:
               action: media_player.media_pause
@@ -581,7 +764,7 @@ voice_assistant:
           - delay: 150ms
     - if:
         condition:
-          lambda: 'return !sticky_time::isPlaceholderOrEmpty("${tts_mirror_text_entity}");'
+          lambda: 'return !id(text_only_reply) && !sticky_time::isPlaceholderOrEmpty("${tts_mirror_text_entity}");'
         then:
           - homeassistant.action:
               action: text.set_value
@@ -710,6 +893,7 @@ binary_sensor:
                           - lambda: |-
                               id(last_paint_ms) = millis();
                               id(page_index) = (id(page_index) + 2) % 3;
+                              id(subpage_dev) = -1;
                           - component.update: epaper_display
 
   - platform: gpio
@@ -745,6 +929,7 @@ binary_sensor:
                           - lambda: |-
                               id(last_paint_ms) = millis();
                               id(page_index) = (id(page_index) + 1) % 3;
+                              id(subpage_dev) = -1;
                           - component.update: epaper_display
 
   - platform: gpio
@@ -827,6 +1012,7 @@ touchscreen:
     on_touch:
       - lambda: |-
           id(last_activity_ms) = millis();
+          id(touch_start_ms) = millis();
           id(touch_start_x) = touch.x;
           id(touch_start_y) = touch.y;
           id(touch_last_x) = touch.x;
@@ -840,78 +1026,233 @@ touchscreen:
     on_release:
       - lambda: |-
           id(last_activity_ms) = millis();
-          int dx = id(touch_last_x) - id(touch_start_x);
-          int dy = id(touch_last_y) - id(touch_start_y);
+          const int x0 = id(touch_start_x);
+          const int y0 = 800 - id(touch_start_y);
+          const int x1 = id(touch_last_x);
+          const int y1 = 800 - id(touch_last_y);
+          const int dx = id(touch_last_x) - id(touch_start_x);
+          const int dy = id(touch_last_y) - id(touch_start_y);
+          const uint32_t held_ms = millis() - id(touch_start_ms);
+
+          // Helper: horizontal slider drag OR tap inside Layer 2 subpage
+          auto handle_slider_release = [&](int tx, int sy) -> bool {
+            if (id(menu_open) || id(page_index) != 1 || id(subpage_dev) < 0) return false;
+            const int dev = id(subpage_dev);
+            if (dev >= 0 && dev <= 3) {
+              const char* entities[4] = {"${dev_0_entity}", "${dev_1_entity}", "${dev_2_entity}", "${dev_3_entity}"};
+              sensor::Sensor* bri_s[4] = {id(ha_lgt0_bri), id(ha_lgt1_bri), id(ha_lgt2_bri), id(ha_lgt3_bri)};
+              sensor::Sensor* ct_s[4] = {id(ha_lgt0_ct), id(ha_lgt1_ct), id(ha_lgt2_ct), id(ha_lgt3_ct)};
+              int cur_bri = isnan(bri_s[dev]->state) ? 60 : static_cast<int>(roundf(bri_s[dev]->state * 100.0f / 255.0f));
+              int min_k = sticky_ha::lightMinKelvin(dev);
+              int cur_ct = isnan(ct_s[dev]->state) ? 4000 : static_cast<int>(roundf(ct_s[dev]->state));
+              if (sy >= 126 && sy <= 194) {
+                int next_b = cur_bri;
+                if (tx <= sticky_ha::kBtnMinusX1) next_b = std::max(5, cur_bri - 10);
+                else if (tx >= sticky_ha::kBtnPlusX0) next_b = std::min(100, cur_bri + 10);
+                else next_b = sticky_ha::mapTouchXToRange(tx, 5, 100);
+                sticky_ha::applyLightBri(entities[dev], next_b);
+                id(home_state_repaint)->execute();
+                return true;
+              }
+              if (sy >= 248 && sy <= 316) {
+                int next_k = cur_ct;
+                if (tx <= sticky_ha::kBtnMinusX1) next_k = std::max(min_k, cur_ct - 400);
+                else if (tx >= sticky_ha::kBtnPlusX0) next_k = std::min(6500, cur_ct + 400);
+                else next_k = sticky_ha::mapTouchXToRange(tx, min_k, 6500);
+                sticky_ha::applyLightCt(entities[dev], dev, next_k);
+                id(home_state_repaint)->execute();
+                return true;
+              }
+            } else if (dev == 4) {
+              if (sy >= 208 && sy <= 282) {
+                int cur_lvl = isnan(id(ha_fan_pct)->state) ? 5 : std::max(1, std::min(10, static_cast<int>(roundf(id(ha_fan_pct)->state / 10.0f))));
+                int next_lvl = cur_lvl;
+                if (tx <= sticky_ha::kBtnMinusX1) next_lvl = std::max(1, cur_lvl - 1);
+                else if (tx >= sticky_ha::kBtnPlusX0) next_lvl = std::min(10, cur_lvl + 1);
+                else next_lvl = sticky_ha::mapTouchXToRange(tx, 1, 10);
+                sticky_ha::applyFanLevel("${dev_4_entity}", next_lvl);
+                id(home_state_repaint)->execute();
+                return true;
+              }
+            } else if (dev == 5) {
+              if (sy >= 306 && sy <= 376) {
+                int cur_v = isnan(id(ha_spk_vol)->state) ? 40 : static_cast<int>(roundf(id(ha_spk_vol)->state * 100.0f));
+                int next_v = cur_v;
+                if (tx <= sticky_ha::kBtnMinusX1) next_v = std::max(0, cur_v - 10);
+                else if (tx >= sticky_ha::kBtnPlusX0) next_v = std::min(100, cur_v + 10);
+                else next_v = sticky_ha::mapTouchXToRange(tx, 0, 100);
+                sticky_ha::applySpeakerVol("${dev_5_entity}", next_v);
+                id(home_state_repaint)->execute();
+                return true;
+              }
+            }
+            return false;
+          };
+
+          // Drag on Layer 2 slider bar (avoid interpreting slider drag as page swipe)
+          if (abs(dx) >= 12 && abs(dy) <= 60 && id(page_index) == 1 && id(subpage_dev) >= 0 &&
+              handle_slider_release(x1, y0)) {
+            return;
+          }
+
           if (dx > -40 && dx < 40 && dy > -40 && dy < 40) {
-            int x = id(touch_start_x);
-            int y = 800 - id(touch_start_y);  // un-mirror portrait GT911 Y
+            int x = x0;
+            int y = y0;
             if (id(menu_open)) {
-              // Unified Tri-Boot 4-row card bounds x:[36..444], y:[156..656], rows y:[255..566], footer >=584
               if (x < 36 || x > 444 || y < 156 || y > 656 || y >= 584) {
                 id(menu_open) = false;
               } else if (y >= 255 && y < 567) {
                 int idx = (y - 255) / 78;
                 if (idx >= 0 && idx < 4) {
                   id(menu_sel) = idx;
-                  id(handle_menu_action).execute(idx);
+                  id(handle_menu_action)->execute(idx);
                   return;
                 }
               }
-            } else {
-              // Top-right ••• hotspot or empty-state Page 0 prompt opens menu
-              if ((x >= 375 && y <= 95) ||
-                  (id(page_index) == 0 && id(va_query).empty() && id(va_reply).empty() &&
-                   x >= 130 && x <= 350 && y >= 330 && y <= 420)) {
-                id(menu_open) = true;
-                id(menu_sel) = 1;
-              } else if (y >= 742 && id(page_index) > 0) {
-                if (id(page_index) == 1) {
-                  id(page_index) = (x < 240) ? 0 : 2;
-                } else {
-                  id(page_index) = 1;
-                }
-              } else if (id(page_index) == 0 && y >= 695) {
-                id(toggle_voice_capture).execute();
+            } else if ((x >= 375 && y <= 95 && !(id(page_index) == 1 && id(subpage_dev) >= 0)) ||
+                       (id(page_index) == 0 && id(va_query).empty() && id(va_reply).empty() &&
+                        x >= 130 && x <= 350 && y >= 330 && y <= 420)) {
+              id(menu_open) = true;
+              id(menu_sel) = 1;
+            } else if (y >= 742 && id(page_index) > 0) {
+              id(subpage_dev) = -1;
+              if (id(page_index) == 1) {
+                id(page_index) = (x < 240) ? 0 : 2;
+              } else {
+                id(page_index) = 1;
+              }
+            } else if (id(page_index) == 0) {
+              if (y >= 642 && y <= 704 && x >= 24 && x <= 456) {
+                id(text_only_reply) = !id(text_only_reply);
+                sticky_prefs::setVoiceTextOnly(id(text_only_reply));
+                id(va_text_only_switch).publish_state(id(text_only_reply));
+                id(play_beep)->execute(id(text_only_reply) ? 1500 : 1200, 30, 0.30f);
+              } else if (y >= 708) {
+                id(toggle_voice_capture)->execute();
                 return;
-              } else if (id(page_index) == 1) {
-                // Page 1 home control: 2x3 button grid
-                int col = -1, row = -1;
-                if (x >= 24 && x <= 227) col = 0;
-                else if (x >= 253 && x <= 456) col = 1;
-                if (y >= 130 && y <= 300) row = 0;
-                else if (y >= 320 && y <= 490) row = 1;
-                else if (y >= 510 && y <= 680) row = 2;
-                if (col >= 0 && row >= 0) {
-                  int btn = row * 2 + col;
-                  id(handle_home_button).execute(btn);
+              }
+            } else if (id(page_index) == 1 && id(subpage_dev) < 0) {
+              int col = -1, row = -1;
+              if (x >= 24 && x <= 227) col = 0;
+              else if (x >= 253 && x <= 456) col = 1;
+              if (y >= 130 && y <= 300) row = 0;
+              else if (y >= 320 && y <= 490) row = 1;
+              else if (y >= 510 && y <= 680) row = 2;
+              if (col >= 0 && row >= 0) {
+                int btn = row * 2 + col;
+                int bx = (col == 0) ? 24 : 253;
+                int by = 130 + row * 190;
+                bool gear_hit = (x >= bx + 203 - 68 && y >= by + 170 - 50);
+                if (held_ms >= 420 || gear_hit) {
+                  id(subpage_dev) = btn;
+                  id(play_beep)->execute(1700, 35, 0.35f);
+                } else {
+                  id(handle_home_button)->execute(btn);
                   return;
                 }
-              } else if (id(page_index) == 2) {
-                // Page 2 device status: fixed-Y interactive buttons
-                if (x >= 24 && x <= 456 && y >= 530 && y <= 586) {
-                  id(stay_awake_local) = !id(stay_awake_local);
-                  id(stay_awake).publish_state(id(stay_awake_local));
-                } else if (x >= 24 && x <= 456 && y >= 604 && y <= 660) {
-                  bool ap_up = (captive_portal::global_captive_portal != nullptr &&
-                                captive_portal::global_captive_portal->is_active());
-                  if (ap_up) {
-                    id(reconnect_wifi_reboot).execute();
-                  } else {
-                    id(force_ap_mode).execute();
+              }
+            } else if (id(page_index) == 1 && id(subpage_dev) >= 0) {
+              const int dev = id(subpage_dev);
+              // Top bar: Back left [20..136, 18..66], Power right [370..460, 18..66]
+              if (y >= 16 && y <= 72) {
+                if (x <= 142) {
+                  id(subpage_dev) = -1;
+                } else if (x >= 365) {
+                  id(handle_home_button)->execute(dev);
+                  return;
+                }
+              } else if (handle_slider_release(x, y)) {
+                return;
+              } else if (dev >= 0 && dev <= 3) {
+                // 8 unified color presets: 2x4 starting y=366, stride 86, h=74
+                const char* entities[4] = {"${dev_0_entity}", "${dev_1_entity}", "${dev_2_entity}", "${dev_3_entity}"};
+                int pcol = (x >= 24 && x <= 232) ? 0 : ((x >= 248 && x <= 456) ? 1 : -1);
+                if (pcol >= 0 && y >= 366 && y <= 702) {
+                  int prow = (y - 366) / 86;
+                  int r_off = (y - 366) % 86;
+                  if (prow >= 0 && prow < 4 && r_off <= 74) {
+                    sticky_ha::applyLightPreset(entities[dev], dev, prow * 2 + pcol);
+                    id(home_state_repaint)->execute();
+                    return;
                   }
-                  return;
                 }
+              } else if (dev == 4) {
+                // Dyson 2x2 modes starting y=304, stride 118, h=102
+                int mcol = (x >= 24 && x <= 232) ? 0 : ((x >= 248 && x <= 456) ? 1 : -1);
+                if (mcol >= 0 && y >= 304 && y <= 530) {
+                  int mrow = (y - 304) / 118;
+                  int r_off = (y - 304) % 118;
+                  if (mrow >= 0 && mrow < 2 && r_off <= 102) {
+                    int m = mrow * 2 + mcol;
+                    if (m == 0) {
+                      bool is_auto = (id(ha_fan_preset)->state == "auto");
+                      sticky_ha::callService("fan.set_preset_mode", {{"entity_id", "${dev_4_entity}"}, {"preset_mode", is_auto ? "manual" : "auto"}});
+                    } else if (m == 1) {
+                      sticky_ha::callService("switch.toggle", {{"entity_id", "switch.living_room_fan_night_mode"}});
+                    } else if (m == 2) {
+                      bool is_osc = (id(ha_fan_osc)->state == "True" || id(ha_fan_osc)->state == "true");
+                      sticky_ha::callService("fan.oscillate", {{"entity_id", "${dev_4_entity}"}, {"oscillating", is_osc ? "false" : "true"}});
+                    } else {
+                      int cur_t = isnan(id(ha_fan_timer)->state) ? 0 : static_cast<int>(roundf(id(ha_fan_timer)->state));
+                      int nxt_t = (cur_t < 30) ? 60 : ((cur_t < 110) ? 120 : ((cur_t < 220) ? 240 : 0));
+                      sticky_ha::callService("number.set_value", {{"entity_id", "number.living_room_fan_sleep_timer"}, {"value", std::to_string(nxt_t)}});
+                    }
+                    id(home_state_repaint)->execute();
+                    return;
+                  }
+                }
+              } else if (dev == 5) {
+                // Speaker Layer 2 controls
+                if (y >= 170 && y <= 248) {
+                  if (x <= 162) sticky_ha::callService("media_player.media_previous_track", {{"entity_id", "${dev_5_entity}"}});
+                  else if (x <= 316) sticky_ha::callService("media_player.media_play_pause", {{"entity_id", "${dev_5_entity}"}});
+                  else sticky_ha::callService("media_player.media_next_track", {{"entity_id", "${dev_5_entity}"}});
+                  id(home_state_repaint)->execute();
+                  return;
+                } else if (y >= 262 && y <= 304 && x >= 352) {
+                  bool muted = (id(ha_spk_muted)->state == "True" || id(ha_spk_muted)->state == "true");
+                  sticky_ha::callService("media_player.volume_mute", {{"entity_id", "${dev_5_entity}"}, {"is_volume_muted", muted ? "false" : "true"}});
+                  id(home_state_repaint)->execute();
+                  return;
+                } else if (y >= 388 && y <= 464) {
+                  if (x <= 162) sticky_ha::callService("button.press", {{"entity_id", "button.living_room_speaker_play_music"}});
+                  else if (x <= 316) sticky_ha::callService("button.press", {{"entity_id", "button.living_room_speaker_stop_alarm"}});
+                  else sticky_ha::callService("button.press", {{"entity_id", "button.living_room_speaker_wake_up"}});
+                  id(home_state_repaint)->execute();
+                  return;
+                } else if (y >= 484 && y <= 702 && x >= 20 && x <= 460) {
+                  int drow = (y - 486) / 74;
+                  const char* cmds[3] = {"${spk_cmd_0_text}", "${spk_cmd_1_text}", "${spk_cmd_2_text}"};
+                  if (drow >= 0 && drow < 3) {
+                    sticky_ha::callService("text.set_value", {{"entity_id", "text.living_room_speaker_execute_text_directive"}, {"value", cmds[drow]}});
+                    id(play_beep)->execute(1900, 40, 0.35f);
+                    return;
+                  }
+                }
+              }
+            } else if (id(page_index) == 2) {
+              if (x >= 24 && x <= 456 && y >= 530 && y <= 586) {
+                id(stay_awake_local) = !id(stay_awake_local);
+                id(stay_awake).publish_state(id(stay_awake_local));
+              } else if (x >= 24 && x <= 456 && y >= 604 && y <= 660) {
+                bool ap_up = (captive_portal::global_captive_portal != nullptr &&
+                              captive_portal::global_captive_portal->is_active());
+                if (ap_up) {
+                  id(reconnect_wifi_reboot)->execute();
+                } else {
+                  id(force_ap_mode)->execute();
+                }
+                return;
               }
             }
           } else if (!id(menu_open) && (dx > 80 || dx < -80) && (abs(dx) >= abs(dy))) {
-            // Horizontal swipe switches pages (0 <-> 1 <-> 2)
+            id(subpage_dev) = -1;
             if (dx > 80 && id(page_index) > 0) {
               id(page_index) = id(page_index) - 1;
             } else if (dx < -80 && id(page_index) < 2) {
               id(page_index) = id(page_index) + 1;
             }
           } else if (!id(menu_open) && id(page_index) == 0 && (dy > 60 || dy < -60)) {
-            // On voice page, vertical swipe scrolls reply
             int next = id(reply_scroll) + ((dy > 0) ? 4 : -4);
             id(reply_scroll) = std::max(0, std::min(40, next));
           }
@@ -962,7 +1303,7 @@ script:
             lambda: 'return id(va).is_running();'
           then:
             - voice_assistant.stop:
-            - lambda: 'id(va_status) = sticky_i18n::trBundle().msg_va_cancelled;'
+            - lambda: 'id(va_status) = sticky_i18n::trBundle().msg_va_submitting;'
             - component.update: epaper_display
           else:
             - script.execute:
@@ -974,6 +1315,7 @@ script:
             - lambda: 'id(va_status) = sticky_i18n::trBundle().msg_va_listening;'
             - component.update: epaper_display
             - voice_assistant.start:
+                silence_detection: false
 
   - id: handle_home_button
     parameters:
@@ -1120,9 +1462,11 @@ script:
     then:
       - lambda: |-
           id(menu_open) = false;
-          id(switching_target) = 99;
+          const bool calSleep = (sticky_prefs::getSleepMode() == sticky_prefs::SleepMode::Calendar);
+          id(switching_target) = calSleep ? 98 : 99;
           id(transition_msg) = sticky_i18n::trBundle().msg_sleep_return_board;
           sticky_multiboot::setBootIntent(sticky_multiboot::BootIntent::Normal);
+          sticky_prefs::setSleepCalendarActive(calSleep);
           const esp_partition_t* ota0 = esp_partition_find_first(
               ESP_PARTITION_TYPE_APP, ESP_PARTITION_SUBTYPE_APP_OTA_0, nullptr);
           if (ota0 && sticky_multiboot::isSlotBootable(ESP_PARTITION_SUBTYPE_APP_OTA_0)) {
@@ -1137,8 +1481,14 @@ script:
       - switch.turn_off: touch_power_enable
       - delay: 50ms
       - lambda: |-
-          // Enforces 50ms stable HIGH Wait-for-Release (3s timeout) before arming EXT1 ANY_LOW
-          sticky_multiboot::enterSafeDeepSleep(sticky_multiboot::kWakeMaskOkOnly, 0);
+          uint64_t sleepUs = 0ULL;
+          if (sticky_prefs::isSleepCalendarActive()) {
+            auto now = id(rtc_time).now();
+            const uint32_t nowEp = now.is_valid() ? static_cast<uint32_t>(now.timestamp)
+                                                  : static_cast<uint32_t>(::time(nullptr));
+            sleepUs = sticky_sleep_calendar::computeSleepUsToNextMidnight(nowEp);
+          }
+          sticky_multiboot::enterSafeDeepSleep(sticky_multiboot::kWakeMaskOkOnly, sleepUs);
 
   - id: handle_menu_action
     parameters:
@@ -1269,15 +1619,27 @@ display:
       const auto& tr = sticky_i18n::trBundle();
       const bool is_en = sticky_i18n::isEn();
       it.fill(COLOR_ON);
-      // Seamless transition overlay (and custom flash sleep image when switching_target == 99)
-      if (id(switching_target) == 99 && sticky_sleep_image::hasValidFlashImage()) {
+      // Seamless sleep / transition overlay (98 = Style-2 Calendar, 99 = Custom Flash Image)
+      if (id(switching_target) == 98 ||
+          (id(switching_target) == 99 && sticky_sleep_image::hasValidFlashImage())) {
         uint8_t* sleepBuf = static_cast<uint8_t*>(
             heap_caps_malloc(sticky_sleep_image::kFrameBytes, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
         if (!sleepBuf) {
           sleepBuf = static_cast<uint8_t*>(malloc(sticky_sleep_image::kFrameBytes));
         }
         if (sleepBuf) {
-          const bool okImg = sticky_sleep_image::loadFromFlash(sleepBuf, sticky_sleep_image::kFrameBytes);
+          bool okImg = false;
+          if (id(switching_target) == 98) {
+            struct tm loc{};
+            auto espt = id(rtc_time).now();
+            time_t nowEp = espt.is_valid() ? espt.timestamp : ::time(nullptr);
+            sticky_time::ensureTimeZoneApplied("${timezone}");
+            localtime_r(&nowEp, &loc);
+            sticky_sleep_calendar::renderStyle2Calendar(sleepBuf, &loc);
+            okImg = true;
+          } else {
+            okImg = sticky_sleep_image::loadFromFlash(sleepBuf, sticky_sleep_image::kFrameBytes);
+          }
           if (okImg) {
             constexpr int kPanelStride = 100;  // 800 / 8
             for (int py = 0; py < 800; ++py) {
@@ -1414,60 +1776,253 @@ display:
           it.line(24, content_y - 4, 456, content_y - 4, COLOR_OFF);
         }
         if (!id(va_reply).empty()) {
-          draw_wrapped(id(va_reply), 24, content_y + 4, 432, 675, id(reply_scroll));
+          draw_wrapped(id(va_reply), 24, content_y + 4, 432, 628, id(reply_scroll));
         } else if (id(va_query).empty()) {
-          it.printf(240, 350, id(font_medium), COLOR_OFF, TextAlign::TOP_CENTER, "%s", tr.msg_prompt_ok_voice);
-          it.printf(240, 392, id(font_small), COLOR_OFF, TextAlign::TOP_CENTER, "%s", tr.msg_prompt_menu);
+          it.printf(240, 340, id(font_medium), COLOR_OFF, TextAlign::TOP_CENTER, "%s", tr.msg_prompt_ok_voice);
+          it.printf(240, 382, id(font_small), COLOR_OFF, TextAlign::TOP_CENTER, "%s", tr.msg_prompt_menu);
         }
 
-        // Touch fallback voice button at bottom
+        // Text-Only Reply toggle pill above bottom voice button (y=646..700)
+        if (id(text_only_reply)) {
+          it.filled_rectangle(24, 646, 432, 54, COLOR_OFF);
+          it.printf(240, 660, id(font_small), COLOR_ON, TextAlign::TOP_CENTER, "%s", tr.btn_text_only_on);
+        } else {
+          it.rectangle(24, 646, 432, 54, COLOR_OFF);
+          it.printf(240, 660, id(font_small), COLOR_OFF, TextAlign::TOP_CENTER, "%s", tr.btn_text_only_off);
+        }
+
+        // Tap-to-start / tap-again-to-submit voice button at bottom (y=712..774)
         if (id(va).is_running()) {
           it.filled_rectangle(24, 712, 432, 62, COLOR_OFF);
-          it.printf(240, 730, id(font_medium), COLOR_ON, TextAlign::TOP_CENTER, "%s", tr.btn_stop_voice);
+          it.printf(240, 730, id(font_medium), COLOR_ON, TextAlign::TOP_CENTER, "%s", tr.btn_stop_submit_voice);
         } else {
           it.rectangle(24, 712, 432, 62, COLOR_OFF);
           it.printf(240, 730, id(font_medium), COLOR_OFF, TextAlign::TOP_CENTER, "%s", tr.btn_start_voice);
         }
 
-      // ===== PAGE 1: Home Device Control =====
+      // ===== PAGE 1: Home Device Control (2x3 Grid & Layer 2 Detail Pages) =====
       } else if (id(page_index) == 1) {
-        it.printf(24, 24, id(font_large), COLOR_OFF, "%s", tr.title_home_ctrl);
-        it.line(24, 72, 456, 72, COLOR_OFF);
-        it.printf(24, 84, id(font_small), COLOR_OFF, "%s", tr.lbl_home_hint);
-        it.line(24, 112, 456, 112, COLOR_OFF);
+        const char* labels_zh[6] = {"${dev_0_label}", "${dev_1_label}", "${dev_2_label}", "${dev_3_label}", "${dev_4_label}", "${dev_5_label}"};
+        const char* labels_en[6] = {"${dev_0_label_en}", "${dev_1_label_en}", "${dev_2_label_en}", "${dev_3_label_en}", "${dev_4_label_en}", "${dev_5_label_en}"};
+        text_sensor::TextSensor* dev_sensors[6] = {id(ha_dev_0), id(ha_dev_1), id(ha_dev_2), id(ha_dev_3), id(ha_dev_4), id(ha_dev_5)};
+        sensor::Sensor* lgt_bri[4] = {id(ha_lgt0_bri), id(ha_lgt1_bri), id(ha_lgt2_bri), id(ha_lgt3_bri)};
+        sensor::Sensor* lgt_ct[4] = {id(ha_lgt0_ct), id(ha_lgt1_ct), id(ha_lgt2_ct), id(ha_lgt3_ct)};
 
-        // 2×3 button grid layout (cols: 24-227, 253-456; rows: 130-300, 320-490, 510-680)
-        struct DevBtn {
-          const char *label;
-          const char *icon;
-          text_sensor::TextSensor *state_sensor;
-        };
-        DevBtn btns[6] = {
-          {is_en ? "${dev_0_label_en}" : "${dev_0_label}", is_en ? "${dev_0_icon_en}" : "${dev_0_icon}", id(ha_dev_0)},
-          {is_en ? "${dev_1_label_en}" : "${dev_1_label}", is_en ? "${dev_1_icon_en}" : "${dev_1_icon}", id(ha_dev_1)},
-          {is_en ? "${dev_2_label_en}" : "${dev_2_label}", is_en ? "${dev_2_icon_en}" : "${dev_2_icon}", id(ha_dev_2)},
-          {is_en ? "${dev_3_label_en}" : "${dev_3_label}", is_en ? "${dev_3_icon_en}" : "${dev_3_icon}", id(ha_dev_3)},
-          {is_en ? "${dev_4_label_en}" : "${dev_4_label}", is_en ? "${dev_4_icon_en}" : "${dev_4_icon}", id(ha_dev_4)},
-          {is_en ? "${dev_5_label_en}" : "${dev_5_label}", is_en ? "${dev_5_icon_en}" : "${dev_5_icon}", id(ha_dev_5)},
-        };
-        for (int i = 0; i < 6; i++) {
-          int col = i % 2;
-          int row = i / 2;
-          int bx = col == 0 ? 24 : 253;
-          int by = 130 + row * 190;
-          int bw = 203;
-          int bh = 170;
-          bool is_on = (btns[i].state_sensor->state == "on");
+        if (id(subpage_dev) < 0) {
+          it.printf(24, 24, id(font_large), COLOR_OFF, "%s", tr.title_home_ctrl);
+          it.line(24, 72, 456, 72, COLOR_OFF);
+          it.printf(24, 84, id(font_small), COLOR_OFF, "%s",
+                    is_en ? "Tap Toggle  |  Hold or Corner: Settings" : "點按開關  |  長按或右下角圖示進細部調整");
+          it.line(24, 112, 456, 112, COLOR_OFF);
+
+          for (int i = 0; i < 6; i++) {
+            int col = i % 2;
+            int row = i / 2;
+            int bx = (col == 0) ? 24 : 253;
+            int by = 130 + row * 190;
+            int bw = 203;
+            int bh = 170;
+            const std::string& st = dev_sensors[i]->state;
+            bool is_on = (i == 5) ? (st == "playing") : (st == "on");
+            Color bg = is_on ? COLOR_OFF : COLOR_ON;
+            Color fg = is_on ? COLOR_ON : COLOR_OFF;
+            if (is_on) it.filled_rectangle(bx, by, bw, bh, COLOR_OFF);
+            else it.rectangle(bx, by, bw, bh, COLOR_OFF);
+
+            // Large centered device name (NO [燈]/[扇]/[響] prefix!)
+            const char* lbl = is_en ? labels_en[i] : labels_zh[i];
+            it.printf(bx + bw / 2, by + 40, id(font_tile), fg, TextAlign::TOP_CENTER, "%s", lbl);
+
+            // Compact live summary line below device name
+            char sub[48];
+            if (i <= 3) {
+              if (!is_on) {
+                snprintf(sub, sizeof(sub), "%s", tr.lbl_state_off);
+              } else {
+                int bpct = isnan(lgt_bri[i]->state) ? 100 : static_cast<int>(roundf(lgt_bri[i]->state * 100.0f / 255.0f));
+                if (!isnan(lgt_ct[i]->state)) {
+                  snprintf(sub, sizeof(sub), "%d%% · %dK", bpct, static_cast<int>(roundf(lgt_ct[i]->state)));
+                } else {
+                  snprintf(sub, sizeof(sub), "%s · %d%%", tr.lbl_state_on, bpct);
+                }
+              }
+            } else if (i == 4) {
+              if (!is_on) {
+                snprintf(sub, sizeof(sub), "%s", tr.lbl_state_off);
+              } else {
+                int lvl = isnan(id(ha_fan_pct)->state) ? 1 : std::max(1, std::min(10, static_cast<int>(roundf(id(ha_fan_pct)->state / 10.0f))));
+                snprintf(sub, sizeof(sub), tr.lbl_fan_speed_fmt, lvl);
+              }
+            } else {
+              int vp = isnan(id(ha_spk_vol)->state) ? 40 : static_cast<int>(roundf(id(ha_spk_vol)->state * 100.0f));
+              if (st == "playing") snprintf(sub, sizeof(sub), is_en ? "Playing · %d%%" : "▶ 播放中 · %d%%", vp);
+              else if (st == "paused") snprintf(sub, sizeof(sub), is_en ? "Paused · %d%%" : "暫停 · %d%%", vp);
+              else snprintf(sub, sizeof(sub), is_en ? "Idle · %d%%" : "○ 待機 · %d%%", vp);
+            }
+            it.printf(bx + bw / 2, by + 98, id(font_small), fg, TextAlign::TOP_CENTER, "%s", sub);
+
+            // Crisp vector 3-slider gear icon in bottom-right corner
+            for (int l = 0; l < 3; ++l) {
+              int ly = by + bh - 28 + l * 8;
+              it.line(bx + bw - 42, ly, bx + bw - 14, ly, fg);
+              int kx = bx + bw - 36 + ((l == 1) ? 14 : (l * 4));
+              it.filled_circle(kx, ly, 2, fg);
+            }
+          }
+        } else {
+          const int dev = std::max(0, std::min(5, id(subpage_dev)));
+          const std::string& st = dev_sensors[dev]->state;
+          bool is_on = (dev == 5) ? (st == "playing") : (st == "on");
+
+          // Shared Top Bar: [<- Back]  Device Name  [On/Off or Play]
+          it.rectangle(20, 18, 116, 48, COLOR_OFF);
+          it.printf(78, 30, id(font_medium), COLOR_OFF, TextAlign::TOP_CENTER, "%s", tr.lbl_back);
+          it.printf(252, 23, id(font_tile), COLOR_OFF, TextAlign::TOP_CENTER, "%s", is_en ? labels_en[dev] : labels_zh[dev]);
           if (is_on) {
-            it.filled_rectangle(bx, by, bw, bh, COLOR_OFF);
-            it.printf(bx + bw/2, by + 30, id(font_large), COLOR_ON, TextAlign::TOP_CENTER, "%s", btns[i].icon);
-            it.printf(bx + bw/2, by + 80, id(font_medium), COLOR_ON, TextAlign::TOP_CENTER, "%s", btns[i].label);
-            it.printf(bx + bw/2, by + 120, id(font_small), COLOR_ON, TextAlign::TOP_CENTER, "%s", tr.lbl_state_on);
+            it.filled_rectangle(370, 18, 90, 48, COLOR_OFF);
+            it.printf(415, 30, id(font_small), COLOR_ON, TextAlign::TOP_CENTER, "%s", tr.lbl_state_on);
           } else {
-            it.rectangle(bx, by, bw, bh, COLOR_OFF);
-            it.printf(bx + bw/2, by + 30, id(font_large), COLOR_OFF, TextAlign::TOP_CENTER, "%s", btns[i].icon);
-            it.printf(bx + bw/2, by + 80, id(font_medium), COLOR_OFF, TextAlign::TOP_CENTER, "%s", btns[i].label);
-            it.printf(bx + bw/2, by + 120, id(font_small), COLOR_OFF, TextAlign::TOP_CENTER, "%s", tr.lbl_state_off);
+            it.rectangle(370, 18, 90, 48, COLOR_OFF);
+            it.printf(415, 30, id(font_small), COLOR_OFF, TextAlign::TOP_CENTER, "%s", tr.lbl_state_off);
+          }
+          it.line(20, 76, 460, 76, COLOR_OFF);
+
+          auto draw_slider = [&](const char* title_line, int top_y, float ratio_0_1) {
+            ratio_0_1 = std::max(0.0f, std::min(1.0f, ratio_0_1));
+            it.printf(24, top_y, id(font_medium), COLOR_OFF, "%s", title_line);
+            int row_y = top_y + 38;
+            it.rectangle(sticky_ha::kBtnMinusX0, row_y, sticky_ha::kBtnMinusX1 - sticky_ha::kBtnMinusX0, 40, COLOR_OFF);
+            it.printf((sticky_ha::kBtnMinusX0 + sticky_ha::kBtnMinusX1) / 2, row_y + 6, id(font_medium), COLOR_OFF, TextAlign::TOP_CENTER, "-");
+            it.rectangle(sticky_ha::kBtnPlusX0, row_y, sticky_ha::kBtnPlusX1 - sticky_ha::kBtnPlusX0, 40, COLOR_OFF);
+            it.printf((sticky_ha::kBtnPlusX0 + sticky_ha::kBtnPlusX1) / 2, row_y + 6, id(font_medium), COLOR_OFF, TextAlign::TOP_CENTER, "+");
+            int ty = row_y + 12;
+            it.rectangle(sticky_ha::kTrackX0, ty, sticky_ha::kTrackW, 16, COLOR_OFF);
+            int fill_w = static_cast<int>(roundf(ratio_0_1 * sticky_ha::kTrackW));
+            if (fill_w > 0) it.filled_rectangle(sticky_ha::kTrackX0, ty, fill_w, 16, COLOR_OFF);
+            int knob_x = std::max(sticky_ha::kTrackX0 + 6, std::min(sticky_ha::kTrackX1 - 6, sticky_ha::kTrackX0 + fill_w));
+            it.filled_circle(knob_x, ty + 8, 12, COLOR_OFF);
+            it.circle(knob_x, ty + 8, 13, COLOR_ON);
+          };
+
+          if (dev <= 3) {
+            int cur_bri = isnan(lgt_bri[dev]->state) ? (is_on ? 100 : 0) : static_cast<int>(roundf(lgt_bri[dev]->state * 100.0f / 255.0f));
+            char b_lbl[36];
+            snprintf(b_lbl, sizeof(b_lbl), "%s: %d%%", tr.lbl_brightness, cur_bri);
+            draw_slider(b_lbl, 94, static_cast<float>(cur_bri) / 100.0f);
+
+            int min_k = sticky_ha::lightMinKelvin(dev);
+            int cur_ct = isnan(lgt_ct[dev]->state) ? 4000 : static_cast<int>(roundf(lgt_ct[dev]->state));
+            char k_lbl[36];
+            snprintf(k_lbl, sizeof(k_lbl), "%s: %dK", tr.lbl_color_temp, cur_ct);
+            draw_slider(k_lbl, 214, static_cast<float>(cur_ct - min_k) / static_cast<float>(6500 - min_k));
+
+            it.printf(24, 336, id(font_small), COLOR_OFF, "%s", is_en ? "Unified Color & Scene Presets" : "顏色預設情境");
+            for (int p = 0; p < 8; p++) {
+              int pc = p % 2;
+              int pr = p / 2;
+              int px = (pc == 0) ? 24 : 248;
+              int py = 366 + pr * 86;
+              it.rectangle(px, py, 208, 74, COLOR_OFF);
+              const auto& spec = sticky_ha::kLightPresets[p];
+              it.printf(px + 104, py + 23, id(font_medium), COLOR_OFF, TextAlign::TOP_CENTER, "%s",
+                        is_en ? spec.labelEn : spec.labelZh);
+            }
+          } else if (dev == 4) {
+            it.rectangle(20, 92, 440, 56, COLOR_OFF);
+            char air[72];
+            snprintf(air, sizeof(air), "PM2.5: %s  |  AQI: %s  |  %s: %s%%",
+                     isnan(id(ha_fan_pm25)->state) ? "--" : std::to_string((int) roundf(id(ha_fan_pm25)->state)).c_str(),
+                     isnan(id(ha_fan_aqi)->state) ? "--" : std::to_string((int) roundf(id(ha_fan_aqi)->state)).c_str(),
+                     is_en ? "Filter" : "濾網",
+                     isnan(id(ha_fan_hepa)->state) ? "--" : std::to_string((int) roundf(id(ha_fan_hepa)->state)).c_str());
+            it.printf(240, 108, id(font_small), COLOR_OFF, TextAlign::TOP_CENTER, "%s", air);
+
+            int lvl = (!is_on || isnan(id(ha_fan_pct)->state)) ? 0 : std::max(1, std::min(10, static_cast<int>(roundf(id(ha_fan_pct)->state / 10.0f))));
+            char f_lbl[36];
+            snprintf(f_lbl, sizeof(f_lbl), tr.lbl_fan_speed_fmt, lvl);
+            draw_slider(f_lbl, 174, static_cast<float>(lvl) / 10.0f);
+
+            bool is_auto = (id(ha_fan_preset)->state == "auto");
+            bool is_night = (id(ha_fan_night)->state == "on");
+            bool is_osc = (id(ha_fan_osc)->state == "True" || id(ha_fan_osc)->state == "true");
+            int cur_t = isnan(id(ha_fan_timer)->state) ? 0 : static_cast<int>(roundf(id(ha_fan_timer)->state));
+            char t_lbl[28];
+            if (cur_t > 0) snprintf(t_lbl, sizeof(t_lbl), is_en ? "Timer: %dm" : "定時: %d分", cur_t);
+            else snprintf(t_lbl, sizeof(t_lbl), is_en ? "Timer: Off" : "睡眠定時: 關");
+
+            const char* m_lbl[4] = {is_en ? "Auto Mode" : "自動模式",
+                                    is_en ? "Night Mode" : "夜間模式",
+                                    is_en ? "Oscillate" : "擺頭旋轉",
+                                    t_lbl};
+            bool m_act[4] = {is_auto, is_night, is_osc, cur_t > 0};
+            for (int m = 0; m < 4; m++) {
+              int mc = m % 2;
+              int mr = m / 2;
+              int mx = (mc == 0) ? 24 : 248;
+              int my = 304 + mr * 118;
+              if (m_act[m]) {
+                it.filled_rectangle(mx, my, 208, 102, COLOR_OFF);
+                it.printf(mx + 104, my + 37, id(font_medium), COLOR_ON, TextAlign::TOP_CENTER, "%s", m_lbl[m]);
+              } else {
+                it.rectangle(mx, my, 208, 102, COLOR_OFF);
+                it.printf(mx + 104, my + 37, id(font_medium), COLOR_OFF, TextAlign::TOP_CENTER, "%s", m_lbl[m]);
+              }
+            }
+          } else {
+            // Smart Speaker Layer 2
+            it.rectangle(20, 88, 440, 66, COLOR_OFF);
+            std::string ttl = id(ha_spk_title)->state;
+            if (ttl.empty() || ttl == "None" || ttl == "unknown") ttl = is_en ? "Speaker Ready" : "音響待命中";
+            char np[64];
+            snprintf(np, sizeof(np), "%s · %s", (st == "playing") ? (is_en ? "Playing" : "▶ 播放中") : (is_en ? "Standby" : "待命/暫停"), ttl.c_str());
+            it.printf(240, 109, id(font_small), COLOR_OFF, TextAlign::TOP_CENTER, "%s", np);
+
+            // Transport row
+            it.rectangle(20, 172, 138, 72, COLOR_OFF);
+            it.printf(89, 195, id(font_small), COLOR_OFF, TextAlign::TOP_CENTER, "%s", is_en ? "<< Prev" : "<< 上首");
+            if (st == "playing") {
+              it.filled_rectangle(170, 172, 140, 72, COLOR_OFF);
+              it.printf(240, 195, id(font_small), COLOR_ON, TextAlign::TOP_CENTER, "%s", is_en ? "Play/Pause" : "▶ 播/暫");
+            } else {
+              it.rectangle(170, 172, 140, 72, COLOR_OFF);
+              it.printf(240, 195, id(font_small), COLOR_OFF, TextAlign::TOP_CENTER, "%s", is_en ? "Play/Pause" : "▶ 播/暫");
+            }
+            it.rectangle(322, 172, 138, 72, COLOR_OFF);
+            it.printf(391, 195, id(font_small), COLOR_OFF, TextAlign::TOP_CENTER, "%s", is_en ? "Next >>" : "下首 >>");
+
+            // Volume slider + Mute badge
+            int vp = isnan(id(ha_spk_vol)->state) ? 40 : static_cast<int>(roundf(id(ha_spk_vol)->state * 100.0f));
+            bool muted = (id(ha_spk_muted)->state == "True" || id(ha_spk_muted)->state == "true");
+            char v_lbl[36];
+            snprintf(v_lbl, sizeof(v_lbl), tr.lbl_speaker_vol_fmt, vp);
+            if (muted) {
+              it.filled_rectangle(356, 266, 104, 34, COLOR_OFF);
+              it.printf(408, 273, id(font_small), COLOR_ON, TextAlign::TOP_CENTER, "%s", is_en ? "Muted" : "已靜音");
+            } else {
+              it.rectangle(356, 266, 104, 34, COLOR_OFF);
+              it.printf(408, 273, id(font_small), COLOR_OFF, TextAlign::TOP_CENTER, "%s", is_en ? "Mute" : "靜音");
+            }
+            draw_slider(v_lbl, 272, static_cast<float>(vp) / 100.0f);
+
+            // Mi Action buttons
+            it.rectangle(20, 390, 138, 72, COLOR_OFF);
+            it.printf(89, 413, id(font_small), COLOR_OFF, TextAlign::TOP_CENTER, "%s", is_en ? "Play Music" : "播放音樂");
+            it.rectangle(170, 390, 140, 72, COLOR_OFF);
+            it.printf(240, 413, id(font_small), COLOR_OFF, TextAlign::TOP_CENTER, "%s", is_en ? "Stop Alarm" : "停止鬧鐘");
+            it.rectangle(322, 390, 138, 72, COLOR_OFF);
+            it.printf(391, 413, id(font_small), COLOR_OFF, TextAlign::TOP_CENTER, "%s", is_en ? "Wake XiaoAi" : "喚醒小愛");
+
+            // 3 Quick Directives
+            const char* cmd_lbls[3] = {
+                is_en ? "${spk_cmd_0_label_en}" : "${spk_cmd_0_text}",
+                is_en ? "${spk_cmd_1_label_en}" : "${spk_cmd_1_text}",
+                is_en ? "${spk_cmd_2_label_en}" : "${spk_cmd_2_text}",
+            };
+            for (int d = 0; d < 3; d++) {
+              int dy = 486 + d * 74;
+              it.rectangle(20, dy, 440, 62, COLOR_OFF);
+              it.printf(240, dy + 17, id(font_medium), COLOR_OFF, TextAlign::TOP_CENTER, "%s", cmd_lbls[d]);
+            }
           }
         }
 

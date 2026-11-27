@@ -1,3 +1,9 @@
+diff --git a/freeink-sdk b/freeink-sdk
+--- a/freeink-sdk
++++ b/freeink-sdk
+@@ -1 +1 @@
+-Subproject commit ca8ac410502f647235415d601ec1a04f90b87866
++Subproject commit ca8ac410502f647235415d601ec1a04f90b87866-dirty
 diff --git a/lib/hal/HalGPIO.cpp b/lib/hal/HalGPIO.cpp
 index 97cd1d2..8762575 100644
 --- a/lib/hal/HalGPIO.cpp
@@ -377,95 +383,144 @@ index 76af939..6ecaea3 100644
      if (touchMenu && xtc->hasChapters() && !xtc->getChapters().empty()) haptic_feedback::touchAction();
      openChapterSelection();
      return true;
+diff --git a/src/activities/settings/LanguageSelectActivity.cpp b/src/activities/settings/LanguageSelectActivity.cpp
+index c6f6c8e..16e4189 100644
+--- a/src/activities/settings/LanguageSelectActivity.cpp
++++ b/src/activities/settings/LanguageSelectActivity.cpp
+@@ -10,6 +10,9 @@
+ #include "I18nKeys.h"
+ #include "MappedInputManager.h"
+ #include "components/UITheme.h"
++#if defined(STICKY_MULTIBOOT) && STICKY_MULTIBOOT
++#include <sticky_i18n.h>
++#endif
+ 
+ namespace fui = freeink::ui;
+ 
+@@ -57,6 +60,11 @@ void LanguageSelectActivity::activateIndex(const int index) {
+ 
+   SETTINGS.language = langIndex;
+   SETTINGS.saveToFile();
++#if defined(STICKY_MULTIBOOT) && STICKY_MULTIBOOT
++  const sticky_i18n::Locale syncLoc =
++      (static_cast<Language>(langIndex) == Language::EN) ? sticky_i18n::Locale::EnUs : sticky_i18n::Locale::ZhTw;
++  sticky_i18n::setActiveLocale(syncLoc, true);
++#endif
+ 
+   // Return to previous page
+   finish();
 diff --git a/src/main.cpp b/src/main.cpp
-index 30cd81b..c5563ae 100644
+index 30cd81b..3d8efe5 100644
 --- a/src/main.cpp
 +++ b/src/main.cpp
-@@ -46,6 +46,43 @@
+@@ -46,6 +46,31 @@
  #include "activities/Activity.h"
  #include "activities/ActivityManager.h"
  #include "activities/settings/SdFirmwareUpdateActivity.h"
 +#if defined(STICKY_MULTIBOOT) && STICKY_MULTIBOOT
 +#include <I18n.h>
 +#include <Wire.h>
++#include <esp_ota_ops.h>
 +#include <sticky_i18n.h>
 +#include <sticky_multiboot.h>
++#include <sticky_preferences.h>
++#include <sticky_sleep_calendar.h>
 +#include <sticky_sleep_image.h>
 +#include <sticky_time.h>
 +#include <sticky_wifi_secrets.h>
-+#include <type_traits>
 +
 +#include "activities/util/StickySystemMenuActivity.h"
 +
 +namespace sticky_cp_i18n {
-+template <typename T, typename S>
-+auto syncBuiltInUiLang(T& i18n, S& settings, bool wantEn, int)
-+    -> decltype(i18n.getLanguageCode(static_cast<decltype(i18n.getLanguage())>(0)),
-+                i18n.setLanguage(static_cast<decltype(i18n.getLanguage())>(0)),
-+                settings.language, void()) {
-+  using LangEnum = decltype(i18n.getLanguage());
-+  int best = -1;
-+  for (int idx = 0; idx < 64; ++idx) {
-+    const std::string code = i18n.getLanguageCode(static_cast<LangEnum>(idx));
-+    if (code.empty() || (idx > 0 && code == i18n.getLanguageCode(static_cast<LangEnum>(0)))) continue;
-+    if (wantEn && (code == "en" || code == "en-US" || code == "en_US")) { best = idx; break; }
-+    if (!wantEn && (code == "zh-TW" || code == "zh_TW" || code == "zh-Hant" || code == "zh_Hant" || code == "tw")) { best = idx; break; }
-+    if (!wantEn && best < 0 && (code == "zh" || code == "zh-CN" || code == "zh_CN")) { best = idx; }
-+  }
-+  if (best >= 0 && static_cast<int>(settings.language) != best) {
-+    settings.language = static_cast<decltype(settings.language)>(best);
-+    i18n.setLanguage(static_cast<LangEnum>(best));
++inline void syncBuiltInUiLang(I18n& i18n, CrossPointSettings& settings, bool wantEn) {
++  const Language target = I18n::languageFromCode(wantEn ? "EN" : "ZH_TW");
++  if (settings.language != static_cast<uint8_t>(target) || i18n.getLanguage() != target) {
++    settings.language = static_cast<uint8_t>(target);
++    i18n.setLanguage(target);
 +    settings.saveToFile();
 +  }
 +}
-+template <typename T, typename S>
-+void syncBuiltInUiLang(T&, S&, bool, long) {}
 +}  // namespace sticky_cp_i18n
 +#endif
  #include "components/UITheme.h"
  #include "fontIds.h"
  #include "platform/UsbSerialJtagHandoff.h"
-@@ -595,7 +632,47 @@ void enterDeepSleep(bool fromTimeout = false) {
+@@ -595,7 +620,82 @@ void enterDeepSleep(bool fromTimeout = false) {
  
    APP_STATE.saveToFile();
  
 -  activityManager.goToSleep(fromTimeout);
 +  bool renderedStickyCustomSleep = false;
++  bool useCalendarSleep = false;
++  uint64_t calendarSleepUs = 0ULL;
 +#if defined(STICKY_MULTIBOOT) && STICKY_MULTIBOOT
++  const sticky_prefs::SleepMode stickySleepMode = sticky_prefs::getSleepMode();
++  const bool calendarAllowed =
++      !isQuickResumeSleep && SETTINGS.sleepScreen != CrossPointSettings::SLEEP_SCREEN_MODE::COVER &&
++      stickySleepMode == sticky_prefs::SleepMode::Calendar;
 +  const bool useStickyCustomSleep =
-+      !isQuickResumeSleep &&
-+      (SETTINGS.sleepScreen == CrossPointSettings::SLEEP_SCREEN_MODE::DARK ||
-+       (SETTINGS.sleepScreen == CrossPointSettings::SLEEP_SCREEN_MODE::CUSTOM && !Storage.exists("/sleep.bmp")));
++      calendarAllowed ||
++      (!isQuickResumeSleep &&
++       (SETTINGS.sleepScreen == CrossPointSettings::SLEEP_SCREEN_MODE::DARK ||
++        (SETTINGS.sleepScreen == CrossPointSettings::SLEEP_SCREEN_MODE::CUSTOM && !Storage.exists("/sleep.bmp"))));
 +  if (useStickyCustomSleep) {
-+    auto* sleepBuf = static_cast<uint8_t*>(
-+        heap_caps_malloc(sticky_sleep_image::kFrameBytes, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
-+    if (!sleepBuf) sleepBuf = static_cast<uint8_t*>(malloc(sticky_sleep_image::kFrameBytes));
-+    if (sleepBuf) {
-+      bool gotImg = false;
-+      HalFile f;
-+      if (Storage.exists(sticky_sleep_image::kSdSleepBinPath) &&
-+          Storage.openFileForRead("SLP", sticky_sleep_image::kSdSleepBinPath, f) &&
-+          f.fileSize() == sticky_sleep_image::kFrameBytes) {
-+        gotImg =
-+            (f.read(sleepBuf, sticky_sleep_image::kFrameBytes) == static_cast<int>(sticky_sleep_image::kFrameBytes));
++    if (calendarAllowed) {
++      if (auto* fcm = renderer.getFontCacheManager()) {
++        fcm->releaseSdFontCaches();
 +      }
-+      if (!gotImg) {
-+        gotImg = sticky_sleep_image::loadFromFlash(sleepBuf, sticky_sleep_image::kFrameBytes);
++      display.setInverted(false);
++      uint8_t* fb = display.getFrameBuffer();
++      if (fb) {
++        struct tm loc{};
++        uint32_t nowEp = 0;
++#if SOC_I2C_NUM > 1
++        Wire1.begin(sticky_board::kPinSensorSda, sticky_board::kPinSensorScl, 400000);
++        const bool hasTm = sticky_sleep_calendar::readCurrentLocalTm(Wire1, loc, &nowEp);
++#else
++        Wire.begin(sticky_board::kPinSensorSda, sticky_board::kPinSensorScl, 400000);
++        const bool hasTm = sticky_sleep_calendar::readCurrentLocalTm(Wire, loc, &nowEp);
++#endif
++        sticky_sleep_calendar::renderStyle2Calendar(fb, hasTm ? &loc : nullptr);
++        display.displayBuffer(HalDisplay::FULL_REFRESH);
++        calendarSleepUs = sticky_sleep_calendar::computeSleepUsToNextMidnight(nowEp);
++        sticky_prefs::setSleepCalendarActive(true);
++        useCalendarSleep = true;
++        renderedStickyCustomSleep = true;
 +      }
-+      if (gotImg) {
-+        if (auto* fcm = renderer.getFontCacheManager()) {
-+          fcm->releaseSdFontCaches();
++    } else {
++      sticky_prefs::setSleepCalendarActive(false);
++      auto* sleepBuf = static_cast<uint8_t*>(
++          heap_caps_malloc(sticky_sleep_image::kFrameBytes, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
++      if (!sleepBuf) sleepBuf = static_cast<uint8_t*>(malloc(sticky_sleep_image::kFrameBytes));
++      if (sleepBuf) {
++        bool gotImg = false;
++        HalFile f;
++        if (Storage.exists(sticky_sleep_image::kSdSleepBinPath) &&
++            Storage.openFileForRead("SLP", sticky_sleep_image::kSdSleepBinPath, f) &&
++            f.fileSize() == sticky_sleep_image::kFrameBytes) {
++          gotImg =
++              (f.read(sleepBuf, sticky_sleep_image::kFrameBytes) == static_cast<int>(sticky_sleep_image::kFrameBytes));
 +        }
-+        display.setInverted(false);
-+        uint8_t* fb = display.getFrameBuffer();
-+        if (fb) {
-+          memcpy(fb, sleepBuf, sticky_sleep_image::kFrameBytes);
-+          display.displayBuffer(HalDisplay::FULL_REFRESH);
-+          renderedStickyCustomSleep = true;
++        if (!gotImg) {
++          gotImg = sticky_sleep_image::loadFromFlash(sleepBuf, sticky_sleep_image::kFrameBytes);
 +        }
++        if (gotImg) {
++          if (auto* fcm = renderer.getFontCacheManager()) {
++            fcm->releaseSdFontCaches();
++          }
++          display.setInverted(false);
++          uint8_t* fb = display.getFrameBuffer();
++          if (fb) {
++            memcpy(fb, sleepBuf, sticky_sleep_image::kFrameBytes);
++            display.displayBuffer(HalDisplay::FULL_REFRESH);
++            renderedStickyCustomSleep = true;
++          }
++        }
++        free(sleepBuf);
 +      }
-+      free(sleepBuf);
 +    }
++  } else {
++    sticky_prefs::setSleepCalendarActive(false);
 +  }
 +#endif
 +  if (!renderedStickyCustomSleep) {
@@ -474,7 +529,25 @@ index 30cd81b..c5563ae 100644
  
    if (isQuickResumeSleep) {
      saveSleepFrameBuffer();
-@@ -669,6 +746,9 @@ void setupDisplayAndFonts(bool seamless = false) {
+@@ -624,6 +724,17 @@ void enterDeepSleep(bool fromTimeout = false) {
+   Storage.prepareForDeepSleep();
+   LOG_DBG("MAIN", "Entering deep sleep");
+ 
++#if defined(STICKY_MULTIBOOT) && STICKY_MULTIBOOT
++  if (useCalendarSleep) {
++    sticky_multiboot::setBootIntent(sticky_multiboot::BootIntent::Normal);
++    const esp_partition_t* ota0 = esp_partition_find_first(
++        ESP_PARTITION_TYPE_APP, ESP_PARTITION_SUBTYPE_APP_OTA_0, nullptr);
++    if (ota0 && sticky_multiboot::isSlotBootable(ESP_PARTITION_SUBTYPE_APP_OTA_0)) {
++      esp_ota_set_boot_partition(ota0);
++    }
++    sticky_multiboot::enterSafeDeepSleep(sticky_multiboot::kWakeMaskOkOnly, calendarSleepUs);
++  }
++#endif
+   powerManager.startDeepSleep(gpio, wakeOnHeldButton);
+ }
+ 
+@@ -669,6 +780,9 @@ void setupDisplayAndFonts(bool seamless = false) {
  
  void setup() {
    BoardConfig::holdPowerRails();
@@ -484,7 +557,7 @@ index 30cd81b..c5563ae 100644
  
  #ifdef ENABLE_SERIAL_LOG
  #ifdef CROSSPOINT_WAIT_FOR_USB_SERIAL
-@@ -775,9 +855,142 @@ void setup() {
+@@ -775,9 +889,148 @@ void setup() {
      SETTINGS.readerMenuStyle = CrossPointSettings::READER_MENU_TOOLBAR;
    }
    SETTINGS.loadFromFile();
@@ -570,6 +643,7 @@ index 30cd81b..c5563ae 100644
    // UTC-offset setting on first boot after the update).
    timezones::applyToClock();
 +#if defined(STICKY_MULTIBOOT) && STICKY_MULTIBOOT
++  sticky_prefs::setSleepCalendarActive(false);
 +  {
 +    bool appliedSdTz = false;
 +    String sdLocVal;
@@ -588,6 +662,12 @@ index 30cd81b..c5563ae 100644
 +        appliedSdTz = true;
 +      }
 +      sdLocVal = extractJsonStr("\"locale\"");
++      const String smVal = extractJsonStr("\"sleep_mode\"");
++      if (smVal == "image" || smVal == "custom") {
++        sticky_prefs::setSleepMode(sticky_prefs::SleepMode::CustomImage);
++      } else if (smVal == "calendar") {
++        sticky_prefs::setSleepMode(sticky_prefs::SleepMode::Calendar);
++      }
 +    }
 +    uint8_t nvsLocRev = 0;
 +    sticky_i18n::Locale activeLoc = sticky_i18n::Locale::ZhTw;
@@ -603,9 +683,8 @@ index 30cd81b..c5563ae 100644
 +      activeLoc = sticky_i18n::bootInitLocale("zh-TW");
 +#endif
 +    }
-+    if (firstSettingsBoot || nvsLocRev > 0 || !sticky_time::isPlaceholderOrEmpty(sdLocVal.c_str())) {
-+      sticky_cp_i18n::syncBuiltInUiLang(I18N, SETTINGS, activeLoc == sticky_i18n::Locale::EnUs, 0);
-+    }
++    (void)firstSettingsBoot;
++    sticky_cp_i18n::syncBuiltInUiLang(I18N, SETTINGS, activeLoc == sticky_i18n::Locale::EnUs);
 +    if (!appliedSdTz) {
 +#ifdef STICKY_TIMEZONE
 +      sticky_time::ensureTimeZoneApplied(STICKY_TIMEZONE);
@@ -627,7 +706,7 @@ index 30cd81b..c5563ae 100644
    RECENT_BOOKS.loadFromFile();
    I18N.setLanguage(static_cast<Language>(SETTINGS.language));
    KOREADER_STORE.loadFromFile();
-@@ -825,7 +1038,7 @@ void setup() {
+@@ -825,7 +1078,7 @@ void setup() {
        // Most devices return to sleep after a USB-powered cold boot.
        LOG_DBG("MAIN", "Wakeup reason: After USB Power");
  #if FREEINK_DEVICE_X4PRO || FREEINK_DEVICE_X4CLASSIC || FREEINK_DEVICE_PAPERMONO || FREEINK_DEVICE_EEGO_A4 || \
@@ -636,7 +715,7 @@ index 30cd81b..c5563ae 100644
        // X4 Pro must stay awake so USB Serial/JTAG remains available after leaving
        // USB Drive and reconnecting the cable. Paper Mono has no armable GPIO wake
        // (its button is behind the PMIC). Metalio also needs native USB available
-@@ -973,8 +1186,58 @@ void loop() {
+@@ -973,8 +1226,58 @@ void loop() {
    const unsigned long loopStartTime = millis();
    static unsigned long lastMemPrint = 0;
  
@@ -695,7 +774,7 @@ index 30cd81b..c5563ae 100644
  
    // Bluetooth page turner, before the USB drive's early return: a card handed to USB stops the radio
    // before anything else.
-@@ -1127,10 +1390,15 @@ void loop() {
+@@ -1127,10 +1430,15 @@ void loop() {
      if (gpio.isPressed(HalGPIO::BTN_DOWN)) {
        return;
      }

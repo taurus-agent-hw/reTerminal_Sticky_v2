@@ -149,6 +149,20 @@ struct Bundle {
   const char* lbl_usb_spec;
   const char* msg_usb_waiting;
   const char* msg_ota1_not_ready;
+  const char* pill_rec_memo;
+  const char* pill_memos;
+  const char* pill_voice_asst;
+  const char* pill_web_cfg;
+  const char* btn_back_clock;
+  const char* title_memo_rec;
+  const char* msg_memo_rec_hint;
+  const char* btn_memo_stop_save;
+  const char* msg_memo_uploading;
+  const char* msg_memo_saved;
+  const char* msg_memo_queued;
+  const char* title_web_studio;
+  const char* msg_web_connecting;
+  const char* btn_web_exit;
 
   // ota_1 Voice & Home Control
   const char* title_voice;
@@ -193,6 +207,15 @@ struct Bundle {
   const char* msg_ha_not_conn;
   const char* msg_lowbat_return;
   const char* msg_idle_return;
+  const char* btn_text_only_on;
+  const char* btn_text_only_off;
+  const char* btn_stop_submit_voice;
+  const char* msg_va_submitting;
+  const char* lbl_brightness;
+  const char* lbl_color_temp;
+  const char* lbl_fan_speed_fmt;
+  const char* lbl_speaker_vol_fmt;
+  const char* lbl_back;
 
   // ota_2 Reader System Menu & Voice Notes
   const char* msg_wifi_off_reading;
@@ -259,6 +282,20 @@ inline const Bundle& trBundle(Locale loc = activeLocale()) {
       "埠速 921600 baud · 800×480",
       "等待樹莓派／PC 推送畫面封包...",
       "語音系統 (ota_1) 尚未就緒",
+      "按OK錄備忘",
+      "備忘錄",
+      "語音助理",
+      "網頁設定",
+      "返回時鐘",
+      "● 語音備忘錄錄製中",
+      "按 OK 或點擊下方停止並轉為 AI 備忘錄",
+      "■ 停止並儲存備忘錄",
+      "↑ 上傳音訊並由 AI 轉錄備忘錄...",
+      "✓ AI 備忘錄已存 SD 卡",
+      "○ 已存離線佇列，連網後自動轉換",
+      "Sticky 網頁管理與設定模式",
+      "連線 Wi-Fi / 啟動熱點中...",
+      "點擊返回看板",
 
       "語音對話",
       "家電控制",
@@ -302,6 +339,15 @@ inline const Bundle& trBundle(Locale loc = activeLocale()) {
       "HA 尚未連線，短按 OK 重試",
       "低電量保護，正在切回看板...",
       "閒置已達時限，正在切回看板...",
+      "僅文字回覆: 開 (不播小愛)",
+      "僅文字回覆: 關 (小愛播報)",
+      "■ 停止錄製並送出辨識",
+      "↑ 音訊傳送與語音辨識中...",
+      "亮度",
+      "色溫",
+      "風速 %d 檔",
+      "音量 %d%%",
+      "← 返回",
 
       "Wi-Fi: 已關閉 (省電閱讀)",
       "待補傳語音佇列: %d 筆 (/notes/queue)",
@@ -366,6 +412,20 @@ inline const Bundle& trBundle(Locale loc = activeLocale()) {
       "921600 baud · 800x480",
       "Waiting for Pi / PC frame stream...",
       "Voice slot (ota_1) not installed",
+      "OK: Voice Memo",
+      "Memos",
+      "Voice AI",
+      "Web Setup",
+      "Clock View",
+      "● Recording Voice Memo",
+      "Press OK or tap below to stop & transcribe",
+      "■ Stop & Save Memo",
+      "↑ Uploading for AI transcription...",
+      "✓ AI memo saved to SD",
+      "○ Queued offline, converts when online",
+      "Sticky Web Studio Mode",
+      "Starting Wi-Fi / Hotspot...",
+      "Tap to Exit Web Setup",
 
       "Voice Chat",
       "Home Control",
@@ -409,6 +469,15 @@ inline const Bundle& trBundle(Locale loc = activeLocale()) {
       "HA not connected, press OK to retry",
       "Low battery, returning to dashboard...",
       "Idle timeout, returning to dashboard...",
+      "Text-Only: ON (No Speaker)",
+      "Text-Only: OFF (Play TTS)",
+      "■ Stop & Send Speech",
+      "↑ Submitting voice query...",
+      "Brightness",
+      "Color Temp",
+      "Speed Level %d",
+      "Volume %d%%",
+      "« Back",
 
       "Wi-Fi: Off (Offline Reading)",
       "Queued notes: %d (/notes/queue)",

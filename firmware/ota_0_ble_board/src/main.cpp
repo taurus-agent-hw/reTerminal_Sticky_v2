@@ -7,11 +7,13 @@
 #include <FreeInkDisplay.h>
 #include <HTTPClient.h>
 #include <InputManager.h>
+#include <Microphone.h>
 #include <Network.h>
 #include <NimBLEDevice.h>
 #include <PowerManager.h>
 #include <Preferences.h>
 #include <Rtc.h>
+#include <WebServer.h>
 #include <WiFi.h>
 #include <WiFiClientSecure.h>
 #include <Wire.h>
@@ -26,6 +28,7 @@
 #include <time.h>
 
 #include <algorithm>
+#include <cmath>
 #include <cstdlib>
 #include <cstring>
 #include <string>
@@ -39,9 +42,14 @@
 #include "sticky_imu.h"
 #include "sticky_menu.h"
 #include "sticky_multiboot.h"
+#include "sticky_preferences.h"
 #include "sticky_sd_bridge.h"
+#include "sticky_sleep_calendar.h"
 #include "sticky_sleep_image.h"
 #include "sticky_time.h"
+#include "sticky_voice_note_core.h"
+#include "sticky_web_studio.h"
+#include "usb_jtag_release.h"
 
 #if __has_include("sticky_wifi_secrets.h")
 #include "sticky_wifi_secrets.h"
@@ -160,7 +168,7 @@ Preferences prefs;
 sticky_menu::SystemMenu sysMenu(0);
 sticky_multiboot::OkHoldTracker okTracker;
 
-constexpr uint32_t kRtcMagic = 0x53544B37;
+constexpr uint32_t kRtcMagic = 0x53544B38;
 constexpr unsigned long kInteractiveIdleMs = 45000UL;
 constexpr unsigned long kMenuIdleMs = 90000UL;
 constexpr unsigned long kBleTimerWindowMs = 3500UL;
@@ -196,10 +204,30 @@ struct StickyOta0RtcState {
   float cachedHumPct;
   uint32_t lastEnvReadEpoch;
   char posixTz[40];
+  uint8_t clockView;
+  uint8_t sleepMode;
+  bool dayIncludeClock;
+  uint32_t prefsRev;
+  uint32_t sleepImgRev;
 };
 
 RTC_DATA_ATTR StickyOta0RtcState rtcState = {
-    0, 0, -1, 0, 0, 0, 0, 0, 0, 0, 0, 20, 22, 7, false, false, NAN, NAN, 0, "CST-8"};
+    0, 0, -1, 0, 0, 0, 0, 0, 0, 0, 0, 20, 22, 7, false, false, NAN, NAN, 0, "CST-8", 0, 0, false, 0, 0};
+
+std::vector<sticky_sd_bridge::MemoItem> cachedMemos;
+int cachedMemoIdx = 0;
+int cachedQueuedCount = 0;
+bool pendingWebStudioStart = false;
+bool pendingSleepImgSync = false;
+sticky_web_studio::WebStudioSession webStudio;
+
+[[noreturn]] void enterBoardDeepSleep(bool manualPowerOff = false);
+
+void onMenuRequestWebStudio() { pendingWebStudioStart = true; }
+
+void onMenuSleepRequest() { enterBoardDeepSleep(true); }
+
+sticky_menu::MenuConfig makeOta0MenuCfg();
 
 RunMode runMode = RunMode::BleDashboard;
 bool timerBleOnlyMode = false;
@@ -228,6 +256,11 @@ int refreshCounter = 0;
 bool dirtyScreen = true;
 bool bleConnected = false;
 char statusHeaderLine[64] = "BLE: 等待樹莓派連線推播";
+
+sticky_menu::MenuConfig makeOta0MenuCfg() {
+  return sticky_menu::MenuConfig{
+      0, statusHeaderLine, sticky_i18n::trBundle().pill_web_cfg, &onMenuRequestWebStudio, &onMenuSleepRequest};
+}
 
 int lastRenderedMinute = -1;
 unsigned long lastTelemetryMs = 0;
@@ -529,12 +562,120 @@ bool applyNoticeObject(JsonObjectConst doc, const std::string& rawJson) {
   return false;
 }
 
+void syncOta0PrefsToSd() {
+  sticky_sd_bridge::Ota0Preferences cfg;
+  sticky_sd_bridge::loadOta0Preferences(cfg);
+  cfg.rotateSec = rtcState.rotateSec;
+  cfg.defaultPage = static_cast<uint8_t>(std::max(0, std::min(3, currentPage)));
+  cfg.imuTapWake = rtcState.imuTapWake;
+  cfg.quietStartHour = rtcState.quietStartHour;
+  cfg.quietEndHour = rtcState.quietEndHour;
+  cfg.sleepMode = rtcState.sleepMode;
+  cfg.clockView = rtcState.clockView;
+  cfg.dayIncludeClock = rtcState.dayIncludeClock;
+  snprintf(cfg.locale, sizeof(cfg.locale), "%s",
+           sticky_i18n::localeCode(sticky_i18n::activeLocale()));
+  sticky_sd_bridge::saveOta0Preferences(cfg);
+}
+
+void reloadMemosFromSd() {
+  sticky_sd_bridge::loadMemosList(cachedMemos, 25);
+  cachedQueuedCount = sticky_sd_bridge::countQueuedWavs();
+  if (cachedMemoIdx >= static_cast<int>(cachedMemos.size()) + 1) {
+    cachedMemoIdx = 0;
+  }
+}
+
+bool applyPrefsObject(JsonObjectConst doc) {
+  bool changed = false;
+  if (doc["sleep_mode"].is<const char*>()) {
+    const char* sm = doc["sleep_mode"] | "calendar";
+    const uint8_t nextSm = (strcmp(sm, "image") == 0 || strcmp(sm, "custom") == 0) ? 1 : 0;
+    if (rtcState.sleepMode != nextSm) {
+      rtcState.sleepMode = nextSm;
+      sticky_prefs::setSleepMode(nextSm == 1 ? sticky_prefs::SleepMode::CustomImage
+                                             : sticky_prefs::SleepMode::Calendar);
+      changed = true;
+    }
+  }
+  if (!doc["clock_view"].isNull()) {
+    const uint8_t nextCv = ((doc["clock_view"] | 0) == 1) ? 1 : 0;
+    if (rtcState.clockView != nextCv) {
+      rtcState.clockView = nextCv;
+      sticky_prefs::setClockViewMode(nextCv == 1 ? sticky_prefs::ClockViewMode::MemoView
+                                                 : sticky_prefs::ClockViewMode::PureClock);
+      if (currentPage == 0) dirtyScreen = true;
+      changed = true;
+    }
+  }
+  if (!doc["day_include_clock"].isNull()) {
+    const bool nextDc = doc["day_include_clock"] | false;
+    if (rtcState.dayIncludeClock != nextDc) {
+      rtcState.dayIncludeClock = nextDc;
+      sticky_prefs::setDayIncludeClock(nextDc);
+      changed = true;
+    }
+  }
+  if (!doc["rotate_sec"].isNull()) {
+    const uint16_t nextRot =
+        static_cast<uint16_t>(std::max<int>(10, std::min<int>(600, doc["rotate_sec"] | 20)));
+    if (rtcState.rotateSec != nextRot) {
+      rtcState.rotateSec = nextRot;
+      changed = true;
+    }
+  }
+  const uint32_t incImgRev = doc["sleep_img_rev"] | 0u;
+  if (incImgRev > 0 && incImgRev != sticky_prefs::getSleepImageRev()) {
+    rtcState.sleepImgRev = incImgRev;
+    pendingSleepImgSync = true;
+  }
+  const uint32_t incPrefsRev = doc["prefs_rev"] | 0u;
+  if (incPrefsRev > rtcState.prefsRev) {
+    rtcState.prefsRev = incPrefsRev;
+  }
+  if (changed) {
+    syncOta0PrefsToSd();
+  }
+  return changed;
+}
+
+void applyMemosArray(JsonArrayConst arr) {
+  std::vector<sticky_sd_bridge::MemoItem> merged;
+  for (const auto& m : cachedMemos) {
+    if (!m.uploaded) merged.push_back(m);
+  }
+  for (JsonObjectConst obj : arr) {
+    if (merged.size() >= 25) break;
+    sticky_sd_bridge::MemoItem item;
+    snprintf(item.id, sizeof(item.id), "%s", obj["id"] | "");
+    snprintf(item.ts, sizeof(item.ts), "%s", obj["ts"] | "");
+    snprintf(item.title, sizeof(item.title), "%s", obj["title"] | "語音備忘錄");
+    snprintf(item.body, sizeof(item.body), "%s", obj["body"] | "");
+    snprintf(item.source, sizeof(item.source), "%s", obj["source"] | "pi");
+    item.uploaded = true;
+    if (item.title[0] != '\0' || item.body[0] != '\0') {
+      merged.push_back(item);
+    }
+  }
+  if (!merged.empty()) {
+    cachedMemos.swap(merged);
+    if (currentPage == 0 && rtcState.clockView == 1) dirtyScreen = true;
+  }
+}
+
 void loadPersistedData() {
   const auto& tr = sticky_i18n::trBundle();
   initDefaultWatchlist();
   snprintf(noticeTitle, sizeof(noticeTitle), "%s", tr.title_notice_default);
   snprintf(noticeTime, sizeof(noticeTime), "%s", tr.lbl_board_standby);
   snprintf(noticeBody, sizeof(noticeBody), "%s", tr.msg_notice_welcome);
+  rtcState.sleepMode =
+      (sticky_prefs::getSleepMode() == sticky_prefs::SleepMode::CustomImage) ? 1 : 0;
+  rtcState.clockView =
+      (sticky_prefs::getClockViewMode() == sticky_prefs::ClockViewMode::MemoView) ? 1 : 0;
+  rtcState.dayIncludeClock = sticky_prefs::getDayIncludeClock();
+  rtcState.sleepImgRev = sticky_prefs::getSleepImageRev();
+
   if (!prefs.begin("sticky_ble", true)) return;
   for (int i = 1; i <= 3; ++i) {
     char key[8];
@@ -571,6 +712,14 @@ void loadSdCardSharedState() {
       rtcState.imuTapWake = cfg.imuTapWake;
       rtcState.quietStartHour = cfg.quietStartHour;
       rtcState.quietEndHour = cfg.quietEndHour;
+      rtcState.sleepMode = cfg.sleepMode;
+      rtcState.clockView = cfg.clockView;
+      rtcState.dayIncludeClock = cfg.dayIncludeClock;
+      sticky_prefs::setSleepMode(cfg.sleepMode == 1 ? sticky_prefs::SleepMode::CustomImage
+                                                    : sticky_prefs::SleepMode::Calendar);
+      sticky_prefs::setClockViewMode(cfg.clockView == 1 ? sticky_prefs::ClockViewMode::MemoView
+                                                        : sticky_prefs::ClockViewMode::PureClock);
+      sticky_prefs::setDayIncludeClock(cfg.dayIncludeClock);
       currentPage = cfg.defaultPage;
       if (!sticky_time::isPlaceholderOrEmpty(cfg.timezone)) {
         sticky_time::applyTimeZone(cfg.timezone, rtcState.posixTz, sizeof(rtcState.posixTz), true);
@@ -583,6 +732,8 @@ void loadSdCardSharedState() {
     }
     rtcState.prefsLoaded = true;
   }
+
+  reloadMemosFromSd();
 
   char t[48] = "";
   char ts[24] = "";
@@ -667,14 +818,29 @@ void stopBleIfActive() {
   }
 }
 
-[[noreturn]] void enterBoardDeepSleep(bool manualPowerOff = false) {
+[[noreturn]] void enterBoardDeepSleep(bool manualPowerOff) {
   saveRtcState();
   stopBleIfActive();
   Serial.flush();
 
+  uint64_t manualSleepUs = 0ULL;
   if (manualPowerOff && displayInited) {
     uint8_t* fb = display.getFrameBuffer();
-    if (fb) {
+    const bool useCalendarSleep = (sticky_prefs::getSleepMode() == sticky_prefs::SleepMode::Calendar);
+    if (fb && useCalendarSleep) {
+      struct tm loc{};
+      uint32_t nowEp = 0;
+#if SOC_I2C_NUM > 1
+      const bool hasTm = sticky_sleep_calendar::readCurrentLocalTm(Wire1, loc, &nowEp);
+#else
+      const bool hasTm = sticky_sleep_calendar::readCurrentLocalTm(Wire, loc, &nowEp);
+#endif
+      sticky_sleep_calendar::renderStyle2Calendar(fb, hasTm ? &loc : nullptr);
+      display.displayBuffer(freeink::FreeInkDisplay::FULL_REFRESH);
+      sticky_prefs::setSleepCalendarActive(true);
+      manualSleepUs = sticky_sleep_calendar::computeSleepUsToNextMidnight(nowEp);
+    } else if (fb) {
+      sticky_prefs::setSleepCalendarActive(false);
       bool renderedCustom =
           sticky_sd_bridge::readBinaryExact(sticky_sleep_image::kSdSleepBinPath, fb, kFrame1BitSize);
       if (!renderedCustom) {
@@ -689,6 +855,8 @@ void stopBleIfActive() {
       }
     }
     sticky_multiboot::waitForWakeButtonsRelease(sticky_multiboot::kWakeMaskOkOnly);
+  } else if (!manualPowerOff) {
+    sticky_prefs::setSleepCalendarActive(false);
   }
 
   uint64_t wakeMask = manualPowerOff ? sticky_multiboot::kWakeMaskOkOnly
@@ -724,7 +892,7 @@ void stopBleIfActive() {
   }
   freeink::PowerManager::powerDownRailsForSleep();
 
-  uint64_t sleepUs = 0ULL;
+  uint64_t sleepUs = manualSleepUs;
   if (!manualPowerOff) {
     struct tm loc{};
     const uint32_t nowEp = rtcNowEpoch(&loc);
@@ -884,6 +1052,10 @@ void processBlePacket(const std::string& line) {
     }
   } else if (strcmp(type, "notice") == 0) {
     applyNoticeObject(doc.as<JsonObjectConst>(), line);
+  } else if (strcmp(type, "prefs") == 0) {
+    applyPrefsObject(doc.as<JsonObjectConst>());
+  } else if (strcmp(type, "memos") == 0 && doc["items"].is<JsonArrayConst>()) {
+    applyMemosArray(doc["items"].as<JsonArrayConst>());
   } else if (strcmp(type, "page") == 0) {
     const int p = doc["p"] | 0;
     if (p >= 0 && p <= 3 && p != currentPage) {
@@ -900,7 +1072,7 @@ void processBlePacket(const std::string& line) {
   }
 }
 
-// ===== Away-From-Home Market-Hours Burst Wi-Fi Sync =====
+// ===== Away-From-Home Market-Hours Burst Wi-Fi Sync & Native Voice Memo =====
 
 std::string resolveBleSyncUrl() {
   if (!sticky_time::isPlaceholderOrEmpty(STICKY_BLE_SYNC_URL)) return std::string(STICKY_BLE_SYNC_URL);
@@ -909,6 +1081,14 @@ std::string resolveBleSyncUrl() {
   const size_t pos = noteUrl.rfind("/reading-note");
   if (pos != std::string::npos) return noteUrl.substr(0, pos) + "/sticky-ble-sync";
   return noteUrl + "/sticky-ble-sync";
+}
+
+std::string resolveSleepBinUrl() {
+  const std::string syncUrl = resolveBleSyncUrl();
+  if (syncUrl.empty()) return "";
+  const size_t pos = syncUrl.rfind("/sticky-ble-sync");
+  if (pos != std::string::npos) return syncUrl.substr(0, pos) + "/sticky-sleep-screen.bin";
+  return "";
 }
 
 void ensureTlsWallClock() {
@@ -1031,6 +1211,249 @@ bool shouldAutoBurstWifiSync() {
   return true;
 }
 
+class MultipartNoteStream final : public Stream {
+ public:
+  std::string prefix;
+  std::string suffix;
+  const sticky_voice_core::ChunkedWavBuffer* chunkWav = nullptr;
+  fs::File* sdFile = nullptr;
+  size_t wavSize = 0;
+  size_t pos = 0;
+  size_t sdFilePos = 0;
+
+  size_t totalLength() const { return prefix.size() + wavSize + suffix.size(); }
+
+  int available() override {
+    const size_t total = totalLength();
+    if (pos >= total) return 0;
+    return static_cast<int>(std::min<size_t>(total - pos, 65536u));
+  }
+
+  int read() override {
+    uint8_t b = 0;
+    return (readBytes(&b, 1) == 1) ? static_cast<int>(b) : -1;
+  }
+
+  int peek() override { return -1; }
+  size_t write(uint8_t) override { return 0; }
+
+  size_t readBytes(char* dst, size_t length) override {
+    return readBytes(reinterpret_cast<uint8_t*>(dst), length);
+  }
+
+  size_t readBytes(uint8_t* dst, size_t length) override {
+    const size_t total = totalLength();
+    if (!dst || pos >= total || length == 0) return 0;
+    size_t rem = std::min(length, total - pos);
+    size_t written = 0;
+    while (rem > 0) {
+      if (pos < prefix.size()) {
+        const size_t take = std::min(rem, prefix.size() - pos);
+        std::memcpy(dst + written, prefix.data() + pos, take);
+        pos += take;
+        written += take;
+        rem -= take;
+      } else if (pos < prefix.size() + wavSize) {
+        const size_t wavOff = pos - prefix.size();
+        const size_t take = std::min(rem, wavSize - wavOff);
+        size_t got = 0;
+        if (chunkWav) {
+          got = chunkWav->readWavSlice(wavOff, dst + written, take);
+        } else if (sdFile) {
+          if (sdFilePos != wavOff) {
+            if (!sdFile->seek(wavOff)) return written;
+            sdFilePos = wavOff;
+          }
+          const int rd = sdFile->read(dst + written, take);
+          if (rd > 0) {
+            got = static_cast<size_t>(rd);
+            sdFilePos += got;
+          }
+        }
+        if (got == 0) return written;
+        pos += got;
+        written += got;
+        rem -= got;
+      } else {
+        const size_t sufOff = pos - prefix.size() - wavSize;
+        if (sufOff >= suffix.size()) break;
+        const size_t take = std::min(rem, suffix.size() - sufOff);
+        std::memcpy(dst + written, suffix.data() + sufOff, take);
+        pos += take;
+        written += take;
+        rem -= take;
+      }
+    }
+    return written;
+  }
+};
+
+void buildNoteEnvelope(const std::string& jsonMeta, MultipartNoteStream& stream) {
+  static constexpr const char* kBoundary = "----StickyOta0Memo9a4f2c";
+  stream.pos = 0;
+  stream.sdFilePos = 0;
+  stream.prefix.clear();
+  stream.prefix.reserve(256 + jsonMeta.size());
+  stream.prefix += "--";
+  stream.prefix += kBoundary;
+  stream.prefix += "\r\nContent-Disposition: form-data; name=\"metadata\"\r\n"
+                   "Content-Type: application/json; charset=utf-8\r\n\r\n";
+  stream.prefix += jsonMeta;
+  stream.prefix += "\r\n--";
+  stream.prefix += kBoundary;
+  stream.prefix += "\r\nContent-Disposition: form-data; name=\"audio\"; filename=\"note.wav\"\r\n"
+                   "Content-Type: audio/wav\r\n\r\n";
+  stream.suffix = "\r\n--";
+  stream.suffix += kBoundary;
+  stream.suffix += "--\r\n";
+}
+
+bool uploadNoteMultipart(MultipartNoteStream& stream, std::string& outTitle, std::string& outSummary,
+                         std::string& outTranscript) {
+  if (sticky_time::isPlaceholderOrEmpty(STICKY_NOTE_URL)) return false;
+  WiFiClientSecure client;
+  if (sticky_time::hasValidPemCert(STICKY_ROOT_CA)) client.setCACert(STICKY_ROOT_CA);
+  else client.setInsecure();
+
+  HTTPClient http;
+  http.setReuse(false);
+  http.setTimeout(25000);
+  if (!http.begin(client, STICKY_NOTE_URL)) return false;
+  if (!sticky_time::isPlaceholderOrEmpty(STICKY_NOTE_TOKEN)) {
+    http.addHeader("Authorization", String("Bearer ") + STICKY_NOTE_TOKEN);
+  }
+  http.addHeader("Content-Type", "multipart/form-data; boundary=----StickyOta0Memo9a4f2c");
+  const int code = http.sendRequest("POST", &stream, stream.totalLength());
+  const String body = (code >= 200 && code < 300) ? http.getString() : String();
+  http.end();
+  if (code < 200 || code >= 300) return false;
+
+  JsonDocument respDoc;
+  if (deserializeJson(respDoc, body) == DeserializationError::Ok) {
+    outTitle = std::string(respDoc["title"] | "語音備忘錄");
+    outSummary = std::string(respDoc["summary_short"] | (respDoc["summary"] | ""));
+    outTranscript = std::string(respDoc["transcript"] | "");
+    if (outSummary.empty()) outSummary = outTranscript;
+  }
+  return true;
+}
+
+int flushQueuedVoiceNotes(int* outRemaining = nullptr, int maxBatch = 5) {
+  std::vector<std::string> queued;
+  const int totalBefore = sticky_sd_bridge::countQueuedWavs(&queued);
+  if (outRemaining) *outRemaining = totalBefore;
+  if (totalBefore <= 0 || sticky_time::isPlaceholderOrEmpty(STICKY_NOTE_URL)) return 0;
+
+  int flushed = 0;
+  for (size_t i = 0; i < queued.size() && flushed < maxBatch; ++i) {
+    const std::string& wavName = queued[i];
+    const std::string wavPath = std::string(sticky_sd_bridge::kNotesQueueDir) + "/" + wavName;
+    const size_t dot = wavName.rfind('.');
+    const std::string stem = (dot != std::string::npos) ? wavName.substr(0, dot) : wavName;
+    const std::string jsonPath = std::string(sticky_sd_bridge::kNotesQueueDir) + "/" + stem + ".json";
+
+    std::string metaJson;
+    if (!sticky_sd_bridge::readTextFile(jsonPath.c_str(), metaJson, 4096) || metaJson.empty()) {
+      JsonDocument fallback;
+      fallback["id"] = stem;
+      fallback["source"] = "ota0";
+      fallback["note_type"] = "memo";
+      serializeJson(fallback, metaJson);
+    }
+
+    std::string outTitle, outSummary, outTx;
+    bool okUp = false;
+    {
+      sticky_sd_bridge::ScopedSdMount sd;
+      if (sd.ok()) {
+        fs::File f = SD.open(wavPath.c_str(), FILE_READ);
+        if (f) {
+          MultipartNoteStream stream;
+          stream.sdFile = &f;
+          stream.wavSize = f.size();
+          buildNoteEnvelope(metaJson, stream);
+          okUp = (stream.wavSize > sticky_voice_core::kWavHeaderSize) &&
+                 uploadNoteMultipart(stream, outTitle, outSummary, outTx);
+          f.close();
+        }
+      }
+    }
+    if (!okUp) break;
+
+    ++flushed;
+    sticky_sd_bridge::archiveQueuePair(wavName);
+
+    JsonDocument mdoc;
+    deserializeJson(mdoc, metaJson);
+    const char* nt = mdoc["note_type"] | "memo";
+    if (strcmp(nt, "memo") == 0) {
+      sticky_sd_bridge::MemoItem item;
+      snprintf(item.id, sizeof(item.id), "%s", stem.c_str());
+      snprintf(item.ts, sizeof(item.ts), "%s", mdoc["created_at"] | rtcDateStr);
+      snprintf(item.title, sizeof(item.title), "%s", outTitle.empty() ? "語音備忘錄" : outTitle.c_str());
+      snprintf(item.body, sizeof(item.body), "%s", outSummary.empty() ? outTx.c_str() : outSummary.c_str());
+      snprintf(item.source, sizeof(item.source), "%s", mdoc["source"] | "ota0");
+      item.uploaded = true;
+      sticky_sd_bridge::prependMemoToSd(item, item.ts, outTx.c_str());
+    }
+  }
+  const int rem = sticky_sd_bridge::countQueuedWavs();
+  cachedQueuedCount = rem;
+  if (outRemaining) *outRemaining = rem;
+  if (flushed > 0) reloadMemosFromSd();
+  return flushed;
+}
+
+bool pullCustomSleepImageOverWifi() {
+  const std::string binUrl = resolveSleepBinUrl();
+  if (binUrl.empty()) return false;
+  WiFiClientSecure client;
+  if (sticky_time::hasValidPemCert(STICKY_ROOT_CA)) client.setCACert(STICKY_ROOT_CA);
+  else client.setInsecure();
+
+  HTTPClient http;
+  http.setReuse(false);
+  http.setTimeout(15000);
+  if (!http.begin(client, binUrl.c_str())) return false;
+  if (!sticky_time::isPlaceholderOrEmpty(STICKY_NOTE_TOKEN)) {
+    http.addHeader("Authorization", String("Bearer ") + STICKY_NOTE_TOKEN);
+  }
+  const int code = http.GET();
+  bool ok = false;
+  if (code >= 200 && code < 300 && http.getSize() == static_cast<int>(kFrame1BitSize)) {
+    uint8_t* stage = static_cast<uint8_t*>(
+        heap_caps_malloc(kFrame1BitSize, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
+    if (!stage) stage = static_cast<uint8_t*>(malloc(kFrame1BitSize));
+    if (stage) {
+      WiFiClient* strm = http.getStreamPtr();
+      size_t got = 0;
+      const unsigned long dlStart = millis();
+      while (got < kFrame1BitSize && (millis() - dlStart) < 12000UL) {
+        const size_t avail = strm ? strm->available() : 0;
+        if (avail > 0) {
+          const int rd = strm->read(stage + got, std::min(avail, kFrame1BitSize - got));
+          if (rd > 0) got += static_cast<size_t>(rd);
+        } else if (!strm || !strm->connected()) {
+          break;
+        } else {
+          delay(10);
+        }
+      }
+      if (got == kFrame1BitSize) {
+        sticky_sd_bridge::writeBinaryExact(sticky_sleep_image::kSdSleepBinPath, stage, kFrame1BitSize);
+        if (sticky_sleep_image::saveToFlash(stage, 0u)) {
+          sticky_prefs::setSleepImageRev(rtcState.sleepImgRev);
+          pendingSleepImgSync = false;
+          ok = true;
+        }
+      }
+      free(stage);
+    }
+  }
+  http.end();
+  return ok;
+}
+
 bool performBurstWifiSync(bool forceManual, bool showFeedback) {
   const auto& tr = sticky_i18n::trBundle();
   const std::string baseUrl = resolveBleSyncUrl();
@@ -1072,6 +1495,8 @@ bool performBurstWifiSync(bool forceManual, bool showFeedback) {
         JsonDocument doc;
         if (deserializeJson(doc, http.getString()) == DeserializationError::Ok && (doc["ok"] | false)) {
           if (doc["time"].is<JsonObjectConst>()) applyTimeObject(doc["time"].as<JsonObjectConst>());
+          if (doc["prefs"].is<JsonObjectConst>()) applyPrefsObject(doc["prefs"].as<JsonObjectConst>());
+          if (doc["memos"].is<JsonArrayConst>()) applyMemosArray(doc["memos"].as<JsonArrayConst>());
           if (doc["pages"].is<JsonArrayConst>()) {
             for (JsonObjectConst pg : doc["pages"].as<JsonArrayConst>()) {
               const int p = pg["p"] | 0;
@@ -1105,6 +1530,12 @@ bool performBurstWifiSync(bool forceManual, bool showFeedback) {
       }
       http.end();
     }
+    if (pendingSleepImgSync) {
+      pullCustomSleepImageOverWifi();
+    }
+    if (sticky_sd_bridge::countQueuedWavs() > 0) {
+      flushQueuedVoiceNotes();
+    }
   }
   shutdownWifi();
 
@@ -1120,7 +1551,185 @@ bool performBurstWifiSync(bool forceManual, bool showFeedback) {
   return ok;
 }
 
+void drawMemoOverlayCard(const char* title, const char* msg, const char* btnLabel = nullptr) {
+  canvas.clear(true);
+  canvas.drawRect(22, 160, 436, 360, 2, true);
+  canvas.fillRect(22, 160, 436, 56, true);
+  canvas.drawText(kFont26, 38, 174, title, false, true);
+  canvas.drawWrappedText(kFont20, 40, 252, 400, msg, 6, 10, true);
+  if (btnLabel && btnLabel[0] != '\0') {
+    canvas.fillRect(42, 620, 396, 72, true);
+    canvas.drawCenteredText(kFont26, 240, 640, btnLabel, false, true);
+  }
+  display.displayBuffer(freeink::FreeInkDisplay::FAST_REFRESH);
+}
+
+void recordAndSaveVoiceMemo() {
+  const auto& tr = sticky_i18n::trBundle();
+  stopBleIfActive();
+  release_usb_jtag_pins();
+
+  sticky_voice_core::ChunkedWavBuffer wavBuf;
+  if (!wavBuf.reserveForRecording()) {
+    drawMemoOverlayCard(tr.title_memo_rec, tr.msg_oom);
+    delay(1200);
+    if (runMode == RunMode::BleDashboard) setupBle();
+    dirtyScreen = true;
+    return;
+  }
+
+  freeink::Microphone gMic;
+  if (!gMic.begin(sticky_voice_core::kSampleRate)) {
+    wavBuf.clear();
+    drawMemoOverlayCard(tr.title_memo_rec, tr.msg_mic_fail);
+    delay(1200);
+    if (runMode == RunMode::BleDashboard) setupBle();
+    dirtyScreen = true;
+    return;
+  }
+
+  beepShort(1800, 35);
+  drawMemoOverlayCard(tr.title_memo_rec, tr.msg_memo_rec_hint, tr.btn_memo_stop_save);
+
+  int16_t rxBlock[512];
+  bool prevOkDown = (digitalRead(sticky_board::kPinBtnOk) == LOW);
+  const unsigned long recStartMs = millis();
+
+  while (wavBuf.pcmSamples() < sticky_voice_core::kMaxPcmSamples) {
+    const int got = gMic.read(rxBlock, 512, 40);
+    if (got > 0) {
+      if (!wavBuf.appendSamples(rxBlock, static_cast<size_t>(got))) break;
+    }
+
+    input.update();
+    const bool okDown = (digitalRead(sticky_board::kPinBtnOk) == LOW);
+    const bool okPressedEdge = (okDown && !prevOkDown && (millis() - recStartMs) > 350UL);
+    prevOkDown = okDown;
+
+    float tnx = 0, tny = 0;
+    bool stopTap = false;
+    if (input.wasTouchTap(tnx, tny)) {
+      int tx = 0, ty = 0;
+      sticky_gfx::panelNormToPortrait(tnx, tny, tx, ty);
+      if (ty >= 580 && tx >= 30 && tx <= 450) stopTap = true;
+    }
+    if (okPressedEdge || stopTap || input.wasPressed(InputManager::BTN_UP) ||
+        input.wasPressed(InputManager::BTN_DOWN)) {
+      break;
+    }
+  }
+
+  gMic.end();
+  pinMode(sticky_board::kPinPdmEn, OUTPUT);
+  digitalWrite(sticky_board::kPinPdmEn, LOW);
+  beepShort(1400, 35);
+
+  if (wavBuf.pcmSamples() < 2400) {
+    wavBuf.clear();
+    drawMemoOverlayCard(tr.title_memo_rec, tr.msg_rec_too_short);
+    delay(900);
+    if (runMode == RunMode::BleDashboard) setupBle();
+    dirtyScreen = true;
+    return;
+  }
+
+  wavBuf.shrinkToFit();
+
+  struct tm loc{};
+  const uint32_t nowEp = rtcNowEpoch(&loc);
+  char noteId[40];
+  char createdTs[24];
+  char monthYm[16] = "2026-01";
+  if (nowEp > 0) {
+    snprintf(noteId, sizeof(noteId), "memo_%04d%02d%02d_%02d%02d%02d", loc.tm_year + 1900,
+             loc.tm_mon + 1, loc.tm_mday, loc.tm_hour, loc.tm_min, loc.tm_sec);
+    snprintf(createdTs, sizeof(createdTs), "%04d-%02d-%02d %02d:%02d", loc.tm_year + 1900,
+             loc.tm_mon + 1, loc.tm_mday, loc.tm_hour, loc.tm_min);
+    snprintf(monthYm, sizeof(monthYm), "%04d-%02d", loc.tm_year + 1900, loc.tm_mon + 1);
+  } else {
+    snprintf(noteId, sizeof(noteId), "memo_%lu", static_cast<unsigned long>(millis()));
+    snprintf(createdTs, sizeof(createdTs), "--:--");
+  }
+
+  JsonDocument mdoc;
+  mdoc["id"] = noteId;
+  mdoc["created_at"] = createdTs;
+  mdoc["source"] = "ota0";
+  mdoc["note_type"] = "memo";
+  mdoc["locale"] = sticky_i18n::localeCode(sticky_i18n::activeLocale());
+  mdoc["duration_sec"] = static_cast<float>(wavBuf.pcmSamples()) / sticky_voice_core::kSampleRate;
+  std::string metaJson;
+  serializeJson(mdoc, metaJson);
+
+  const std::string wavName = std::string(noteId) + ".wav";
+  const std::string wavPath = std::string(sticky_sd_bridge::kNotesQueueDir) + "/" + wavName;
+  const std::string jsonPath = std::string(sticky_sd_bridge::kNotesQueueDir) + "/" + noteId + ".json";
+  sticky_sd_bridge::writeChunkedWavToSd(wavPath.c_str(), wavBuf);
+  sticky_sd_bridge::writeTextFile(jsonPath.c_str(), metaJson.c_str(), metaJson.size());
+
+  bool uploaded = false;
+  std::string aiTitle, aiSummary, aiTx;
+  if (!sticky_time::isPlaceholderOrEmpty(STICKY_NOTE_URL)) {
+    drawMemoOverlayCard(tr.title_memo_rec, tr.msg_memo_uploading);
+    if (connectWifiForBurstSync()) {
+      MultipartNoteStream stream;
+      stream.chunkWav = &wavBuf;
+      stream.wavSize = wavBuf.totalWavBytes();
+      buildNoteEnvelope(metaJson, stream);
+      uploaded = uploadNoteMultipart(stream, aiTitle, aiSummary, aiTx);
+      if (uploaded) {
+        sticky_sd_bridge::archiveQueuePair(wavName);
+        if (sticky_sd_bridge::countQueuedWavs() > 0) {
+          flushQueuedVoiceNotes();
+        }
+      }
+    }
+    shutdownWifi();
+  }
+  wavBuf.clear();
+
+  sticky_sd_bridge::MemoItem item;
+  snprintf(item.id, sizeof(item.id), "%s", noteId);
+  snprintf(item.ts, sizeof(item.ts), "%s", createdTs);
+  snprintf(item.source, sizeof(item.source), "%s", "ota0");
+  item.uploaded = uploaded;
+  if (uploaded) {
+    snprintf(item.title, sizeof(item.title), "%s", aiTitle.empty() ? "語音備忘錄" : aiTitle.c_str());
+    snprintf(item.body, sizeof(item.body), "%s", aiSummary.empty() ? aiTx.c_str() : aiSummary.c_str());
+    sticky_sd_bridge::prependMemoToSd(item, monthYm, aiTx.c_str());
+    drawMemoOverlayCard(tr.title_memo_rec, tr.msg_memo_saved);
+  } else {
+    snprintf(item.title, sizeof(item.title), "%s", "語音備忘錄 (待AI轉錄)");
+    snprintf(item.body, sizeof(item.body), "%s — %s", createdTs, tr.msg_memo_queued);
+    sticky_sd_bridge::prependMemoToSd(item, monthYm, nullptr);
+    drawMemoOverlayCard(tr.title_memo_rec, tr.msg_memo_queued);
+  }
+
+  reloadMemosFromSd();
+  rtcState.clockView = 1;
+  sticky_prefs::setClockViewMode(sticky_prefs::ClockViewMode::MemoView);
+  cachedMemoIdx = 0;
+  delay(850);
+  if (runMode == RunMode::BleDashboard) setupBle();
+  dirtyScreen = true;
+}
+
 // ===== Dashboard Rendering =====
+
+void drawBottomActionPills(const char* middleLabel) {
+  const auto& tr = sticky_i18n::trBundle();
+  constexpr int py = 708;
+  constexpr int ph = 56;
+  // Left: OK Voice Memo
+  canvas.drawRect(20, py, 140, ph, 2, true);
+  canvas.drawCenteredText(kFont20, 90, py + 16, tr.pill_rec_memo, true, true);
+  // Middle: Toggle Memos / Back to Clock
+  canvas.fillRect(170, py, 140, ph, true);
+  canvas.drawCenteredText(kFont20, 240, py + 16, middleLabel, false, true);
+  // Right: Voice Assistant (ota_1)
+  canvas.drawRect(320, py, 140, ph, 2, true);
+  canvas.drawCenteredText(kFont20, 390, py + 16, tr.pill_voice_asst, true, true);
+}
 
 void drawClockPage() {
   const auto& tr = sticky_i18n::trBundle();
@@ -1133,13 +1742,11 @@ void drawClockPage() {
     char batWarn[24];
     snprintf(batWarn, sizeof(batWarn), tr.lbl_low_bat_warn_fmt, pct);
     canvas.drawText(kFont20, 24, 22, batWarn, true, true);
+  } else if (rtcState.clockView == 0 && cachedQueuedCount > 0) {
+    char qTag[24];
+    snprintf(qTag, sizeof(qTag), "%s(%d)", tr.pill_memos, cachedQueuedCount);
+    canvas.drawText(kFont20, 24, 22, qTag, true, true);
   }
-
-  canvas.drawCenteredText(kFont88, 240, 56, rtcHmStr, true, true);
-
-  char dateLine[48];
-  snprintf(dateLine, sizeof(dateLine), "%s   %s", rtcDateStr, rtcWeekdayStr);
-  canvas.drawCenteredText(kFont26, 240, 174, dateLine, true);
 
   if (interactiveInited) {
     float liveT = NAN, liveH = NAN;
@@ -1150,24 +1757,87 @@ void drawClockPage() {
       if (ep > 0) rtcState.lastEnvReadEpoch = ep;
     }
   }
-  if (!isnan(rtcState.cachedTempC) && !isnan(rtcState.cachedHumPct)) {
-    const bool comp = shouldApplyThermalComp();
-    const float shownTempC = comp ? (rtcState.cachedTempC + sticky_board::kUsbThermalCompC) : rtcState.cachedTempC;
-    char envLine[64];
-    snprintf(envLine, sizeof(envLine), tr.lbl_indoor_env_fmt,
-             shownTempC, comp ? " ⚡" : "", rtcState.cachedHumPct);
-    canvas.drawCenteredText(kFont20, 240, 218, envLine, true);
+
+  char dateLine[48];
+  snprintf(dateLine, sizeof(dateLine), "%s   %s", rtcDateStr, rtcWeekdayStr);
+
+  if (rtcState.clockView == 0) {
+    // Pure Design Clock
+    canvas.drawCenteredText(kFont120, 240, 178, rtcHmStr, true, false);
+    canvas.drawCenteredText(kFont26, 240, 328, dateLine, true, true);
+    canvas.drawHLine(140, 384, 200, 1, true);
+    if (!isnan(rtcState.cachedTempC) && !isnan(rtcState.cachedHumPct)) {
+      const bool comp = shouldApplyThermalComp();
+      const float shownTempC = comp ? (rtcState.cachedTempC + sticky_board::kUsbThermalCompC) : rtcState.cachedTempC;
+      char envLine[64];
+      snprintf(envLine, sizeof(envLine), tr.lbl_indoor_env_fmt,
+               shownTempC, comp ? " ⚡" : "", rtcState.cachedHumPct);
+      canvas.drawCenteredText(kFont20, 240, 410, envLine, true);
+    }
+
+    char memoBtn[24];
+    if (!cachedMemos.empty()) {
+      snprintf(memoBtn, sizeof(memoBtn), "%s(%u)", tr.pill_memos, static_cast<unsigned>(cachedMemos.size()));
+    } else {
+      snprintf(memoBtn, sizeof(memoBtn), "%s", tr.pill_memos);
+    }
+    drawBottomActionPills(memoBtn);
+    return;
   }
 
-  constexpr int boxX = 24;
-  constexpr int boxY = 272;
-  constexpr int boxW = 432;
-  constexpr int boxH = 492;
+  // Memo View
+  canvas.drawText(kFont26, 24, 16, rtcHmStr, true, true);
+  canvas.drawText(kFont20, 24, 54, dateLine, true);
+
+  const int totalCards = static_cast<int>(cachedMemos.size()) + 1;
+  if (cachedMemoIdx < 0 || cachedMemoIdx >= totalCards) cachedMemoIdx = 0;
+
+  const char* cardTitle = noticeTitle;
+  const char* cardTime = noticeTime;
+  const char* cardBody = noticeBody;
+  bool cardPending = false;
+  if (cachedMemoIdx < static_cast<int>(cachedMemos.size())) {
+    const auto& m = cachedMemos[static_cast<size_t>(cachedMemoIdx)];
+    cardTitle = m.title;
+    cardTime = m.ts;
+    cardBody = m.body;
+    cardPending = !m.uploaded;
+  }
+
+  constexpr int boxX = 20;
+  constexpr int boxY = 104;
+  constexpr int boxW = 440;
+  constexpr int boxH = 582;
   canvas.drawRect(boxX, boxY, boxW, boxH, 2, true);
-  canvas.fillRect(boxX, boxY, boxW, 48, true);
-  canvas.drawText(kFont26, boxX + 18, boxY + 8, noticeTitle, false, true);
-  canvas.drawRightText(kFont20, boxX + boxW - 16, boxY + 11, noticeTime, false);
-  canvas.drawWrappedText(kFont26, boxX + 20, boxY + 68, boxW - 40, noticeBody, 11, 8, true);
+  canvas.fillRect(boxX, boxY, boxW, 46, true);
+  canvas.drawText(kFont26, boxX + 16, boxY + 8, cardTitle, false, true, 300);
+
+  char idxTag[20];
+  snprintf(idxTag, sizeof(idxTag), "[%d/%d]", cachedMemoIdx + 1, totalCards);
+  canvas.drawRightText(kFont20, boxX + boxW - 14, boxY + 12, idxTag, false);
+
+  const bool isEn = (sticky_i18n::activeLocale() == sticky_i18n::Locale::EnUs);
+  char subLine[48];
+  snprintf(subLine, sizeof(subLine), "%s%s", cardTime, cardPending ? (isEn ? " · Pending" : " · 待補傳") : "");
+  canvas.drawText(kFont20, boxX + 16, boxY + 56, subLine, true);
+  canvas.drawHLine(boxX + 16, boxY + 86, boxW - 32, 1, true);
+  canvas.drawWrappedText(kFont26, boxX + 16, boxY + 98, boxW - 32, cardBody, 11, 8, true);
+
+  constexpr int ctlY = 626;
+  constexpr int ctlH = 48;
+  canvas.drawRect(32, ctlY, 122, ctlH, 1, true);
+  canvas.drawCenteredText(kFont20, 93, ctlY + 12, isEn ? "< Prev" : "< 上一筆", true);
+
+  char syncLbl[24];
+  if (cachedQueuedCount > 0) snprintf(syncLbl, sizeof(syncLbl), isEn ? "Sync(%d)" : "補傳(%d)", cachedQueuedCount);
+  else snprintf(syncLbl, sizeof(syncLbl), isEn ? "Sync Now" : "立即同步");
+  canvas.drawRect(166, ctlY, 148, ctlH, 1, true);
+  canvas.drawCenteredText(kFont20, 240, ctlY + 12, syncLbl, true, true);
+
+  canvas.drawRect(326, ctlY, 122, ctlH, 1, true);
+  canvas.drawCenteredText(kFont20, 387, ctlY + 12, isEn ? "Next >" : "下一筆 >", true);
+
+  drawBottomActionPills(tr.btn_back_clock);
 }
 
 void drawStockPage(int pageIdx) {
@@ -1224,7 +1894,7 @@ void renderDashboardFrame() {
     drawStockPage(currentPage - 1);
   }
   if (sysMenu.open) {
-    sticky_menu::MenuConfig cfg = {0, statusHeaderLine};
+    sticky_menu::MenuConfig cfg = makeOta0MenuCfg();
     sysMenu.drawOverlay(canvas, battery, cfg);
   }
   ++refreshCounter;
@@ -1313,7 +1983,7 @@ void repaintMenuOverUsbFrame() {
     canvas.drawCenteredText(kFont20, 240, 320, tr.msg_usb_waiting, true);
   }
   if (sysMenu.open) {
-    sticky_menu::MenuConfig cfg = {0, statusHeaderLine};
+    sticky_menu::MenuConfig cfg = makeOta0MenuCfg();
     sysMenu.drawOverlay(canvas, battery, cfg);
   }
   display.displayBuffer(freeink::FreeInkDisplay::FAST_REFRESH);
@@ -1458,6 +2128,9 @@ void processSerialFrames() {
               sticky_board::isSdCardDetectLow() ? sticky_sleep_image::kFlagOriginSd : 0u;
           if (sticky_sleep_image::saveToFlash(stage, originFlag)) {
             statusCode = 0;
+            rtcState.sleepMode = 1;
+            sticky_prefs::setSleepMode(sticky_prefs::SleepMode::CustomImage);
+            syncOta0PrefsToSd();
           }
           if (sticky_board::isSdCardDetectLow()) {
             sticky_sd_bridge::writeBinaryExact(sticky_sleep_image::kSdSleepBinPath, stage, kFrame1BitSize);
@@ -1483,6 +2156,9 @@ void processSerialFrames() {
       if (sticky_board::isSdCardDetectLow()) {
         sticky_sd_bridge::removeFileIfExists(sticky_sleep_image::kSdSleepBinPath);
       }
+      rtcState.sleepMode = 0;
+      sticky_prefs::setSleepMode(sticky_prefs::SleepMode::Calendar);
+      syncOta0PrefsToSd();
       sendUsbEvent(EVT_ACK, clearedFlash ? 0 : 1, hdr.cmd, 0);
       continue;
     }
@@ -1503,7 +2179,7 @@ void processSerialFrames() {
       display.clearScreen(0xFF);
       if (hostFrameBackup) memset(hostFrameBackup, 0xFF, kFrame1BitSize);
       if (sysMenu.open) {
-        sticky_menu::MenuConfig cfg = {0, statusHeaderLine};
+        sticky_menu::MenuConfig cfg = makeOta0MenuCfg();
         sysMenu.drawOverlay(canvas, battery, cfg);
       }
       display.displayBuffer(flagsToRefresh(hdr.flags));
@@ -1515,7 +2191,7 @@ void processSerialFrames() {
         if (hostFrameBackup) memcpy(hostFrameBackup, rxPayloadBuf, kFrame1BitSize);
         hasHostFrame = true;
         if (sysMenu.open) {
-          sticky_menu::MenuConfig cfg = {0, statusHeaderLine};
+          sticky_menu::MenuConfig cfg = makeOta0MenuCfg();
           sysMenu.drawOverlay(canvas, battery, cfg);
         }
         display.displayBuffer(flagsToRefresh(hdr.flags));
@@ -1532,7 +2208,7 @@ void processSerialFrames() {
         if (hostFrameBackup) memcpy(hostFrameBackup, fb, kFrame1BitSize);
         hasHostFrame = true;
         if (sysMenu.open) {
-          sticky_menu::MenuConfig cfg = {0, statusHeaderLine};
+          sticky_menu::MenuConfig cfg = makeOta0MenuCfg();
           sysMenu.drawOverlay(canvas, battery, cfg);
         }
         display.displayBuffer(flagsToRefresh(hdr.flags));
@@ -1640,7 +2316,9 @@ void promoteTimerModeFromButton() {
       delay(10);
     }
     if (!longTriggered) {
-      triggerFastPttToOta1();
+      dirtyScreen = true;
+      renderDashboardFrame();
+      recordAndSaveVoiceMemo();
       return;
     }
     okTracker.reset(true, millis());
@@ -1680,7 +2358,7 @@ void setup() {
   sticky_i18n::bootInitLocale(STICKY_LOCALE);
   snprintf(statusHeaderLine, sizeof(statusHeaderLine), "%s", sticky_i18n::trBundle().msg_ble_waiting);
   if (rtcState.magic != kRtcMagic) {
-    rtcState = {kRtcMagic, 0, -1, 0, 0, 0, 0, 0, 0, 0, 0, 20, 22, 7, false, false, NAN, NAN, 0, ""};
+    rtcState = {kRtcMagic, 0, -1, 0, 0, 0, 0, 0, 0, 0, 0, 20, 22, 7, false, false, NAN, NAN, 0, "", 0, 0, false, 0, 0};
     sticky_time::bootInitTimezone(STICKY_TIMEZONE, rtcState.posixTz, sizeof(rtcState.posixTz));
   } else {
     sticky_time::bootInitTimezone(rtcState.posixTz[0] ? rtcState.posixTz : STICKY_TIMEZONE,
@@ -1691,6 +2369,37 @@ void setup() {
 #else
   sticky_time::syncSystemClockFromPcf8563(Wire);
 #endif
+
+  // Style-2 Calendar sleep midnight refresh (~2.5s active window, no Wi-Fi/BLE/Touch/SD)
+  if (!cachedUsbAttached && wakeCause == ESP_SLEEP_WAKEUP_TIMER &&
+      sticky_prefs::isSleepCalendarActive()) {
+    struct tm loc{};
+    uint32_t nowEp = 0;
+#if SOC_I2C_NUM > 1
+    const bool hasTm = sticky_sleep_calendar::readCurrentLocalTm(Wire1, loc, &nowEp);
+#else
+    const bool hasTm = sticky_sleep_calendar::readCurrentLocalTm(Wire, loc, &nowEp);
+#endif
+    if (hasTm && loc.tm_hour == 23 && loc.tm_min >= 45) {
+      const uint64_t fixUs = sticky_sleep_calendar::computeSleepUsToNextMidnight(nowEp);
+      freeink::PowerManager::powerDownRailsForSleep();
+      sticky_multiboot::enterSafeDeepSleep(sticky_multiboot::kWakeMaskOkOnly, fixUs);
+    }
+    display.begin();
+    displayInited = true;
+    uint8_t* fb = display.getFrameBuffer();
+    if (fb) {
+      sticky_sleep_calendar::renderStyle2Calendar(fb, hasTm ? &loc : nullptr);
+      display.displayBuffer(freeink::FreeInkDisplay::FULL_REFRESH);
+    }
+    display.deepSleep();
+    freeink::PowerManager::powerDownRailsForSleep();
+    sticky_multiboot::enterSafeDeepSleep(sticky_multiboot::kWakeMaskOkOnly,
+                                         sticky_sleep_calendar::computeSleepUsToNextMidnight(nowEp));
+  }
+  if (wakeCause != ESP_SLEEP_WAKEUP_TIMER) {
+    sticky_prefs::setSleepCalendarActive(false);
+  }
 
   currentPage = std::max(0, std::min(3, rtcState.currentPage));
   lastRenderedMinute = rtcState.lastRenderedMinute;
@@ -1886,7 +2595,7 @@ void loop() {
       sysMenu.toggle(0);
       repaintMenuOverUsbFrame();
     } else if (sysMenu.open) {
-      sticky_menu::MenuConfig cfg = {0, statusHeaderLine};
+      sticky_menu::MenuConfig cfg = makeOta0MenuCfg();
       if (sysMenu.handleInput(input, display, canvas, cfg, okShort, upPressed, downPressed, hasTap, tapX, tapY)) {
         repaintMenuOverUsbFrame();
       }
@@ -1955,24 +2664,104 @@ void loop() {
     return;
   }
 
+  if (pendingWebStudioStart) {
+    pendingWebStudioStart = false;
+    sysMenu.open = false;
+    stopBleIfActive();
+    sticky_sd_bridge::Ota0Preferences curCfg;
+    sticky_sd_bridge::loadOta0Preferences(curCfg);
+    curCfg.rotateSec = rtcState.rotateSec;
+    curCfg.sleepMode = rtcState.sleepMode;
+    curCfg.clockView = rtcState.clockView;
+    curCfg.dayIncludeClock = rtcState.dayIncludeClock;
+    curCfg.imuTapWake = rtcState.imuTapWake;
+    sticky_web_studio::Callbacks studioCb{
+        &connectWifiForBurstSync,
+        &shutdownWifi,
+        [](int* rem) { return flushQueuedVoiceNotes(rem, 10); },
+        [](const sticky_sd_bridge::Ota0Preferences& cfg) {
+          rtcState.rotateSec = cfg.rotateSec;
+          rtcState.imuTapWake = cfg.imuTapWake;
+          rtcState.sleepMode = cfg.sleepMode;
+          rtcState.clockView = cfg.clockView;
+          rtcState.dayIncludeClock = cfg.dayIncludeClock;
+          if (!sticky_time::isPlaceholderOrEmpty(cfg.locale)) {
+            sticky_i18n::setActiveLocale(sticky_i18n::parseLocale(cfg.locale), true);
+          }
+          saveRtcState();
+        },
+        &beepShort,
+    };
+    webStudio.start(display, canvas, curCfg, studioCb);
+    return;
+  }
+
+  if (webStudio.active) {
+    if (!webStudio.tick(display, canvas, input, okShort, upPressed, downPressed, hasTap, tapX, tapY)) {
+      reloadMemosFromSd();
+      setupBle();
+      dirtyScreen = true;
+      renderDashboardFrame();
+    }
+    delay(20);
+    return;
+  }
+
   // ===== BLE Dashboard Mode Input & Lifecycle =====
   if (okMenuToggle) {
     sysMenu.toggle(0);
     dirtyScreen = true;
   } else if (sysMenu.open) {
-    sticky_menu::MenuConfig cfg = {0, statusHeaderLine};
+    sticky_menu::MenuConfig cfg = makeOta0MenuCfg();
     if (sysMenu.handleInput(input, display, canvas, cfg, okShort, upPressed, downPressed, hasTap, tapX, tapY)) {
       dirtyScreen = true;
     }
   } else {
     if (okShort) {
-      triggerFastPttToOta1();
+      recordAndSaveVoiceMemo();
+      renderDashboardFrame();
+      publishTelemetry();
+      saveRtcState();
       return;
     } else if (hasTap && (tapX >= 375 && tapY <= 95)) {
       sysMenu.toggle(0);
       dirtyScreen = true;
+    } else if (hasTap && currentPage == 0 && tapY >= 700 && tapY <= 776) {
+      if (tapX <= 165) {
+        recordAndSaveVoiceMemo();
+        renderDashboardFrame();
+        publishTelemetry();
+        saveRtcState();
+        return;
+      } else if (tapX <= 315) {
+        beepShort(1800, 25);
+        rtcState.clockView = (rtcState.clockView == 0) ? 1 : 0;
+        sticky_prefs::setClockViewMode(rtcState.clockView == 1 ? sticky_prefs::ClockViewMode::MemoView
+                                                               : sticky_prefs::ClockViewMode::PureClock);
+        syncOta0PrefsToSd();
+        cachedMemoIdx = 0;
+        dirtyScreen = true;
+      } else {
+        triggerFastPttToOta1();
+        return;
+      }
+    } else if (hasTap && currentPage == 0 && rtcState.clockView == 1 && tapY >= 620 && tapY <= 682) {
+      const int totalCards = static_cast<int>(cachedMemos.size()) + 1;
+      if (tapX <= 160) {
+        beepShort(1700, 20);
+        cachedMemoIdx = (cachedMemoIdx + totalCards - 1) % totalCards;
+        dirtyScreen = true;
+      } else if (tapX >= 320) {
+        beepShort(1700, 20);
+        cachedMemoIdx = (cachedMemoIdx + 1) % totalCards;
+        dirtyScreen = true;
+      } else {
+        beepShort(2000, 35);
+        performBurstWifiSync(true, true);
+      }
     } else if (hasTap && ((currentPage >= 1 && tapX >= 220 && tapX < 375 && tapY <= 92) ||
-                          (currentPage == 0 && tapX >= 280 && tapX <= 456 && tapY >= 272 && tapY <= 320))) {
+                          (currentPage == 0 && rtcState.clockView == 1 && tapX >= 260 && tapX <= 456 &&
+                           tapY >= 104 && tapY <= 154))) {
       beepShort(2000, 35);
       performBurstWifiSync(true, true);
     } else if (hasSwipeLeft || downPressed || (hasTap && tapX > 395 && tapY > 100)) {
@@ -2001,7 +2790,8 @@ void loop() {
         !sticky_time::isTwCloseFreezeWindowUtc(static_cast<time_t>(nowEp)) &&
         (nowMs - lastCarouselMs) >= static_cast<unsigned long>(rtcState.rotateSec) * 1000UL) {
       lastCarouselMs = nowMs;
-      currentPage = (currentPage <= 0 || currentPage >= 3) ? 1 : (currentPage + 1);
+      currentPage = rtcState.dayIncludeClock ? ((currentPage + 1) % 4)
+                                             : ((currentPage <= 0 || currentPage >= 3) ? 1 : (currentPage + 1));
       dirtyScreen = true;
     }
   }

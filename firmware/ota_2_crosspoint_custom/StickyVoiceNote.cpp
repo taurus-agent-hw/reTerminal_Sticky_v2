@@ -2,9 +2,12 @@
 
 #include <Arduino.h>
 #include <ArduinoJson.h>
+#include <FontCacheManager.h>
 #include <GfxRenderer.h>
+#include <HalMemory.h>
 #include <HalStorage.h>
 #include <Logging.h>
+#include <MemoryManager.h>
 #include <Microphone.h>
 #include <SecureHttpClient.h>
 #include <WiFi.h>
@@ -41,12 +44,10 @@
 namespace sticky_note {
 namespace {
 
-constexpr uint32_t kSampleRate = 16000;
-constexpr size_t kMaxSeconds = 60;
-constexpr size_t kWavHeaderSize = 44;
-constexpr size_t kMaxPcmSamples = kSampleRate * kMaxSeconds;            // 960,000 samples
-constexpr size_t kMaxPcmBytes = kMaxPcmSamples * sizeof(int16_t);      // 1,920,000 bytes
-constexpr size_t kMaxWavCapacity = kWavHeaderSize + kMaxPcmBytes;      // 1,920,044 bytes
+constexpr uint32_t kSampleRate = sticky_voice_core::kSampleRate;
+constexpr size_t kMaxSeconds = sticky_voice_core::kMaxSeconds;
+constexpr size_t kWavHeaderSize = sticky_voice_core::kWavHeaderSize;
+constexpr size_t kMaxPcmSamples = sticky_voice_core::kMaxPcmSamples;
 constexpr size_t kMinValidSamples = 1600;                              // 0.1s minimum
 constexpr size_t kMaxArchiveNotes = 50;
 constexpr unsigned long kDoubleTapMinMs = 60;
@@ -56,6 +57,8 @@ constexpr const char* kNotesBaseDir = "/notes";
 constexpr const char* kQueueDir = "/notes/queue";
 constexpr const char* kLegacyQueueDir = "/notes_queue";
 constexpr const char* kArchiveDir = "/notes/archive";
+constexpr const char* kNotesMemosDir = "/notes/memos";
+constexpr const char* kMemosJsonPath = "/notes/memos/memos.json";
 constexpr const char* kSharedDir = "/sticky";
 constexpr const char* kSharedConfigPath = "/sticky/ota0_config.json";
 constexpr const char* kSharedNoticePath = "/sticky/notice_latest.json";
@@ -288,6 +291,84 @@ void ensureNoteDirectories() {
   if (!Storage.exists(kNotesBaseDir)) Storage.mkdir(kNotesBaseDir);
   if (!Storage.exists(kQueueDir)) Storage.mkdir(kQueueDir);
   if (!Storage.exists(kArchiveDir)) Storage.mkdir(kArchiveDir);
+  if (!Storage.exists(kNotesMemosDir)) Storage.mkdir(kNotesMemosDir);
+}
+
+void prependReadingMemoToSd(const std::string& noteId, const NoteContext& ctx, const size_t pcmSamples,
+                            const bool uploaded, const std::string& aiTitle, const std::string& aiSummaryShort,
+                            const std::string& aiTranscript) {
+  ensureNoteDirectories();
+  const time_t nowT = syncNoteClockAndTz();
+  struct tm tmNow{};
+  char tsFull[24] = "";
+  char ymStr[10] = "";
+  if (nowT >= sticky_time::kMinValidEpoch && localtime_r(&nowT, &tmNow)) {
+    snprintf(tsFull, sizeof(tsFull), "%04d-%02d-%02d %02d:%02d",
+             tmNow.tm_year + 1900, tmNow.tm_mon + 1, tmNow.tm_mday, tmNow.tm_hour, tmNow.tm_min);
+    snprintf(ymStr, sizeof(ymStr), "%04d-%02d", tmNow.tm_year + 1900, tmNow.tm_mon + 1);
+  } else {
+    snprintf(tsFull, sizeof(tsFull), "p.%d", ctx.page);
+  }
+
+  const std::string titleShort = sticky_utf8::utf8Truncate(ctx.bookTitle.empty() ? "電子書" : ctx.bookTitle, 40);
+  const std::string memoTitle = !aiTitle.empty()
+                                    ? sticky_utf8::utf8Truncate(aiTitle, 52)
+                                    : (uploaded ? ("讀書筆記：" + titleShort) : ("待補傳：" + titleShort));
+  const unsigned long secs = static_cast<unsigned long>(std::max<size_t>(1, pcmSamples / kSampleRate));
+  std::string memoBody;
+  if (uploaded && !aiSummaryShort.empty()) {
+    memoBody = sticky_utf8::utf8Truncate("《" + titleShort + " p." + std::to_string(ctx.page) + "》" + aiSummaryShort, 300);
+  } else {
+    char buf[220];
+    snprintf(buf, sizeof(buf), "《%s》第 %d/%d 頁（%lu秒）%s",
+             titleShort.c_str(), ctx.page, ctx.totalPages, secs,
+             uploaded ? "已歸檔" : "離線佇列待傳");
+    memoBody = buf;
+  }
+
+  JsonDocument listDoc;
+  if (Storage.exists(kMemosJsonPath)) {
+    const String existing = Storage.readFile(kMemosJsonPath);
+    deserializeJson(listDoc, existing.c_str());
+  }
+  JsonArray arr = listDoc.is<JsonArray>() ? listDoc.as<JsonArray>() : listDoc.to<JsonArray>();
+
+  struct Entry { std::string id, ts, title, body, source; bool uploaded; };
+  std::vector<Entry> items;
+  items.push_back({noteId, tsFull, sticky_utf8::utf8Truncate(memoTitle, 54), memoBody, "ota2", uploaded});
+  for (JsonObjectConst o : arr) {
+    if (items.size() >= 25) break;
+    const char* oid = o["id"] | "";
+    if (!noteId.empty() && strcmp(oid, noteId.c_str()) == 0) continue;
+    items.push_back({oid, o["ts"] | "", o["title"] | "", o["body"] | "", o["source"] | "ota2", o["uploaded"] | true});
+  }
+
+  JsonDocument outDoc;
+  JsonArray outArr = outDoc.to<JsonArray>();
+  for (const auto& it : items) {
+    JsonObject obj = outArr.add<JsonObject>();
+    obj["id"] = it.id;
+    obj["ts"] = it.ts;
+    obj["title"] = it.title;
+    obj["body"] = it.body;
+    obj["source"] = it.source;
+    obj["uploaded"] = it.uploaded;
+  }
+  std::string outJson;
+  serializeJson(outDoc, outJson);
+  Storage.writeFile(kMemosJsonPath, String(outJson.c_str()));
+
+  if (uploaded && ymStr[0] != '\0') {
+    char mdPath[48];
+    snprintf(mdPath, sizeof(mdPath), "%s/%s.md", kNotesMemosDir, ymStr);
+    std::string prev = Storage.exists(mdPath) ? Storage.readFile(mdPath).c_str() : "";
+    std::string block = "\n## " + std::string(tsFull) + " | " + memoTitle + "\n\n" + memoBody + "\n";
+    if (!aiTranscript.empty()) {
+      block += "\n> " + sticky_utf8::utf8Truncate(aiTranscript, 500) + "\n";
+    }
+    block += "\n---\n";
+    Storage.writeFile(mdPath, String((prev + block).c_str()));
+  }
 }
 
 void publishNoteSummaryToSd(const NoteContext& ctx, const size_t pcmSamples, const bool uploaded,
@@ -328,7 +409,7 @@ void publishNoteSummaryToSd(const NoteContext& ctx, const size_t pcmSamples, con
 struct MultipartStream {
   std::string prefix;
   std::string suffix;
-  const uint8_t* memWav = nullptr;
+  const sticky_voice_core::ChunkedWavBuffer* chunkWav = nullptr;
   HalFile* fileWav = nullptr;
   size_t wavSize = 0;
   size_t filePos = 0;
@@ -355,8 +436,13 @@ struct MultipartStream {
         const size_t wavOff = cur - self->prefix.size();
         const size_t avail = self->wavSize - wavOff;
         const size_t take = std::min(remaining, avail);
-        if (self->memWav) {
-          std::memcpy(dst + written, self->memWav + wavOff, take);
+        if (self->chunkWav) {
+          const size_t got = self->chunkWav->readWavSlice(wavOff, dst + written, take);
+          if (got == 0) return written;
+          cur += got;
+          written += got;
+          remaining -= got;
+          continue;
         } else if (self->fileWav) {
           if (self->filePos != wavOff) {
             if (!self->fileWav->seek(wavOff)) return 0;
@@ -404,7 +490,8 @@ void buildMultipartEnvelope(const std::string& jsonMeta, MultipartStream& stream
   stream.suffix += "--\r\n";
 }
 
-int postMultipart(MultipartStream& stream, std::string* outShortSummary = nullptr) {
+int postMultipart(MultipartStream& stream, std::string* outShortSummary = nullptr,
+                  std::string* outTitle = nullptr, std::string* outTranscript = nullptr) {
   if (sticky_time::isPlaceholderOrEmpty(STICKY_NOTE_URL)) return -1;
   freeink::SecureHttpClient http;
   http.setReuse(false);
@@ -422,17 +509,21 @@ int postMultipart(MultipartStream& stream, std::string* outShortSummary = nullpt
   const int status = http.sendRequestStream(
       "POST", stream.totalLength(), &MultipartStream::reader, &stream,
       [&body](const uint8_t* data, const size_t len) {
-        if (body.size() < 768) {
-          body.append(reinterpret_cast<const char*>(data), std::min<size_t>(len, 768 - body.size()));
+        if (body.size() < 2048) {
+          body.append(reinterpret_cast<const char*>(data), std::min<size_t>(len, 2048 - body.size()));
         }
         return true;
       });
   http.end();
-  if (outShortSummary && status >= 200 && status < 300 && !body.empty()) {
+  if (status >= 200 && status < 300 && !body.empty()) {
     JsonDocument respDoc;
     if (!deserializeJson(respDoc, body)) {
       const char* s = respDoc["summary_short"] | "";
-      if (s && s[0]) *outShortSummary = s;
+      const char* t = respDoc["title"] | "";
+      const char* tx = respDoc["transcript"] | "";
+      if (outShortSummary && s[0]) *outShortSummary = s;
+      if (outTitle && t[0]) *outTitle = t;
+      if (outTranscript && tx[0]) *outTranscript = tx;
     }
   }
   LOG_INF("NOTE", "POST %s -> status=%d body=%s", STICKY_NOTE_URL, status, body.c_str());
@@ -561,18 +652,20 @@ void shutdownWifi() {
   delay(20);
 }
 
-bool writeBufferToSdFile(const std::string& path, const uint8_t* data, const size_t len) {
+bool writeChunkedWavToSdFile(const std::string& path, const sticky_voice_core::ChunkedWavBuffer& wav) {
   HalFile f;
   if (!Storage.openFileForWrite("NOTE", path, f)) return false;
+  uint8_t buf[4096];
+  const size_t total = wav.totalWavBytes();
   size_t written = 0;
-  while (written < len) {
-    const size_t chunk = std::min<size_t>(4096, len - written);
-    if (f.write(data + written, chunk) != chunk) {
+  while (written < total) {
+    const size_t got = wav.readWavSlice(written, buf, sizeof(buf));
+    if (got == 0 || f.write(buf, got) != got) {
       f.close();
       Storage.remove(path.c_str());
       return false;
     }
-    written += chunk;
+    written += got;
   }
   f.close();
   return true;
@@ -668,20 +761,21 @@ void archiveNotePair(const std::string& queueDir, const std::string& wavFileName
   pruneArchiveDirectory();
 }
 
-bool saveQueuedNote(const std::string& noteId, const uint8_t* wavData, const size_t wavLen,
+bool saveQueuedNote(const std::string& noteId, const sticky_voice_core::ChunkedWavBuffer& wav,
                     const std::string& jsonMeta, std::string* outWavFileName = nullptr) {
   ensureNoteDirectories();
   const std::string wavName = noteId + ".wav";
   const std::string wavPath = std::string(kQueueDir) + "/" + wavName;
   const std::string jsonPath = std::string(kQueueDir) + "/" + noteId + ".json";
 
-  if (!writeBufferToSdFile(wavPath, wavData, wavLen)) return false;
+  if (!writeChunkedWavToSdFile(wavPath, wav)) return false;
   if (!Storage.writeFile(jsonPath.c_str(), String(jsonMeta.c_str()))) {
     Storage.remove(wavPath.c_str());
     return false;
   }
   if (outWavFileName) *outWavFileName = wavName;
-  LOG_INF("NOTE", "Persisted note to queue %s (%u bytes)", wavPath.c_str(), static_cast<unsigned>(wavLen));
+  LOG_INF("NOTE", "Persisted note to queue %s (%u bytes)", wavPath.c_str(),
+          static_cast<unsigned>(wav.totalWavBytes()));
   return true;
 }
 
@@ -866,10 +960,27 @@ bool StickyVoiceNoteManager::startRecording(GfxRenderer& renderer, NoteContext c
 
   renderer.waitRefreshComplete();
 
-  wavCapacity_ = kMaxWavCapacity;
-  wavBuf_ = static_cast<uint8_t*>(heap_caps_malloc(wavCapacity_, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
-  if (!wavBuf_) {
-    LOG_ERR("NOTE", "PSRAM alloc failed for %u bytes", static_cast<unsigned>(wavCapacity_));
+  const auto psBefore = HalMemory::getPsramHeap();
+  const auto inBefore = HalMemory::getInternalHeap();
+  LOG_INF("NOTE", "Pre-alloc PSRAM total=%u free=%u maxBlk=%u | INT free=%u maxBlk=%u",
+          static_cast<unsigned>(psBefore.totalBytes), static_cast<unsigned>(psBefore.freeBytes),
+          static_cast<unsigned>(psBefore.largestBlockBytes), static_cast<unsigned>(inBefore.freeBytes),
+          static_cast<unsigned>(inBefore.largestBlockBytes));
+
+  bool reserved = wavBuf_.reserveForRecording();
+  if (!reserved || wavBuf_.allocatedChunkCount() < 4) {
+    if (auto* fcm = renderer.getFontCacheManager()) {
+      fcm->releaseSdFontCaches();
+      fcm->clearCache();
+    }
+    freeink::MemoryManager::instance().clearCaches(0);
+    reserved = wavBuf_.reserveForRecording();
+  }
+
+  if (!reserved) {
+    const auto psAfter = HalMemory::getPsramHeap();
+    LOG_ERR("NOTE", "Chunked WAV reserve failed (PSRAM free=%u maxBlk=%u)",
+            static_cast<unsigned>(psAfter.freeBytes), static_cast<unsigned>(psAfter.largestBlockBytes));
     setToast(renderer, sticky_i18n::trBundle().msg_oom, 1500);
     return false;
   }
@@ -893,22 +1004,23 @@ bool StickyVoiceNoteManager::startRecording(GfxRenderer& renderer, NoteContext c
 
   if (!gMic.begin(kSampleRate)) {
     LOG_ERR("NOTE", "PDM microphone begin failed");
-    heap_caps_free(wavBuf_);
-    wavBuf_ = nullptr;
-    wavCapacity_ = 0;
+    wavBuf_.clear();
     gpio_set_level(static_cast<gpio_num_t>(kMicPowerPin), 0);
     setToast(renderer, sticky_i18n::trBundle().msg_mic_fail, 1800);
     return false;
   }
 
   ctx_ = std::move(ctx);
-  pcmSamples_ = 0;
   recording_ = true;
   toastPendingClear_ = false;
   recordStartMs_ = millis();
 
-  LOG_INF("NOTE", "Started 60s PSRAM voice recording for '%s' p.%d (quiet=%d)",
-          ctx_.bookTitle.c_str(), ctx_.page, static_cast<int>(quietSession_));
+  LOG_INF("NOTE", "Started chunked voice recording (%u x %uB chunks, max %us, dram=%d, quiet=%d)",
+          static_cast<unsigned>(wavBuf_.allocatedChunkCount()),
+          static_cast<unsigned>(wavBuf_.chunkBytes()),
+          static_cast<unsigned>(wavBuf_.maxSamples() / kSampleRate),
+          static_cast<int>(wavBuf_.usedFallbackDram()),
+          static_cast<int>(quietSession_));
   return true;
 }
 
@@ -916,18 +1028,18 @@ TickResult StickyVoiceNoteManager::tick(GfxRenderer& renderer) {
   TickResult res;
   if (recording_) {
     res.active = true;
-    int16_t* pcmDst = reinterpret_cast<int16_t*>(wavBuf_ + kWavHeaderSize);
-    // Pure PSRAM capture: ZERO SPI2 (EPD / SD) operations allowed inside recording loop
-    for (int burst = 0; burst < 4 && pcmSamples_ < kMaxPcmSamples; ++burst) {
-      const size_t avail = kMaxPcmSamples - pcmSamples_;
-      const size_t batch = std::min<size_t>(1024, avail);
-      const size_t got = gMic.read(pcmDst + pcmSamples_, batch, 5);
-      if (got == 0) break;
-      pcmSamples_ += got;
+    int16_t scratch[512];
+    // Pure RAM capture: ZERO SPI2 (EPD / SD) operations allowed inside recording loop
+    for (int burst = 0; burst < 6 && wavBuf_.pcmSamples() < wavBuf_.maxSamples(); ++burst) {
+      const size_t avail = wavBuf_.maxSamples() - wavBuf_.pcmSamples();
+      const size_t batch = std::min<size_t>(512, avail);
+      const int got = gMic.read(scratch, batch, 5);
+      if (got <= 0) break;
+      wavBuf_.appendSamples(scratch, static_cast<size_t>(got));
     }
 
-    if ((millis() - recordStartMs_) >= kMaxSeconds * 1000UL || pcmSamples_ >= kMaxPcmSamples) {
-      LOG_INF("NOTE", "Max 60s recording limit reached (%u samples)", static_cast<unsigned>(pcmSamples_));
+    if ((millis() - recordStartMs_) >= kMaxSeconds * 1000UL || wavBuf_.pcmSamples() >= wavBuf_.maxSamples()) {
+      LOG_INF("NOTE", "Recording limit reached (%u samples)", static_cast<unsigned>(wavBuf_.pcmSamples()));
       stopAndUpload(renderer);
       res.active = false;
     }
@@ -945,13 +1057,12 @@ bool StickyVoiceNoteManager::stopAndUpload(GfxRenderer& renderer) {
   if (!recording_) return false;
   recording_ = false;
 
-  if (wavBuf_ && pcmSamples_ < kMaxPcmSamples) {
-    int16_t* pcmDst = reinterpret_cast<int16_t*>(wavBuf_ + kWavHeaderSize);
-    for (int i = 0; i < 4 && pcmSamples_ < kMaxPcmSamples; ++i) {
-      const size_t got = gMic.read(pcmDst + pcmSamples_, std::min<size_t>(512, kMaxPcmSamples - pcmSamples_), 5);
-      if (got == 0) break;
-      pcmSamples_ += got;
-    }
+  int16_t tail[512];
+  for (int i = 0; i < 4 && wavBuf_.pcmSamples() < wavBuf_.maxSamples(); ++i) {
+    const size_t batch = std::min<size_t>(512, wavBuf_.maxSamples() - wavBuf_.pcmSamples());
+    const int got = gMic.read(tail, batch, 5);
+    if (got <= 0) break;
+    wavBuf_.appendSamples(tail, static_cast<size_t>(got));
   }
 
   gMic.end();
@@ -961,20 +1072,16 @@ bool StickyVoiceNoteManager::stopAndUpload(GfxRenderer& renderer) {
   }
   renderer.waitRefreshComplete();
 
-  if (!wavBuf_ || pcmSamples_ < kMinValidSamples) {
-    if (wavBuf_) {
-      heap_caps_free(wavBuf_);
-      wavBuf_ = nullptr;
-      wavCapacity_ = 0;
-    }
-    LOG_INF("NOTE", "Recording too short (%u samples), discarded", static_cast<unsigned>(pcmSamples_));
+  const size_t pcmSamples = wavBuf_.pcmSamples();
+  if (pcmSamples < kMinValidSamples) {
+    wavBuf_.clear();
+    LOG_INF("NOTE", "Recording too short (%u samples), discarded", static_cast<unsigned>(pcmSamples));
     setToast(renderer, sticky_i18n::trBundle().msg_rec_too_short, 1200);
     return false;
   }
 
-  const uint32_t pcmBytes = static_cast<uint32_t>(pcmSamples_ * sizeof(int16_t));
-  const size_t wavLen = kWavHeaderSize + pcmBytes;
-  encodeWavHeader(wavBuf_, pcmBytes);
+  wavBuf_.shrinkToFit();
+  const size_t wavLen = wavBuf_.totalWavBytes();
 
   const time_t idEpoch = syncNoteClockAndTz();
   const auto& tr = sticky_i18n::trBundle();
@@ -983,25 +1090,27 @@ bool StickyVoiceNoteManager::stopAndUpload(GfxRenderer& renderer) {
            static_cast<unsigned long>(idEpoch > 0 ? idEpoch : 0),
            static_cast<unsigned long>(millis() % 100000UL));
   const std::string noteId = idBuf;
-  const std::string jsonMeta = buildContextJson(noteId, ctx_, pcmSamples_);
+  const std::string jsonMeta = buildContextJson(noteId, ctx_, pcmSamples);
 
   // Step 1: Persist to /notes/queue FIRST (zero data loss even if Wi-Fi fails or battery drops)
   std::string queuedWavName;
-  const bool persistedQueue = saveQueuedNote(noteId, wavBuf_, wavLen, jsonMeta, &queuedWavName);
+  const bool persistedQueue = saveQueuedNote(noteId, wavBuf_, jsonMeta, &queuedWavName);
 
   // Step 2: Attempt HTTPS upload when endpoint is configured; on HTTP 200 archive & flush older queue items
   bool uploaded = false;
   int flushedOld = 0;
   std::string aiSummaryShort;
+  std::string aiTitle;
+  std::string aiTranscript;
   if (!sticky_time::isPlaceholderOrEmpty(STICKY_NOTE_URL)) {
     drawPill(renderer, tr.msg_uploading_note, false);
     renderer.waitRefreshComplete();
     if (connectWifiBriefly()) {
       MultipartStream stream;
       buildMultipartEnvelope(jsonMeta, stream);
-      stream.memWav = wavBuf_;
+      stream.chunkWav = &wavBuf_;
       stream.wavSize = wavLen;
-      const int status = postMultipart(stream, &aiSummaryShort);
+      const int status = postMultipart(stream, &aiSummaryShort, &aiTitle, &aiTranscript);
       uploaded = (status >= 200 && status < 300);
       if (uploaded) {
         if (persistedQueue && !queuedWavName.empty()) {
@@ -1014,13 +1123,11 @@ bool StickyVoiceNoteManager::stopAndUpload(GfxRenderer& renderer) {
   }
 
   if (uploaded || persistedQueue) {
-    publishNoteSummaryToSd(ctx_, pcmSamples_, uploaded, aiSummaryShort);
+    publishNoteSummaryToSd(ctx_, pcmSamples, uploaded, aiSummaryShort);
+    prependReadingMemoToSd(noteId, ctx_, pcmSamples, uploaded, aiTitle, aiSummaryShort, aiTranscript);
   }
 
-  heap_caps_free(wavBuf_);
-  wavBuf_ = nullptr;
-  wavCapacity_ = 0;
-  pcmSamples_ = 0;
+  wavBuf_.clear();
 
   if (uploaded) {
     setToast(renderer, flushedOld > 0 ? tr.msg_note_saved_flushed : tr.msg_note_saved, 1600);
@@ -1040,12 +1147,7 @@ void StickyVoiceNoteManager::cancel() {
     gMic.end();
     gpio_set_level(static_cast<gpio_num_t>(kMicPowerPin), 0);
   }
-  if (wavBuf_) {
-    heap_caps_free(wavBuf_);
-    wavBuf_ = nullptr;
-    wavCapacity_ = 0;
-  }
-  pcmSamples_ = 0;
+  wavBuf_.clear();
   toastPendingClear_ = false;
   shutdownWifi();
 }

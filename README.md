@@ -4,7 +4,7 @@
 [![Flash Layout](https://img.shields.io/badge/Flash-32MB%20DIO%20%40%2080MHz%20(Tri--Boot)-blue)](./config/partitions.csv)
 [![PSRAM](https://img.shields.io/badge/PSRAM-8MB%20Octal%20PSRAM-orange)](./docs/03_%E7%B3%BB%E7%B5%B1%E6%9E%B6%E6%A7%8B%E8%88%87%E8%85%B3%E6%9C%AC%E7%B8%BD%E8%A1%A8.md)
 
-針對 **Seeed Studio reTerminal Sticky**（`ESP32-S3R8`, 512KB SRAM / 8MB Octal PSRAM, 32MB QSPI Flash, 3.97" 800×480 4 灰階電子紙, GT911 電容觸控, LSM6DS3TR-C IMU, CH343P USB-UART0, 750mAh 電池）打造的 **三系統雙模（Tri-Boot `FINAL-v2.1`）** 客製化韌體與 **Raspberry Pi（Home Assistant / OpenClaw AI / Caddy HTTPS / BLE）** 全端整合方案。
+針對 **Seeed Studio reTerminal Sticky**（`ESP32-S3R8`, 512KB SRAM / 8MB Octal PSRAM, 32MB QSPI Flash, 3.97" 800×480 4 灰階電子紙, GT911 電容觸控, LSM6DS3TR-C IMU, CH343P USB-UART0, 750mAh 電池）打造的 **三系統雙模（Tri-Boot `v2.4`）** 客製化韌體與 **Raspberry Pi（Home Assistant / OpenClaw AI / Caddy HTTPS / BLE）** 全端整合方案。
 
 ---
 
@@ -14,9 +14,11 @@
 
 | 分區 (`Offset` / 上限) | 系統角色 | 無線與省電策略 | 顯示模式 | 核心能力與互動方式 |
 | :--- | :--- | :--- | :--- | :--- |
-| **`ota_0`** *(預設)*<br>`0x020000` · `4.00 MB` | **BLE 看板 ＋ CH343P USB 副屏雙模** | 看板走 BLE Peripheral ＋ 台股開盤失聯 Burst Wi-Fi；接 USB 監聽 `UART0 @ 921600` `"STKY"` 幀頭自動切副屏 | 看板 1-bit 快刷；副屏支援 **1-bit ＋ 4 灰階 zlib** | 滿版時鐘、SHT40（插電 `-1.8°C` 熱補償 `⚡`）、3 頁行情看板（`13:38` 全刷定格／美東夜盤自動換美股＋匯率）、書摘通知卡、HA 雙向換頁／推播；**短按 `OK` 零刷屏 Fast-PTT 直通 `ota_1`** |
-| **`ota_1`**<br>`0x420000` · `4.81 MB` | **Wi-Fi 即時 AI 語音與家電控制終端** (ESPHome) | 2.4GHz Wi-Fi ＋ Noise 加密 API ＋ 可逆式 Captive Portal；**嚴禁掛載 SD 卡**；純電池閒置 `60s/120s` 自動退回 `ota_0`（插電 `GPIO9` 常駐） | `seeed-reterminal-sticky-gray4` ＋ `monochrome_partial_updates: true` | 接收 Fast-PTT 意圖連上 HA 即**雙短高音直接開錄**；頁 0 HA Assist 語音對話／頁 1 2×3 家電控制（`substitutions:` 自訂）／頁 2 環境狀態＋釘選＋AP 熱點 |
-| **`ota_2`**<br>`0x8F0000` · `7.00 MB` | **CrossMux 繁中電子書 ＋ 60s 語音筆記** | 平時無線全關；傳筆記暫開 Wi-Fi 走私有 Root CA HTTPS；佇列優先落盤 `/notes/queue/`，成功搬移 `/notes/archive/`（保留 50 筆）並同步摘要給 `ota_0` | 4 灰階文字抗鋸齒 (CFF `.otf`) ＋ 4 灰階 `.xtch` | 閱讀 `.epub` / `.txt` / `.xtch`；**短按 `OK` 或雙擊右上 `[376..479, 0..88]`** 啟動 **60 秒 PSRAM 零 SPI2 錄音**（夜間 `22:00–07:00` 自動靜音改繪 6px 反黑外框）；`•••` 選單內建一鍵補傳 |
+| **`ota_0`** *(預設)*<br>`0x020000` · `4.00 MB` | **BLE 看板 ＋ CH343P USB 副屏雙模** | 看板走 BLE Peripheral ＋ 台股開盤失聯 Burst Wi-Fi；接 USB 監聽 `UART0 @ 921600` `"STKY"` 幀頭自動切副屏 | 看板 1-bit 快刷；副屏支援 **1-bit ＋ 4 灰階 zlib** | 頁 0 **純設計大時鐘 (`kFont120`) ／ 語音備忘錄清單切換 ＋ 原生 64 KB 分塊式 PDM 錄音 (`sticky_voice_note_core.h`)**、SHT40（`-1.8°C` 熱補償 `⚡`）、3 頁行情看板（`13:38` 全刷定格／美東夜盤換美股）、Web Studio 本機設定頁（`reTerminal-Sticky-Setup` @ `192.168.4.1`）；**短按 `OK` 零刷屏 Fast-PTT 直通 `ota_1`** |
+| **`ota_1`**<br>`0x420000` · `4.81 MB` | **Wi-Fi 即時 AI 語音與家電控制終端** (ESPHome) | 2.4GHz Wi-Fi ＋ Noise 加密 API ＋ 可逆式 Captive Portal；**嚴禁掛載 SD 卡**；純電池閒置 `60s/120s` 自動退回 `ota_0`（插電 `GPIO9` 常駐） | `seeed-reterminal-sticky-gray4` ＋ `monochrome_partial_updates: true` | 頁 0 **觸控按鈕點按開始／再點停止錄音 ＋ 「純文字回覆」靜音切換**（Fast-PTT 進場自動雙短音開錄）；頁 1 大字體 2×3 卡片 ＋ **Layer 2 滑動控制與情境預設**（燈具亮度/色溫滑桿與 8 組情境預設、風扇 1–10 檔滑桿與定時/夜間/擺頭、音響播暫/上下首/音量/靜音/3 組快捷指令）；頁 2 環境與 AP 熱點 |
+| **`ota_2`**<br>`0x8F0000` · `7.00 MB` | **CrossMux 繁中電子書 ＋ 60s 語音筆記** | 平時無線全關；傳筆記暫開 Wi-Fi 走私有 Root CA HTTPS；佇列優先落盤 `/notes/queue/`，成功搬移 `/notes/archive/`（保留 50 筆）並同步摘要給 `ota_0`／`sticky_memos.json` | 4 灰階文字抗鋸齒 (CFF `.otf`) ＋ 4 灰階 `.xtch` | 內建 **`en,ZH_TW` 雙語**（完整 `674` 個繁中 UI 詞條）；閱讀 `.epub` / `.txt` / `.xtch`；**短按 `OK` 或雙擊右上** 啟動 **60 秒 PSRAM 非連續 64 KB 分塊（`30 × 64 KB`）零 SPI2 錄音**（防大型字庫碎片化 OOM；夜間 `22:00–07:00` 靜音改繪 6px 外框）；`•••` 選單內建一鍵補傳 |
+
+> **v2.4 萬年日曆深度睡眠模式（`sticky_sleep_calendar.h`）**：手動深睡預設顯示 **Style-2 直向極簡萬年日曆**，自動計算 `computeSleepUsToNextMidnight()` 於本地時間 **`00:00:30`** 喚醒翻頁換日（無網路／無觸控耗電）；亦可透過 Sticky Web Studio、Home Assistant（`sticky_sleep_mode`）或 SD `/sticky/ota0_config.json` 切換為靜態 **自訂圖片** 模式（不排程定時喚醒）。
 
 ### 硬體安全與跨系統統一手勢
 - **兩段式 `GPIO4 (OK/AI)` 長按與放鍵防彈跳**：
@@ -46,16 +48,17 @@ reTerminal_Sticky/
 │   ├── 03_系統架構與腳本總表.md
 │   └── reTerminal_Sticky_三系統雙模開發執行計畫書_1126_v1.1.md
 ├── firmware/
-│   ├── common/                        # 三系統共用硬體、IMU、MultiBoot、SD 橋接與字庫標頭
-│   ├── ota_0_ble_board/               # ota_0：BLE 看板 ＋ USB 副屏雙模 (PlatformIO)
-│   ├── ota_1_voice/                   # ota_1：ESPHome 語音與家電控制 YAML 及繁中字表
-│   ├── ota_2_crosspoint_custom/       # ota_2：CrossMux 補丁與 60s PSRAM 語音筆記模組
+│   ├── common/                        # 三系統共用硬體、IMU、MultiBoot、日曆深睡、分段錄音、偏好、SD 橋接與字庫標頭
+│   ├── ota_0_ble_board/               # ota_0：BLE 看板 ＋ USB 副屏雙模 ＋ 本機 AP/STA Web Studio (PlatformIO)
+│   ├── ota_1_voice/                   # ota_1：ESPHome 語音與家電 Layer 2 控制 YAML、輔助標頭及繁中字表
+│   ├── ota_2_crosspoint_custom/       # ota_2：CrossMux 繁中翻譯/補丁與 60s PSRAM 分塊語音筆記模組
 │   ├── partitions.bin                 # 編譯後分區表二進位映像 (3,072 B)
 │   └── otadata_*.bin                  # OTA 開機槽位指標映像 (otadata_initial / ota0..2)
 ├── pi_services/
-│   ├── sticky_stock_feed.py           # TWSE/YF 報價、美股夜盤、13:38 定格與 HA 控制狀態機
+│   ├── sticky_stock_feed.py           # TWSE/YF 報價、美股夜盤、13:38 定格、偏好與備忘錄狀態機
 │   ├── sticky_ble_publisher.py        # BLE 被動掃描與動態推播守護進程
-│   ├── sticky_notes_webhook.py        # 筆記 Webhook、Burst Wi-Fi 與 HA 控制端點
+│   ├── sticky_notes_webhook.py        # 筆記/語音備忘錄 Webhook、Sticky Studio 網頁、Burst Wi-Fi 與 HA 控制端點
+│   ├── sticky_studio_html.py          # Sticky Studio 單頁式網頁控制台 HTML/Canvas 圖片抖動模組
 │   └── usb_display_host.py            # CH343P USB 副屏宿主驅動工具 (921600 baud STKY/EVNT)
 ├── scripts/
 │   ├── build_all.sh                   # 三系統快速建置腳本（隔離 ota_0/ota_2 PlatformIO 目錄，支援 --slot 與 --flash）
@@ -64,7 +67,8 @@ reTerminal_Sticky/
 │   ├── gen_otadata.py                 # 產生 8KB otadata 映像
 │   ├── prepare_sd_card.py             # MicroSD 目錄建立、繁中字型萃取、自動去重與 EPUB/XTCH 轉檔
 │   ├── set_sleep_image.py             # 圖片轉 480x800 抖動休眠圖並寫入 Flash/SD（支援 --usb / --sd-root / --clear）
-│   ├── gen_sticky_fonts.py            # 產生 ota_0 20/26/88px 點陣字庫
+│   ├── gen_sticky_calendar_font.py    # 產生 Style-2 萬年日曆休眠畫面專用點陣字庫 (sticky_calendar_font.h)
+│   ├── gen_sticky_fonts.py            # 產生 ota_0 20/26/88/120px 點陣字庫 (含設計大時鐘)
 │   └── gen_sticky_note_font.py        # 產生 ota_2 錄音橫幅 20px 輕量字庫
 └── systemd/
     ├── caddy_sticky.snippet           # Caddy HTTPS/WSS 反向代理範本
@@ -95,8 +99,11 @@ chmod 600 firmware/ota_2_config/sticky_wifi_secrets.h
 ```
 - **跨系統統一時區與語系（`STICKY_TIMEZONE` ＋ `STICKY_LOCALE`）**：
   - 於 `pi_services/.env`（或 Home Assistant 面板 `script.sticky_apply_preferences`、SD 卡 `/sticky/ota0_config.json`）設定 `STICKY_TIMEZONE`（如 `Asia/Taipei`、`Asia/Tokyo`、`America/New_York`）與 `STICKY_LOCALE`（`zh-TW` 繁體中文預設或 `en-US` 英文），樹莓派會透過 BLE／Burst Wi-Fi 同步寫入共享 NVS（`sticky_boot`），讓 **`ota_0`、`ota_1`（即使不掛載 SD 卡）與 `ota_2` 三系統同步切換介面語系與顯示時區**。
-  - 硬體 `PCF8563` RTC 在三系統間統一儲存 **UTC**，切換分區絕不跳時；`ota_2` 已啟用 `custom_i18n_builtin_langs = all`、首次開機自動綁定 `NotoSansTC` 並選擇繁中介面，且自動補齊 `/fonts/fallback/NotoSansTC-Regular.otf` 中英混排備援字型。
-- **自訂 `ota_1` 時區與家電控制頁（Page 1）**：直接編輯 [firmware/ota_1_voice/ota_1_voice.yaml](./firmware/ota_1_voice/ota_1_voice.yaml) 頂端 `substitutions:` 區塊之 `timezone`、`weather_entity` 與 `dev_0_*`～`dev_5_*`（實體 ID、顯示名稱、圖示與控制動作），無須改動下方顯示與邏輯區段。
+  - 硬體 `PCF8563` RTC 在三系統間統一儲存 **UTC**，切換分區絕不跳時；`ota_2` 已鎖定精簡為 **`custom_i18n_builtin_langs = en,ZH_TW`**（內建 674 詞條 [traditional-chinese.yaml](./firmware/ota_2_crosspoint_custom/traditional-chinese.yaml)）、首次開機自動綁定 `NotoSansTC` 並選擇繁中介面，且自動補齊 `/fonts/fallback/NotoSansTC-Regular.otf` 中英混排備援字型。
+- **Sticky Web Studio 設定、休眠日曆與自訂休眠圖片**：
+  - 連接 **Pi 端控制台**：執行 [sticky_notes_webhook.py](./pi_services/sticky_notes_webhook.py)（內含 [sticky_studio_html.py](./pi_services/sticky_studio_html.py)）後於瀏覽器開啟 `/studio`，可直接調整休眠模式（Style-2 萬年日曆 / 自訂圖片）、時鐘預設頁（純設計時鐘 / 語音備忘錄）、白天時鐘加入輪播、語系/時區、上傳並瀏覽器端抖動轉換 480×800 休眠圖，以及管理語音備忘錄。
+  - 連接 **`ota_0` 本機獨立控制台（免 Pi）**：於 `ota_0` `•••` 選單開啟本機網頁管理（啟動 [sticky_web_studio.h](./firmware/ota_0_ble_board/src/sticky_web_studio.h)，AP 熱點 `reTerminal-Sticky-Setup` @ `192.168.4.1`），可直接寫入 NVS/SD 偏好、上傳抖動休眠圖，並補傳 `/notes/queue/` 離線語音備忘錄。
+- **自訂 `ota_1` 時區與家電控制頁（Page 1 + Layer 2）**：直接編輯 [firmware/ota_1_voice/ota_1_voice.yaml](./firmware/ota_1_voice/ota_1_voice.yaml) 頂端 `substitutions:` 區塊之 `timezone`、`weather_entity`、`dev_0_*`～`dev_5_*` 與 `spk_cmd_*`，並搭配 [sticky_ha_helpers.h](./firmware/ota_1_voice/sticky_ha_helpers.h) 自訂燈具/風扇/音響的 Layer 2 控制能力。
 
 ---
 

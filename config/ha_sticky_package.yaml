@@ -19,6 +19,9 @@ homeassistant:
     sensor.sticky_current_notice:
       friendly_name: "Sticky 目前通知"
       icon: mdi:bell-badge-outline
+    sensor.sticky_recent_memos:
+      friendly_name: "Sticky AI 語音備忘錄清單"
+      icon: mdi:microphone-message
 
 rest:
   - resource: http://127.0.0.1:8765/sticky-ha-state
@@ -42,6 +45,7 @@ rest:
           - stocks_config
           - control
           - notice
+          - recent_memos
           - in_market
           - us_session
           - close_freeze
@@ -81,6 +85,13 @@ template:
         attributes:
           ts: "{{ (state_attr('sensor.sticky_dashboard_sync', 'notice') or {}).get('ts', '') }}"
           body: "{{ (state_attr('sensor.sticky_dashboard_sync', 'notice') or {}).get('body', '') }}"
+      - name: sticky_recent_memos
+        unique_id: sticky_recent_memos
+        state: >-
+          {% set m = state_attr('sensor.sticky_dashboard_sync', 'recent_memos') or [] %}
+          {{ m | length }}
+        attributes:
+          items: "{{ state_attr('sensor.sticky_dashboard_sync', 'recent_memos') or [] }}"
 
 input_select:
   sticky_target_page:
@@ -130,6 +141,26 @@ input_select:
       - "UTC"
     initial: "Asia/Taipei"
     icon: mdi:clock-outline
+  sticky_sleep_mode:
+    name: "Sticky 深睡畫面模式"
+    options:
+      - "calendar - 款式 2 行日曆"
+      - "image - 自訂休眠圖片"
+    initial: "calendar - 款式 2 行日曆"
+    icon: mdi:calendar-month
+  sticky_clock_view:
+    name: "Sticky 時鐘頁顯示"
+    options:
+      - "0 - 純粹設計時鐘"
+      - "1 - 時鐘與備忘錄"
+    initial: "0 - 純粹設計時鐘"
+    icon: mdi:clock-digital
+
+input_boolean:
+  sticky_day_include_clock:
+    name: "Sticky 白天股市輪動含時鐘頁"
+    initial: false
+    icon: mdi:view-carousel
 
 input_text:
   sticky_notice_title:
@@ -212,8 +243,8 @@ script:
           entity_id: sensor.sticky_dashboard_sync
 
   sticky_apply_preferences:
-    alias: "套用 Sticky 三系統語系與時區"
-    icon: mdi:earth
+    alias: "套用 Sticky 三系統設定"
+    icon: mdi:tune
     mode: single
     sequence:
       - action: rest_command.sticky_ha_control
@@ -222,7 +253,10 @@ script:
             {{ {
               'action': 'set_preferences',
               'locale': states('input_select.sticky_locale'),
-              'timezone': states('input_select.sticky_timezone')
+              'timezone': states('input_select.sticky_timezone'),
+              'sleep_mode': states('input_select.sticky_sleep_mode').split(' ')[0],
+              'clock_view': (states('input_select.sticky_clock_view').split(' ')[0] | int(0)),
+              'day_include_clock': is_state('input_boolean.sticky_day_include_clock', 'on')
             } | to_json }}
       - action: homeassistant.update_entity
         target:

@@ -166,6 +166,8 @@ USER_LOCALE = normalize_locale(clean_env_val("STICKY_LOCALE", "zh-TW"))
 STOCKS_EXAMPLE_CONFIG = _BASE_DIR / "config/stocks.example.json"
 STOCKS_CONFIG = Path(clean_env_val("STICKY_STOCKS_CONFIG", str(_BASE_DIR / "config/stocks.json")))
 NOTICE_FILE = Path(clean_env_val("STICKY_NOTICE_FILE", str(_BASE_DIR / "sticky_notice.txt")))
+MEMOS_FILE = Path(clean_env_val("STICKY_MEMOS_FILE", str(_PI_DIR / "sticky_memos.json")))
+SLEEP_BIN_FILE = Path(clean_env_val("STICKY_SLEEP_BIN_FILE", str(_PI_DIR / "sticky_sleep_screen.bin")))
 SYNC_CACHE_FILE = Path(
     clean_env_val("STICKY_SYNC_CACHE_FILE", str(Path(tempfile.gettempdir()) / "sticky_ble_sync_cache.json"))
 )
@@ -522,6 +524,11 @@ def read_control_state() -> dict[str, Any]:
         "target_page_seq": 0,
         "stocks_rev": 0,
         "prefs_rev": 0,
+        "sleep_img_rev": 0,
+        "sleep_mode": "calendar",
+        "clock_view": 0,
+        "day_include_clock": False,
+        "rotate_sec": 20,
         "locale": USER_LOCALE,
         "timezone": USER_TZ_NAME,
         "updated_at": "",
@@ -534,6 +541,35 @@ def read_control_state() -> dict[str, Any]:
         except Exception:
             pass
     return base
+
+
+def load_recent_memos(limit: int = 50) -> list[dict[str, Any]]:
+    if not MEMOS_FILE.exists():
+        return []
+    try:
+        data = json.loads(MEMOS_FILE.read_text(encoding="utf-8"))
+        if isinstance(data, list):
+            return [m for m in data if isinstance(m, dict)][:limit]
+    except Exception:
+        pass
+    return []
+
+
+def append_memo_entry(entry: dict[str, Any], limit: int = 50) -> list[dict[str, Any]]:
+    items = load_recent_memos(limit=limit)
+    entry_id = str(entry.get("id") or "")
+    if entry_id:
+        items = [m for m in items if str(m.get("id") or "") != entry_id]
+    items.insert(0, entry)
+    items = items[:limit]
+    _atomic_write_text(MEMOS_FILE, json.dumps(items, ensure_ascii=False, indent=2))
+    return items
+
+
+def delete_memo_entry(entry_id: str) -> list[dict[str, Any]]:
+    items = [m for m in load_recent_memos(limit=50) if str(m.get("id") or "") != entry_id]
+    _atomic_write_text(MEMOS_FILE, json.dumps(items, ensure_ascii=False, indent=2))
+    return items
 
 
 def write_control_state(patch: dict[str, Any]) -> dict[str, Any]:
@@ -695,11 +731,22 @@ async def get_sync_snapshot(force: bool = False) -> dict[str, Any]:
     now = now_local()
     tz_name, _ = active_tz_info()
     loc_code = active_locale()
+    ctrl = read_control_state()
     fetched_at, pages, cached_us = read_sync_cache()
     if force or pages is None or not is_cache_fresh(fetched_at, now, cached_us):
         pages = await fetch_all_stock_pages(now)
         write_sync_cache(pages, now)
         fetched_at = now
+    compact_memos = [
+        {
+            "id": str(m.get("id") or ""),
+            "ts": str(m.get("ts") or "")[:20],
+            "title": str(m.get("title") or "")[:48],
+            "body": str(m.get("summary_short") or m.get("summary") or m.get("transcript") or "")[:280],
+            "source": str(m.get("source") or "memo"),
+        }
+        for m in load_recent_memos(limit=5)
+    ]
     return {
         "ok": True,
         "locale": loc_code,
@@ -709,8 +756,17 @@ async def get_sync_snapshot(force: bool = False) -> dict[str, Any]:
         "close_freeze": is_tw_close_freeze_window(now),
         "cached_at": _as_user_tz(fetched_at).isoformat() if fetched_at else now.isoformat(),
         "time": build_time_packet(now),
+        "prefs": {
+            "sleep_mode": str(ctrl.get("sleep_mode") or "calendar"),
+            "clock_view": int(ctrl.get("clock_view", 0)),
+            "day_include_clock": bool(ctrl.get("day_include_clock", False)),
+            "rotate_sec": int(ctrl.get("rotate_sec", 20)),
+            "prefs_rev": int(ctrl.get("prefs_rev", 0)),
+            "sleep_img_rev": int(ctrl.get("sleep_img_rev", 0)),
+        },
         "pages": pages,
         "notice": load_notice_packet(),
+        "memos": compact_memos,
     }
 
 
@@ -718,6 +774,7 @@ async def get_ha_state(force: bool = False) -> dict[str, Any]:
     snap = await get_sync_snapshot(force=force)
     cfg = load_stocks_config()
     ctrl = read_control_state()
+    memos = load_recent_memos(limit=10)
     return {
         "ok": True,
         "locale": snap["locale"],
@@ -728,6 +785,7 @@ async def get_ha_state(force: bool = False) -> dict[str, Any]:
         "close_freeze": snap["close_freeze"],
         "pages": snap["pages"],
         "notice": snap["notice"],
+        "recent_memos": memos,
         "control": ctrl,
         "stocks_config": cfg.get("pages", []),
         "alternatives": cfg.get("alternatives", []),

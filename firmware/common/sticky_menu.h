@@ -10,6 +10,8 @@
 #include "sticky_board.h"
 #include "sticky_gfx.h"
 #include "sticky_multiboot.h"
+#include "sticky_preferences.h"
+#include "sticky_sleep_calendar.h"
 #include "sticky_sleep_image.h"
 
 namespace sticky_menu {
@@ -17,6 +19,9 @@ namespace sticky_menu {
 struct MenuConfig {
   int selfSlotIndex;          // 0=ota_0, 1=ota_1, 2=ota_2
   const char* connStatusLine; // Displayed ONLY inside expanded menu header
+  const char* extraBtnLabel = nullptr;  // Optional action pill (e.g. Web Studio / Sleep mode)
+  void (*onExtraAction)() = nullptr;
+  void (*onSleepRequest)() = nullptr;   // Optional board-specific sleep teardown hook
 };
 
 class SystemMenu {
@@ -59,6 +64,14 @@ class SystemMenu {
       return true;
     }
     if (hasTap) {
+      // Optional top-right compact action pill inside header (y:156..226, x:270..432)
+      if (cfg.extraBtnLabel && cfg.onExtraAction &&
+          tapX >= 270 && tapX <= 436 && tapY >= 164 && tapY <= 228) {
+        open = false;
+        errorMsg[0] = '\0';
+        cfg.onExtraAction();
+        return true;
+      }
       // Card bounds x:[36..444], y:[156..656], 4 list rows y:[255..566], footer divider y=584
       if (tapX < 36 || tapX > 444 || tapY < 156 || tapY > 656 || tapY >= 584) {
         open = false;
@@ -103,6 +116,14 @@ class SystemMenu {
     }
     canvas.drawText(kFont20, cardX + 18, cardY + 12, hdr1, true);
     canvas.drawText(kFont20, cardX + 18, cardY + 42, cfg.connStatusLine ? cfg.connStatusLine : "", true);
+    if (cfg.extraBtnLabel && cfg.onExtraAction) {
+      constexpr int bx = 276;
+      constexpr int by = 166;
+      constexpr int bw = 156;
+      constexpr int bh = 36;
+      canvas.drawRect(bx, by, bw, bh, 2, true);
+      canvas.drawCenteredText(kFont20, bx + bw / 2, by + 6, cfg.extraBtnLabel, true, true);
+    }
     canvas.drawHLine(cardX + 14, cardY + 76, cardW - 28, 1, true);
 
     const char* titles[3] = {
@@ -167,16 +188,36 @@ class SystemMenu {
   [[noreturn]] static void enterMenuSafeDeepSleep(freeink::FreeInkDisplay& disp,
                                                   const sticky_gfx::Canvas& canvas) {
     uint8_t* fb = disp.getFrameBuffer();
-    if (fb && sticky_sleep_image::loadFromFlash(fb, sticky_sleep_image::kFrameBytes)) {
-      disp.displayBuffer(freeink::FreeInkDisplay::FULL_REFRESH);
+    uint64_t sleepTimerUs = 0ULL;
+    if (sticky_prefs::getSleepMode() == sticky_prefs::SleepMode::Calendar) {
+      struct tm loc{};
+      uint32_t nowEp = 0;
+#if SOC_I2C_NUM > 1
+      Wire1.begin(sticky_board::kPinSensorSda, sticky_board::kPinSensorScl, 400000);
+      const bool hasTm = sticky_sleep_calendar::readCurrentLocalTm(Wire1, loc, &nowEp);
+#else
+      Wire.begin(sticky_board::kPinSensorSda, sticky_board::kPinSensorScl, 400000);
+      const bool hasTm = sticky_sleep_calendar::readCurrentLocalTm(Wire, loc, &nowEp);
+#endif
+      sticky_prefs::setSleepCalendarActive(true);
+      sleepTimerUs = sticky_sleep_calendar::computeSleepUsToNextMidnight(nowEp);
+      if (fb) {
+        sticky_sleep_calendar::renderStyle2Calendar(fb, hasTm ? &loc : nullptr);
+        disp.displayBuffer(freeink::FreeInkDisplay::FULL_REFRESH);
+      }
     } else {
-      const auto& tr = sticky_i18n::trBundle();
-      drawTransitionBox(disp, canvas, tr.msg_entering_sleep, tr.msg_release_wake_ok);
+      sticky_prefs::setSleepCalendarActive(false);
+      if (fb && sticky_sleep_image::loadFromFlash(fb, sticky_sleep_image::kFrameBytes)) {
+        disp.displayBuffer(freeink::FreeInkDisplay::FULL_REFRESH);
+      } else {
+        const auto& tr = sticky_i18n::trBundle();
+        drawTransitionBox(disp, canvas, tr.msg_entering_sleep, tr.msg_release_wake_ok);
+      }
     }
     sticky_multiboot::waitForWakeButtonsRelease(sticky_multiboot::kWakeMaskOkOnly);
     disp.deepSleep();
     freeink::PowerManager::powerDownRailsForSleep();
-    sticky_multiboot::enterSafeDeepSleep(sticky_multiboot::kWakeMaskOkOnly, 0);
+    sticky_multiboot::enterSafeDeepSleep(sticky_multiboot::kWakeMaskOkOnly, sleepTimerUs);
   }
 
  private:
@@ -189,7 +230,12 @@ class SystemMenu {
     }
     if (idx == 3) {
       open = false;
-      enterMenuSafeDeepSleep(disp, canvas);
+      if (cfg.onSleepRequest) {
+        cfg.onSleepRequest();
+      } else {
+        enterMenuSafeDeepSleep(disp, canvas);
+      }
+      return;
     }
 
     static constexpr esp_partition_subtype_t kTargets[3] = {

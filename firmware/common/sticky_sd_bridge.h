@@ -18,6 +18,7 @@
 #include <vector>
 
 #include "sticky_board.h"
+#include "sticky_voice_note_core.h"
 
 #if __has_include(<ArduinoJson.h>)
 #include <ArduinoJson.h>
@@ -33,6 +34,8 @@ static constexpr const char* kSharedDir = "/sticky";
 static constexpr const char* kNotesRootDir = "/notes";
 static constexpr const char* kNotesQueueDir = "/notes/queue";
 static constexpr const char* kNotesArchiveDir = "/notes/archive";
+static constexpr const char* kNotesMemosDir = "/notes/memos";
+static constexpr const char* kMemosJsonPath = "/notes/memos/memos.json";
 static constexpr const char* kOta0ConfigPath = "/sticky/ota0_config.json";
 static constexpr const char* kWifiProfilesPath = "/sticky/wifi_profiles.json";
 static constexpr const char* kNoticeLatestPath = "/sticky/notice_latest.json";
@@ -44,8 +47,20 @@ struct Ota0Preferences {
   bool imuTapWake = false;
   uint8_t quietStartHour = 22;
   uint8_t quietEndHour = 7;
+  uint8_t sleepMode = 0;         // 0=Calendar (Style 2), 1=Custom Image
+  uint8_t clockView = 0;         // 0=Pure Clock, 1=Memo View
+  bool dayIncludeClock = false;  // Include Page 0 in daytime stock rotation
   char timezone[48] = "";
   char locale[16] = "";
+};
+
+struct MemoItem {
+  char id[48] = "";
+  char ts[24] = "";
+  char title[56] = "";
+  char body[320] = "";
+  char source[16] = "";
+  bool uploaded = true;
 };
 
 class ScopedSdMount {
@@ -119,13 +134,18 @@ inline bool readTextFile(const char* path, std::string& out, const size_t maxByt
   return got > 0;
 }
 
-inline bool writeTextFile(const char* path, const char* data, const size_t len) {
-  ScopedSdMount sd;
-  if (!sd.ok()) return false;
+inline void ensureLayoutDirsUnlocked() {
   if (!SD.exists(kSharedDir)) SD.mkdir(kSharedDir);
   if (!SD.exists(kNotesRootDir)) SD.mkdir(kNotesRootDir);
   if (!SD.exists(kNotesQueueDir)) SD.mkdir(kNotesQueueDir);
   if (!SD.exists(kNotesArchiveDir)) SD.mkdir(kNotesArchiveDir);
+  if (!SD.exists(kNotesMemosDir)) SD.mkdir(kNotesMemosDir);
+}
+
+inline bool writeTextFile(const char* path, const char* data, const size_t len) {
+  ScopedSdMount sd;
+  if (!sd.ok()) return false;
+  ensureLayoutDirsUnlocked();
   const std::string tmpPath = std::string(path) + ".tmp";
   File f = SD.open(tmpPath.c_str(), FILE_WRITE);
   if (!f) return false;
@@ -138,6 +158,90 @@ inline bool writeTextFile(const char* path, const char* data, const size_t len) 
   }
   if (SD.exists(path)) SD.remove(path);
   return SD.rename(tmpPath.c_str(), path);
+}
+
+inline bool appendTextFile(const char* path, const char* data, const size_t len) {
+  ScopedSdMount sd;
+  if (!sd.ok()) return false;
+  ensureLayoutDirsUnlocked();
+  File f = SD.open(path, FILE_APPEND);
+  if (!f) return false;
+  const size_t written = f.write(reinterpret_cast<const uint8_t*>(data), len);
+  f.flush();
+  f.close();
+  return written == len;
+}
+
+inline bool writeChunkedWavToSd(const char* path, const sticky_voice_core::ChunkedWavBuffer& wav) {
+  if (!path || wav.pcmSamples() == 0) return false;
+  ScopedSdMount sd;
+  if (!sd.ok()) return false;
+  ensureLayoutDirsUnlocked();
+  const std::string tmpPath = std::string(path) + ".tmp";
+  File f = SD.open(tmpPath.c_str(), FILE_WRITE);
+  if (!f) return false;
+  uint8_t buf[4096];
+  const size_t total = wav.totalWavBytes();
+  size_t off = 0;
+  bool ok = true;
+  while (off < total) {
+    const size_t n = wav.readWavSlice(off, buf, sizeof(buf));
+    if (n == 0 || f.write(buf, n) != n) {
+      ok = false;
+      break;
+    }
+    off += n;
+  }
+  f.flush();
+  f.close();
+  if (!ok) {
+    SD.remove(tmpPath.c_str());
+    return false;
+  }
+  if (SD.exists(path)) SD.remove(path);
+  return SD.rename(tmpPath.c_str(), path);
+}
+
+inline int countQueuedWavs(std::vector<std::string>* outBasenames = nullptr) {
+  if (outBasenames) outBasenames->clear();
+  ScopedSdMount sd;
+  if (!sd.ok() || !SD.exists(kNotesQueueDir)) return 0;
+  File dir = SD.open(kNotesQueueDir);
+  if (!dir || !dir.isDirectory()) return 0;
+  int count = 0;
+  while (File entry = dir.openNextFile()) {
+    if (!entry.isDirectory()) {
+      std::string name = entry.name();
+      const size_t slash = name.find_last_of('/');
+      if (slash != std::string::npos) name = name.substr(slash + 1);
+      if (name.size() > 4 && name.compare(name.size() - 4, 4, ".wav") == 0) {
+        ++count;
+        if (outBasenames) outBasenames->push_back(name);
+      }
+    }
+    entry.close();
+  }
+  dir.close();
+  return count;
+}
+
+inline bool archiveQueuePair(const std::string& wavName) {
+  if (wavName.size() <= 4) return false;
+  const std::string stem = wavName.substr(0, wavName.size() - 4);
+  const std::string srcWav = std::string(kNotesQueueDir) + "/" + wavName;
+  const std::string srcJson = std::string(kNotesQueueDir) + "/" + stem + ".json";
+  const std::string dstWav = std::string(kNotesArchiveDir) + "/" + wavName;
+  const std::string dstJson = std::string(kNotesArchiveDir) + "/" + stem + ".json";
+  ScopedSdMount sd;
+  if (!sd.ok()) return false;
+  ensureLayoutDirsUnlocked();
+  if (SD.exists(dstWav.c_str())) SD.remove(dstWav.c_str());
+  const bool moved = SD.rename(srcWav.c_str(), dstWav.c_str());
+  if (moved && SD.exists(srcJson.c_str())) {
+    if (SD.exists(dstJson.c_str())) SD.remove(dstJson.c_str());
+    SD.rename(srcJson.c_str(), dstJson.c_str());
+  }
+  return moved;
 }
 
 inline bool readBinaryExact(const char* path, uint8_t* dst, const size_t expectedBytes) {
@@ -197,11 +301,110 @@ inline bool loadOta0Preferences(Ota0Preferences& out) {
   out.imuTapWake = doc["imu_tap_wake"] | false;
   out.quietStartHour = static_cast<uint8_t>(std::max<int>(0, std::min<int>(23, doc["quiet_start_hour"] | 22)));
   out.quietEndHour = static_cast<uint8_t>(std::max<int>(0, std::min<int>(23, doc["quiet_end_hour"] | 7)));
+  const char* sm = doc["sleep_mode"] | "";
+  if (doc["sleep_mode"].is<int>()) {
+    out.sleepMode = ((doc["sleep_mode"] | 0) == 1) ? 1 : 0;
+  } else if (strcmp(sm, "image") == 0 || strcmp(sm, "custom") == 0) {
+    out.sleepMode = 1;
+  } else {
+    out.sleepMode = 0;
+  }
+  out.clockView = static_cast<uint8_t>(((doc["clock_view"] | 0) == 1) ? 1 : 0);
+  out.dayIncludeClock = doc["day_include_clock"] | false;
   const char* tz = doc["timezone"] | (doc["tz"] | "");
   snprintf(out.timezone, sizeof(out.timezone), "%s", tz);
   const char* loc = doc["locale"] | (doc["lang"] | "");
   snprintf(out.locale, sizeof(out.locale), "%s", loc);
   return true;
+}
+
+inline bool saveOta0Preferences(const Ota0Preferences& cfg) {
+  JsonDocument doc;
+  doc["rotate_sec"] = cfg.rotateSec;
+  doc["default_page"] = cfg.defaultPage;
+  doc["imu_tap_wake"] = cfg.imuTapWake;
+  doc["quiet_start_hour"] = cfg.quietStartHour;
+  doc["quiet_end_hour"] = cfg.quietEndHour;
+  doc["sleep_mode"] = (cfg.sleepMode == 1) ? "image" : "calendar";
+  doc["clock_view"] = cfg.clockView;
+  doc["day_include_clock"] = cfg.dayIncludeClock;
+  if (cfg.timezone[0] != '\0') doc["timezone"] = cfg.timezone;
+  if (cfg.locale[0] != '\0') doc["locale"] = cfg.locale;
+  std::string out;
+  serializeJsonPretty(doc, out);
+  return writeTextFile(kOta0ConfigPath, out.c_str(), out.size());
+}
+
+inline bool loadMemosList(std::vector<MemoItem>& out, size_t maxCount = 25) {
+  out.clear();
+  std::string raw;
+  if (!readTextFile(kMemosJsonPath, raw, 24576)) return false;
+  JsonDocument doc;
+  if (deserializeJson(doc, raw) != DeserializationError::Ok) return false;
+  JsonArrayConst arr = doc.is<JsonArrayConst>() ? doc.as<JsonArrayConst>() : doc["memos"].as<JsonArrayConst>();
+  if (arr.isNull()) return false;
+  for (JsonObjectConst obj : arr) {
+    if (out.size() >= maxCount) break;
+    MemoItem m;
+    snprintf(m.id, sizeof(m.id), "%s", obj["id"] | "");
+    snprintf(m.ts, sizeof(m.ts), "%s", obj["ts"] | "");
+    snprintf(m.title, sizeof(m.title), "%s", obj["title"] | "語音備忘錄");
+    snprintf(m.body, sizeof(m.body), "%s", obj["body"] | "");
+    snprintf(m.source, sizeof(m.source), "%s", obj["source"] | "ota0");
+    m.uploaded = obj["uploaded"] | true;
+    if (m.body[0] != '\0' || m.title[0] != '\0') {
+      out.push_back(m);
+    }
+  }
+  return !out.empty();
+}
+
+inline bool prependMemoToSd(const MemoItem& item, const char* monthYm = nullptr, const char* fullTranscript = nullptr) {
+  std::vector<MemoItem> items;
+  loadMemosList(items, 24);
+  // Deduplicate by id if already queued-then-uploaded
+  if (item.id[0] != '\0') {
+    items.erase(std::remove_if(items.begin(), items.end(),
+                               [&](const MemoItem& cur) { return strcmp(cur.id, item.id) == 0; }),
+                items.end());
+  }
+  items.insert(items.begin(), item);
+  if (items.size() > 25) items.resize(25);
+
+  JsonDocument doc;
+  JsonArray arr = doc.to<JsonArray>();
+  for (const auto& m : items) {
+    JsonObject obj = arr.add<JsonObject>();
+    obj["id"] = m.id;
+    obj["ts"] = m.ts;
+    obj["title"] = m.title;
+    obj["body"] = m.body;
+    obj["source"] = m.source;
+    obj["uploaded"] = m.uploaded;
+  }
+  std::string jsonOut;
+  serializeJson(doc, jsonOut);
+  const bool okJson = writeTextFile(kMemosJsonPath, jsonOut.c_str(), jsonOut.size());
+
+  if (monthYm && monthYm[0] != '\0') {
+    char mdPath[48];
+    snprintf(mdPath, sizeof(mdPath), "%s/%.7s.md", kNotesMemosDir, monthYm);
+    std::string md = "\n## ";
+    md += item.ts;
+    md += " | ";
+    md += item.title;
+    md += "\n\n";
+    md += item.body;
+    md += "\n";
+    if (fullTranscript && fullTranscript[0] != '\0' && strcmp(fullTranscript, item.body) != 0) {
+      md += "\n> ";
+      md += fullTranscript;
+      md += "\n";
+    }
+    md += "\n---\n";
+    appendTextFile(mdPath, md.c_str(), md.size());
+  }
+  return okJson;
 }
 
 inline bool loadWifiProfiles(std::vector<std::pair<std::string, std::string>>& out) {

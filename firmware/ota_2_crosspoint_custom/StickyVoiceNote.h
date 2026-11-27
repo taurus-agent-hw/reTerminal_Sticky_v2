@@ -1,6 +1,7 @@
 #pragma once
 
 #include <cstdint>
+#include <sticky_voice_note_core.h>
 #include <string>
 
 class GfxRenderer;
@@ -63,9 +64,7 @@ class StickyVoiceNoteManager {
   unsigned long toastExpiresAt_ = 0;
   unsigned long recordStartMs_ = 0;
   unsigned long lastCornerTapMs_ = 0;
-  uint8_t* wavBuf_ = nullptr;
-  size_t wavCapacity_ = 0;
-  size_t pcmSamples_ = 0;
+  sticky_voice_core::ChunkedWavBuffer wavBuf_;
   NoteContext ctx_;
 };
 

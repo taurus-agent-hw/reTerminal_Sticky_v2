@@ -14,6 +14,11 @@ pi_services/sticky_control_state.json
 pi_services/reading_notes/
 sticky_notice.txt
 sticky_notice_latest.json
+pi_services/sticky_notice_latest.json
+sticky_memos.json
+pi_services/sticky_memos.json
+sticky_sleep_screen.bin
+pi_services/sticky_sleep_screen.bin
 sticky_sync_cache.json
 *.key
 *.pem
