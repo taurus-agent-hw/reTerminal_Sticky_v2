@@ -68,7 +68,7 @@ Examples:
   flash_all.sh /dev/ttyACM0                     # Full 3-slot flash + bootloader @ 2000000 baud (fallback 921600)
   flash_all.sh --slot 0                         # Flash only ota_0 (~13-15s) without touching ota_1/ota_2
   flash_all.sh --slot 2 --app-only              # Flash only ota_2 (~34-38s @ 2M baud)
-  flash_all.sh --slot 1 --wifi 192.168.51.xx    # Wirelessly flash ota_1 via ESPHome OTA
+  flash_all.sh --slot 1 --wifi <DEVICE_IP>      # Wirelessly flash ota_1 via ESPHome OTA
 EOF
       exit 0
       ;;
