@@ -35,10 +35,15 @@ from sticky_stock_feed import (
     get_sync_snapshot,
     load_env,
     load_recent_memos,
+    load_stocks_config,
     normalize_locale,
+    normalize_power_profile,
     now_local,
+    probe_stock_quote,
     read_control_state,
+    save_agenda_items,
     save_notice_packet,
+    update_memo_entry,
     update_stock_slot,
     write_control_state,
 )
@@ -491,7 +496,8 @@ class NoteServer:
                 return web.json_response({"ok": True, "action": action, "notice": pkt, "control": ctrl})
 
             if action == "update_stock_slot":
-                page = self._parse_int(payload.get("page"), 0)
+                raw_page = str(payload.get("page") or "").strip().lower()
+                page = 4 if raw_page in ("us", "night", "us_night", "us_night_page") else self._parse_int(payload.get("page"), 0)
                 slot = self._parse_int(payload.get("slot"), 0)
                 code = str(payload.get("code") or "").strip()
                 name = str(payload.get("name") or "").strip()
@@ -500,6 +506,13 @@ class NoteServer:
                 return web.json_response(
                     {"ok": True, "action": action, "updated": res["updated"], "control": res["control"]}
                 )
+
+            if action == "test_stock":
+                code = str(payload.get("code") or "").strip()
+                name = str(payload.get("name") or "").strip()
+                market = str(payload.get("market") or "auto").strip().lower()
+                res = await probe_stock_quote(code, name=name, market=market)
+                return web.json_response({"action": action, **res})
 
             if action == "set_preferences":
                 cur = read_control_state()
@@ -518,9 +531,31 @@ class NoteServer:
                     patch["sleep_mode"] = "image" if sm in ("image", "custom", "1") else "calendar"
                 if "clock_view" in payload:
                     patch["clock_view"] = 1 if self._parse_int(payload.get("clock_view"), 0) == 1 else 0
+                if "power_profile" in payload:
+                    patch["power_profile"] = normalize_power_profile(
+                        str(payload.get("power_profile") or ""), cur.get("power_profile", "balanced")
+                    )
                 if "day_include_clock" in payload:
                     raw_dc = payload.get("day_include_clock")
                     patch["day_include_clock"] = bool(raw_dc) if isinstance(raw_dc, bool) else str(raw_dc).lower() in ("1", "true", "on")
+                if "rot_mode" in payload:
+                    rm = max(0, min(5, self._parse_int(payload.get("rot_mode"), 0)))
+                    patch["rot_mode"] = rm
+                    patch["flip_180"] = (rm == 4)
+                elif "flip_180" in payload:
+                    raw_fl = payload.get("flip_180")
+                    fl = bool(raw_fl) if isinstance(raw_fl, bool) else str(raw_fl).lower() in ("1", "true", "on")
+                    patch["flip_180"] = fl
+                    patch["rot_mode"] = 4 if fl else 0
+                if "buzzer_enabled" in payload:
+                    raw_bz = payload.get("buzzer_enabled")
+                    patch["buzzer_enabled"] = bool(raw_bz) if isinstance(raw_bz, bool) else str(raw_bz).lower() in ("1", "true", "on")
+                if "vad_auto_stop" in payload:
+                    raw_vd = payload.get("vad_auto_stop")
+                    patch["vad_auto_stop"] = bool(raw_vd) if isinstance(raw_vd, bool) else str(raw_vd).lower() in ("1", "true", "on")
+                if "schedule_enabled" in payload:
+                    raw_sc = payload.get("schedule_enabled")
+                    patch["schedule_enabled"] = bool(raw_sc) if isinstance(raw_sc, bool) else str(raw_sc).lower() in ("1", "true", "on")
                 if "rotate_sec" in payload:
                     patch["rotate_sec"] = max(10, min(600, self._parse_int(payload.get("rotate_sec"), 20)))
                 if not patch:
@@ -533,11 +568,36 @@ class NoteServer:
                     {"ok": True, "action": action, "control": ctrl, "locale": snap["locale"], "timezone": snap["timezone"]}
                 )
 
+            if action == "set_agenda":
+                items = payload.get("items")
+                if not isinstance(items, list):
+                    raw_txt = str(payload.get("text") or "").strip()
+                    items = []
+                    for ln in raw_txt.splitlines():
+                        ln = ln.strip()
+                        if not ln:
+                            continue
+                        m_tm = re.match(r"^(\d{1,2}:\d{2})\s+(.+)$", ln)
+                        if m_tm:
+                            items.append({"t": m_tm.group(1), "s": m_tm.group(2)})
+                        else:
+                            items.append({"t": "", "s": ln})
+                saved = save_agenda_items(items, limit=5)
+                ctrl = bump_control_stocks_rev()
+                return web.json_response({"ok": True, "action": action, "agenda": saved, "control": ctrl})
+
             if action == "force_refresh":
                 snap = await get_sync_snapshot(force=True)
                 ctrl = bump_control_stocks_rev()
                 return web.json_response(
-                    {"ok": True, "action": action, "cached_at": snap["cached_at"], "control": ctrl}
+                    {
+                        "ok": True,
+                        "action": action,
+                        "cached_at": snap["cached_at"],
+                        "fetch_ok": snap["fetch_ok"],
+                        "fetch_status": snap["fetch_status"],
+                        "control": ctrl,
+                    }
                 )
 
             return web.json_response({"ok": False, "error": f"unknown action: {action}"}, status=400)
@@ -654,18 +714,38 @@ class NoteServer:
         if not self._authorized(request, self.sync_token):
             return web.json_response({"ok": False, "error": "unauthorized"}, status=401)
         snap = await get_sync_snapshot(force=False)
+        cfg = load_stocks_config()
         return web.json_response(
             {
                 "ok": True,
                 "locale": snap["locale"],
                 "timezone": snap["timezone"],
                 "cached_at": snap["cached_at"],
+                "fetch_ok": snap["fetch_ok"],
+                "fetch_status": snap["fetch_status"],
+                "env": snap["env"],
+                "agenda": snap["agenda"],
                 "control": read_control_state(),
                 "pages": snap["pages"],
+                "us_night_page": cfg.get("us_night_page", {}),
                 "memos": load_recent_memos(limit=50),
                 "has_sleep_image": SLEEP_BIN_FILE.is_file() and SLEEP_BIN_FILE.stat().st_size == 48000,
             }
         )
+
+    async def handle_studio_update_memo(self, request: web.Request) -> web.Response:
+        if not self._authorized(request, self.sync_token):
+            return web.json_response({"ok": False, "error": "unauthorized"}, status=401)
+        memo_id = request.match_info.get("memo_id", "")
+        try:
+            body = await request.json()
+        except Exception:
+            return web.json_response({"ok": False, "error": "invalid json"}, status=400)
+        ok_u, _ = update_memo_entry(memo_id, title=body.get("title"), body=body.get("body"))
+        if not ok_u:
+            return web.json_response({"ok": False, "error": "not found"}, status=404)
+        bump_control_stocks_rev()
+        return web.json_response({"ok": True})
 
     async def handle_studio_delete_memo(self, request: web.Request) -> web.Response:
         if not self._authorized(request, self.sync_token):
@@ -771,10 +851,12 @@ def main() -> None:
     app.router.add_get("/sticky-ha-state", srv.handle_ha_state)
     app.router.add_post("/sticky-ha-control", srv.handle_ha_control)
     app.router.add_get("/sticky-studio", srv.handle_studio_page)
+    app.router.add_get("/studio", srv.handle_studio_page)
     app.router.add_get("/sticky-sleep-screen.bin", srv.handle_sleep_bin)
     app.router.add_get("/api/studio/state", srv.handle_studio_state)
     app.router.add_post("/api/studio/sleep-image", srv.handle_studio_sleep_image_upload)
     app.router.add_get("/api/studio/sleep-image.png", srv.handle_studio_sleep_image_png)
+    app.router.add_put("/api/studio/memos/{memo_id}", srv.handle_studio_update_memo)
     app.router.add_delete("/api/studio/memos/{memo_id}", srv.handle_studio_delete_memo)
     app.router.add_get("/api/studio/audio/{filename}", srv.handle_studio_audio)
     tz_name, _ = active_tz_info()

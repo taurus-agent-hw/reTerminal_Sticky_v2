@@ -3,40 +3,40 @@ substitutions:
   friendly_name: "reTerminal Sticky"
   timezone: "Asia/Taipei"
   default_locale: "zh-TW"
-  weather_entity: weather.home
-  tts_pause_media_player: ""
-  tts_mirror_text_entity: ""
-  dev_0_entity: light.living_room_main
+  weather_entity: weather.forecast_jia
+  tts_pause_media_player: "media_player.xiaomi_l09a_f6b7_play_control"
+  tts_mirror_text_entity: "text.xiaomi_l09a_f6b7_play_text"
+  dev_0_entity: light.yeelink_color3_c6d5_light
   dev_0_label: "客廳檯燈"
   dev_0_label_en: "Living Light"
   dev_0_icon: "[燈]"
   dev_0_icon_en: "[LGT]"
   dev_0_action: light.toggle
-  dev_1_entity: light.dining_room_main
+  dev_1_entity: light.yeelink_color5_8693_light
   dev_1_label: "餐廳燈"
   dev_1_label_en: "Dining Light"
   dev_1_icon: "[燈]"
   dev_1_icon_en: "[LGT]"
   dev_1_action: light.toggle
-  dev_2_entity: light.bedroom_lamp
+  dev_2_entity: light.yeelight_lamp1_ce50_light
   dev_2_label: "臥室檯燈"
   dev_2_label_en: "Bedroom Lamp"
   dev_2_icon: "[燈]"
   dev_2_icon_en: "[LGT]"
   dev_2_action: light.toggle
-  dev_3_entity: light.study_desk
+  dev_3_entity: light.wiz_light
   dev_3_label: "房間燈"
   dev_3_label_en: "Study Desk"
   dev_3_icon: "[燈]"
   dev_3_icon_en: "[LGT]"
   dev_3_action: light.toggle
-  dev_4_entity: fan.living_room_fan
+  dev_4_entity: fan.dyson_9hr_tw_uja0900a
   dev_4_label: "循環扇"
   dev_4_label_en: "Circ. Fan"
   dev_4_icon: "[扇]"
   dev_4_icon_en: "[FAN]"
   dev_4_action: fan.toggle
-  dev_5_entity: media_player.living_room_speaker
+  dev_5_entity: media_player.xiaomi_l09a_f6b7_play_control
   dev_5_label: "音響"
   dev_5_label_en: "Speaker"
   dev_5_icon: "[響]"
@@ -63,12 +63,16 @@ esphome:
     - ../common/sticky_utf8.h
     - ../common/sticky_multiboot.h
     - ../common/sticky_preferences.h
+    - ../common/sticky_lunar.h
     - ../common/sticky_calendar_font.h
     - ../common/sticky_sleep_calendar.h
     - ../common/sticky_sleep_image.h
+    - ../common/sticky_ui_theme.h
     - sticky_ha_helpers.h
   platformio_options:
     board_build.arduino.memory_type: dio_opi
+    build_flags:
+      - "-O2"
   on_boot:
     - priority: 800
       then:
@@ -112,6 +116,61 @@ esphome:
         - lambda: |-
             sticky_i18n::bootInitLocale("${default_locale}");
             sticky_time::bootInitTimezone("${timezone}");
+            id(quiet_enabled) = sticky_prefs::getQuietEnabled();
+            id(buzzer_enabled) = sticky_prefs::getBuzzerEnabled();
+            sticky_prefs::setGlassOwner(1u);
+            const auto rm = sticky_prefs::getRotationMode();
+            id(rot_mode) = static_cast<int>(rm);
+            const int r = sticky_prefs::resolveInitialRotation(rm);
+            id(rot_idx) = r;
+            id(is_flip_180) = (r == 2);
+            id(apply_rot_idx)->execute(r);
+            if (id(rot_mode) <= 1) {
+              // Enable LSM6DS3TR-C (0x6A) low-power 26Hz accel for Auto 4-way / 0-180 orientation
+              uint8_t c2[2] = {0x11, 0x00};
+              uint8_t c3[2] = {0x12, 0x44};
+              uint8_t c6[2] = {0x15, 0x10};
+              uint8_t c1[2] = {0x10, 0x20};
+              id(i2c_sensor).write(0x6A, c2, 2);
+              id(i2c_sensor).write(0x6A, c3, 2);
+              id(i2c_sensor).write(0x6A, c6, 2);
+              id(i2c_sensor).write(0x6A, c1, 2);
+            }
+            // Load dynamic HA entities & labels from shared NVS sticky_boot before API connects
+            const bool is_en = sticky_i18n::isEn();
+            const char* def_ents[6] = {"${dev_0_entity}", "${dev_1_entity}", "${dev_2_entity}",
+                                       "${dev_3_entity}", "${dev_4_entity}", "${dev_5_entity}"};
+            const char* def_lbls[6] = {
+                is_en ? "${dev_0_label_en}" : "${dev_0_label}",
+                is_en ? "${dev_1_label_en}" : "${dev_1_label}",
+                is_en ? "${dev_2_label_en}" : "${dev_2_label}",
+                is_en ? "${dev_3_label_en}" : "${dev_3_label}",
+                is_en ? "${dev_4_label_en}" : "${dev_4_label}",
+                is_en ? "${dev_5_label_en}" : "${dev_5_label}"};
+            const char* def_cmds[3] = {"${spk_cmd_0_text}", "${spk_cmd_1_text}", "${spk_cmd_2_text}"};
+            sticky_ha::initRuntimeConfig(def_ents, def_lbls, def_cmds, "${weather_entity}");
+            id(ha_dev_0)->set_entity_id(sticky_ha::devEntityBuf(0));
+            id(ha_dev_1)->set_entity_id(sticky_ha::devEntityBuf(1));
+            id(ha_dev_2)->set_entity_id(sticky_ha::devEntityBuf(2));
+            id(ha_dev_3)->set_entity_id(sticky_ha::devEntityBuf(3));
+            id(ha_dev_4)->set_entity_id(sticky_ha::devEntityBuf(4));
+            id(ha_dev_5)->set_entity_id(sticky_ha::devEntityBuf(5));
+            id(ha_lgt0_bri)->set_entity_id(sticky_ha::devEntityBuf(0));
+            id(ha_lgt0_ct)->set_entity_id(sticky_ha::devEntityBuf(0));
+            id(ha_lgt1_bri)->set_entity_id(sticky_ha::devEntityBuf(1));
+            id(ha_lgt1_ct)->set_entity_id(sticky_ha::devEntityBuf(1));
+            id(ha_lgt2_bri)->set_entity_id(sticky_ha::devEntityBuf(2));
+            id(ha_lgt2_ct)->set_entity_id(sticky_ha::devEntityBuf(2));
+            id(ha_lgt3_bri)->set_entity_id(sticky_ha::devEntityBuf(3));
+            id(ha_lgt3_ct)->set_entity_id(sticky_ha::devEntityBuf(3));
+            id(ha_fan_pct)->set_entity_id(sticky_ha::devEntityBuf(4));
+            id(ha_fan_preset)->set_entity_id(sticky_ha::devEntityBuf(4));
+            id(ha_fan_osc)->set_entity_id(sticky_ha::devEntityBuf(4));
+            id(ha_spk_vol)->set_entity_id(sticky_ha::devEntityBuf(5));
+            id(ha_spk_muted)->set_entity_id(sticky_ha::devEntityBuf(5));
+            id(ha_spk_title)->set_entity_id(sticky_ha::devEntityBuf(5));
+            id(ha_out_temp)->set_entity_id(sticky_ha::weatherEntityBuf());
+            id(ha_weather_state)->set_entity_id(sticky_ha::weatherEntityBuf());
             if (esp_sleep_get_wakeup_cause() == ESP_SLEEP_WAKEUP_EXT1) {
               id(woke_by_button) = true;
             }
@@ -128,6 +187,7 @@ esphome:
 esp32:
   board: esp32-s3-devkitc-1
   variant: ESP32S3
+  cpu_frequency: 240MHz
   flash_size: 32MB
   flash_mode: dio
   partitions: ../../config/partitions.csv
@@ -161,8 +221,7 @@ font:
   - file: "fonts/NotoSansTC-Regular.otf"
     id: font_tile
     size: 30
-    glyphs:
-      - "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz .-/:客廳檯燈餐臥室房間風扇小米音響"
+    glyphs: !include tc_glyphs.yaml
   - file: "fonts/NotoSansTC-Regular.otf"
     id: font_xl
     size: 64
@@ -183,7 +242,7 @@ i2c:
   - id: i2c_touch
     scl: GPIO2
     sda: GPIO3
-    frequency: 100kHz
+    frequency: 400kHz
 
 output:
   - platform: gpio
@@ -343,28 +402,28 @@ sensor:
       - script.execute: home_state_repaint
   - platform: homeassistant
     id: ha_fan_timer
-    entity_id: number.living_room_fan_sleep_timer
+    entity_id: number.dyson_9hr_tw_uja0900a_sleep_timer
     attribute: ""
     internal: true
     on_value:
       - script.execute: home_state_repaint
   - platform: homeassistant
     id: ha_fan_pm25
-    entity_id: sensor.living_room_fan_pm2_5
+    entity_id: sensor.dyson_9hr_tw_uja0900a_pm2_5
     attribute: ""
     internal: true
     on_value:
       - script.execute: home_state_repaint
   - platform: homeassistant
     id: ha_fan_aqi
-    entity_id: sensor.living_room_fan_air_quality_index
+    entity_id: sensor.dyson_9hr_tw_uja0900a_air_quality_index
     attribute: ""
     internal: true
     on_value:
       - script.execute: home_state_repaint
   - platform: homeassistant
     id: ha_fan_hepa
-    entity_id: sensor.living_room_fan_hepa_filter_life
+    entity_id: sensor.dyson_9hr_tw_uja0900a_hepa_filter_life
     attribute: ""
     internal: true
     on_value:
@@ -503,7 +562,7 @@ text_sensor:
       - script.execute: home_state_repaint
   - platform: homeassistant
     id: ha_fan_night
-    entity_id: switch.living_room_fan_night_mode
+    entity_id: switch.dyson_9hr_tw_uja0900a_night_mode
     attribute: ""
     internal: true
     on_value:
@@ -525,6 +584,7 @@ text_sensor:
 
 wifi:
   id: wifi_client
+  fast_connect: true
   power_save_mode: none
   enable_btm: false
   enable_rrm: false
@@ -571,7 +631,7 @@ api:
               condition:
                 lambda: |-
                   auto now = id(rtc_time).now();
-                  return !now.is_valid() || !sticky_board::isQuietHours(now.hour);
+                  return id(buzzer_enabled) && (!id(quiet_enabled) || !now.is_valid() || !sticky_board::isQuietHours(now.hour));
               then:
                 - output.ledc.set_frequency:
                     id: buzzer_pwm
@@ -725,6 +785,78 @@ globals:
     type: uint32_t
     restore_value: no
     initial_value: '0'
+  - id: va_discard_reply
+    type: bool
+    restore_value: no
+    initial_value: 'false'
+  - id: is_flip_180
+    type: bool
+    restore_value: no
+    initial_value: 'false'
+  - id: rot_mode
+    type: int
+    restore_value: no
+    initial_value: '0'
+  - id: rot_idx
+    type: int
+    restore_value: no
+    initial_value: '0'
+  - id: buzzer_enabled
+    type: bool
+    restore_value: no
+    initial_value: 'true'
+  - id: imu_flip_cand
+    type: int
+    restore_value: no
+    initial_value: '-1'
+  - id: imu_flip_hits
+    type: int
+    restore_value: no
+    initial_value: '0'
+  - id: va_rec_start_ms
+    type: uint32_t
+    restore_value: no
+    initial_value: '0'
+  - id: va_rec_last_sec
+    type: int
+    restore_value: no
+    initial_value: '-1'
+  - id: quiet_enabled
+    type: bool
+    restore_value: no
+    initial_value: 'true'
+  - id: ap_confirm_open
+    type: bool
+    restore_value: no
+    initial_value: 'false'
+  - id: last_disp_page
+    type: int
+    restore_value: no
+    initial_value: '-1'
+  - id: last_disp_subdev
+    type: int
+    restore_value: no
+    initial_value: '-99'
+  - id: last_disp_rot
+    type: int
+    restore_value: no
+    initial_value: '-1'
+  - id: was_modal_open
+    type: bool
+    restore_value: no
+    initial_value: 'false'
+  - id: partial_draw_cnt
+    type: int
+    restore_value: no
+    initial_value: '0'
+  - id: last_partial_ms
+    type: uint32_t
+    restore_value: no
+    initial_value: '0'
+  - id: scrub_requested
+    type: bool
+    restore_value: no
+    initial_value: 'false'
 
 voice_assistant:
   id: va
@@ -735,54 +867,76 @@ voice_assistant:
   volume_multiplier: 4.0
   on_listening:
     - lambda: |-
-        id(va_status) = sticky_i18n::trBundle().msg_va_listening;
+        id(va_discard_reply) = false;
+        id(va_rec_start_ms) = millis();
+        id(va_rec_last_sec) = 0;
+        char sbuf[40];
+        snprintf(sbuf, sizeof(sbuf), sticky_i18n::trBundle().msg_va_listening_sec_fmt, 0);
+        id(va_status) = sbuf;
         id(last_activity_ms) = millis();
     - component.update: epaper_display
   on_stt_end:
     - lambda: |-
+        if (id(va_discard_reply)) return;
         id(va_query) = x;
         id(va_status) = sticky_i18n::trBundle().msg_va_thinking;
         id(va_reply) = "...";
         id(reply_scroll) = 0;
         id(last_activity_ms) = millis();
-    - component.update: epaper_display
+    - if:
+        condition:
+          lambda: 'return !id(va_discard_reply);'
+        then:
+          - component.update: epaper_display
   on_tts_start:
-    - lambda: |-
-        id(va_reply) = x;
-        id(va_status) = sticky_i18n::trBundle().msg_va_done;
-        id(reply_scroll) = 0;
-        id(last_activity_ms) = millis();
-    - component.update: epaper_display
     - if:
         condition:
-          lambda: 'return !id(text_only_reply) && !sticky_time::isPlaceholderOrEmpty("${tts_pause_media_player}");'
+          lambda: 'return !id(va_discard_reply);'
         then:
-          - homeassistant.action:
-              action: media_player.media_pause
-              data:
-                entity_id: "${tts_pause_media_player}"
-          - delay: 150ms
-    - if:
-        condition:
-          lambda: 'return !id(text_only_reply) && !sticky_time::isPlaceholderOrEmpty("${tts_mirror_text_entity}");'
-        then:
-          - homeassistant.action:
-              action: text.set_value
-              data:
-                entity_id: "${tts_mirror_text_entity}"
-                value: !lambda |-
-                  return sticky_utf8::stripMarkdownAndTruncate(x, 210);
+          - lambda: |-
+              id(va_reply) = x;
+              id(va_status) = sticky_i18n::trBundle().msg_va_done;
+              id(reply_scroll) = 0;
+              id(last_activity_ms) = millis();
+          - component.update: epaper_display
+          - if:
+              condition:
+                lambda: 'return !id(text_only_reply) && !sticky_time::isPlaceholderOrEmpty("${tts_pause_media_player}");'
+              then:
+                - homeassistant.action:
+                    action: media_player.media_pause
+                    data:
+                      entity_id: "${tts_pause_media_player}"
+                - delay: 150ms
+          - if:
+              condition:
+                lambda: 'return !id(text_only_reply) && !sticky_time::isPlaceholderOrEmpty("${tts_mirror_text_entity}");'
+              then:
+                - homeassistant.action:
+                    action: text.set_value
+                    data:
+                      entity_id: "${tts_mirror_text_entity}"
+                      value: !lambda |-
+                        return sticky_utf8::stripMarkdownAndTruncate(x, 210);
   on_end:
     - lambda: |-
         const auto& tr = sticky_i18n::trBundle();
-        if (id(va_status) == tr.msg_va_listening || id(va_status) == tr.msg_va_thinking) {
+        if (id(va_discard_reply)) {
+          id(va_discard_reply) = false;
+          id(va_status) = tr.msg_va_cancelled;
+        } else if (id(va_status) == tr.msg_va_listening || id(va_status) == tr.msg_va_thinking) {
           id(va_status) = tr.msg_va_standby;
         }
         id(last_activity_ms) = millis();
     - component.update: epaper_display
   on_error:
     - lambda: |-
-        id(va_status) = std::string(sticky_i18n::trBundle().lbl_err_prefix) + code.c_str();
+        if (id(va_discard_reply)) {
+          id(va_discard_reply) = false;
+          id(va_status) = sticky_i18n::trBundle().msg_va_cancelled;
+        } else {
+          id(va_status) = std::string(sticky_i18n::trBundle().lbl_err_prefix) + code.c_str();
+        }
         id(last_activity_ms) = millis();
     - component.update: epaper_display
   on_timer_started:
@@ -869,32 +1023,9 @@ binary_sensor:
     id: button_up
     on_press:
       then:
-        - lambda: 'id(last_activity_ms) = millis();'
-        - if:
-            condition:
-              lambda: 'return id(menu_open);'
-            then:
-              - lambda: 'id(menu_sel) = (id(menu_sel) + 3) % 4;'
-              - component.update: epaper_display
-            else:
-              - if:
-                  condition:
-                    lambda: 'return id(page_index) == 0 && !id(va).is_running() && !id(va_reply).empty() && id(reply_scroll) > 0 && (millis() - id(last_paint_ms)) > 900;'
-                  then:
-                    - lambda: |-
-                        id(last_paint_ms) = millis();
-                        id(reply_scroll) = std::max(0, id(reply_scroll) - 4);
-                    - component.update: epaper_display
-                  else:
-                    - if:
-                        condition:
-                          lambda: 'return (millis() - id(last_paint_ms)) > 900;'
-                        then:
-                          - lambda: |-
-                              id(last_paint_ms) = millis();
-                              id(page_index) = (id(page_index) + 2) % 3;
-                              id(subpage_dev) = -1;
-                          - component.update: epaper_display
+        - script.execute:
+            id: handle_nav_button
+            dir: !lambda 'return (id(rot_idx) == 1 || id(rot_idx) == 2) ? 1 : -1;'
 
   - platform: gpio
     pin:
@@ -905,32 +1036,9 @@ binary_sensor:
     id: button_down
     on_press:
       then:
-        - lambda: 'id(last_activity_ms) = millis();'
-        - if:
-            condition:
-              lambda: 'return id(menu_open);'
-            then:
-              - lambda: 'id(menu_sel) = (id(menu_sel) + 1) % 4;'
-              - component.update: epaper_display
-            else:
-              - if:
-                  condition:
-                    lambda: 'return id(page_index) == 0 && !id(va).is_running() && !id(va_reply).empty() && id(reply_scroll) < 12 && (millis() - id(last_paint_ms)) > 900;'
-                  then:
-                    - lambda: |-
-                        id(last_paint_ms) = millis();
-                        id(reply_scroll) = std::min(40, id(reply_scroll) + 4);
-                    - component.update: epaper_display
-                  else:
-                    - if:
-                        condition:
-                          lambda: 'return (millis() - id(last_paint_ms)) > 900;'
-                        then:
-                          - lambda: |-
-                              id(last_paint_ms) = millis();
-                              id(page_index) = (id(page_index) + 1) % 3;
-                              id(subpage_dev) = -1;
-                          - component.update: epaper_display
+        - script.execute:
+            id: handle_nav_button
+            dir: !lambda 'return (id(rot_idx) == 1 || id(rot_idx) == 2) ? -1 : 1;'
 
   - platform: gpio
     pin:
@@ -980,6 +1088,7 @@ binary_sensor:
                         then:
                           - lambda: |-
                               id(ok_hold_stage) = 0;
+                              id(ap_confirm_open) = false;
                               id(menu_open) = !id(menu_open);
                               id(menu_sel) = 1;
                           - component.update: epaper_display
@@ -999,7 +1108,16 @@ binary_sensor:
                                           id: handle_menu_action
                                           idx: !lambda 'return id(menu_sel);'
                                     else:
-                                      - script.execute: toggle_voice_capture
+                                      - if:
+                                          condition:
+                                            lambda: 'return id(page_index) == 0;'
+                                          then:
+                                            - script.execute: toggle_voice_capture
+                                          else:
+                                            - lambda: |-
+                                                id(subpage_dev) = -1;
+                                                id(page_index) = 0;
+                                            - component.update: epaper_display
 
 touchscreen:
   - platform: gt911
@@ -1017,6 +1135,7 @@ touchscreen:
           id(touch_start_y) = touch.y;
           id(touch_last_x) = touch.x;
           id(touch_last_y) = touch.y;
+          id(play_beep)->execute(1700, 25, 0.25f);
     on_update:
       - lambda: |-
           if (!touches.empty()) {
@@ -1026,62 +1145,68 @@ touchscreen:
     on_release:
       - lambda: |-
           id(last_activity_ms) = millis();
-          const int x0 = id(touch_start_x);
-          const int y0 = 800 - id(touch_start_y);
-          const int x1 = id(touch_last_x);
-          const int y1 = 800 - id(touch_last_y);
-          const int dx = id(touch_last_x) - id(touch_start_x);
-          const int dy = id(touch_last_y) - id(touch_start_y);
+          const int r = id(rot_idx);
+          const bool land = (r & 1) != 0;
+          int x0 = 0, y0 = 0, x1 = 0, y1 = 0;
+          sticky_ha::mapTouchPoint(r, id(touch_start_x), 800 - id(touch_start_y), x0, y0);
+          sticky_ha::mapTouchPoint(r, id(touch_last_x), 800 - id(touch_last_y), x1, y1);
+          const int dx = x1 - x0;
+          const int dy = y0 - y1;  // positive = upward swipe
           const uint32_t held_ms = millis() - id(touch_start_ms);
+          const auto& sg = sticky_ha::sliderGeomFor(land);
 
           // Helper: horizontal slider drag OR tap inside Layer 2 subpage
           auto handle_slider_release = [&](int tx, int sy) -> bool {
             if (id(menu_open) || id(page_index) != 1 || id(subpage_dev) < 0) return false;
+            if (land && tx > sg.plusX1 + 10) return false;
             const int dev = id(subpage_dev);
             if (dev >= 0 && dev <= 3) {
-              const char* entities[4] = {"${dev_0_entity}", "${dev_1_entity}", "${dev_2_entity}", "${dev_3_entity}"};
               sensor::Sensor* bri_s[4] = {id(ha_lgt0_bri), id(ha_lgt1_bri), id(ha_lgt2_bri), id(ha_lgt3_bri)};
               sensor::Sensor* ct_s[4] = {id(ha_lgt0_ct), id(ha_lgt1_ct), id(ha_lgt2_ct), id(ha_lgt3_ct)};
               int cur_bri = isnan(bri_s[dev]->state) ? 60 : static_cast<int>(roundf(bri_s[dev]->state * 100.0f / 255.0f));
               int min_k = sticky_ha::lightMinKelvin(dev);
               int cur_ct = isnan(ct_s[dev]->state) ? 4000 : static_cast<int>(roundf(ct_s[dev]->state));
-              if (sy >= 126 && sy <= 194) {
+              const bool bri_hit = land ? (sy >= 118 && sy <= 190) : (sy >= 126 && sy <= 194);
+              const bool ct_hit = land ? (sy >= 248 && sy <= 320) : (sy >= 248 && sy <= 316);
+              if (bri_hit) {
                 int next_b = cur_bri;
-                if (tx <= sticky_ha::kBtnMinusX1) next_b = std::max(5, cur_bri - 10);
-                else if (tx >= sticky_ha::kBtnPlusX0) next_b = std::min(100, cur_bri + 10);
-                else next_b = sticky_ha::mapTouchXToRange(tx, 5, 100);
-                sticky_ha::applyLightBri(entities[dev], next_b);
+                if (tx <= sg.minusX1) next_b = std::max(5, cur_bri - 10);
+                else if (tx >= sg.plusX0) next_b = std::min(100, cur_bri + 10);
+                else next_b = sticky_ha::mapSliderTouchX(sg, tx, 5, 100);
+                sticky_ha::applyLightBri(sticky_ha::devEntityBuf(dev), next_b);
                 id(home_state_repaint)->execute();
                 return true;
               }
-              if (sy >= 248 && sy <= 316) {
+              if (ct_hit) {
                 int next_k = cur_ct;
-                if (tx <= sticky_ha::kBtnMinusX1) next_k = std::max(min_k, cur_ct - 400);
-                else if (tx >= sticky_ha::kBtnPlusX0) next_k = std::min(6500, cur_ct + 400);
-                else next_k = sticky_ha::mapTouchXToRange(tx, min_k, 6500);
-                sticky_ha::applyLightCt(entities[dev], dev, next_k);
+                if (tx <= sg.minusX1) next_k = std::max(min_k, cur_ct - 400);
+                else if (tx >= sg.plusX0) next_k = std::min(6500, cur_ct + 400);
+                else next_k = sticky_ha::mapSliderTouchX(sg, tx, min_k, 6500);
+                sticky_ha::applyLightCt(sticky_ha::devEntityBuf(dev), dev, next_k);
                 id(home_state_repaint)->execute();
                 return true;
               }
             } else if (dev == 4) {
-              if (sy >= 208 && sy <= 282) {
+              const bool fan_hit = land ? (sy >= 218 && sy <= 290) : (sy >= 208 && sy <= 282);
+              if (fan_hit) {
                 int cur_lvl = isnan(id(ha_fan_pct)->state) ? 5 : std::max(1, std::min(10, static_cast<int>(roundf(id(ha_fan_pct)->state / 10.0f))));
                 int next_lvl = cur_lvl;
-                if (tx <= sticky_ha::kBtnMinusX1) next_lvl = std::max(1, cur_lvl - 1);
-                else if (tx >= sticky_ha::kBtnPlusX0) next_lvl = std::min(10, cur_lvl + 1);
-                else next_lvl = sticky_ha::mapTouchXToRange(tx, 1, 10);
-                sticky_ha::applyFanLevel("${dev_4_entity}", next_lvl);
+                if (tx <= sg.minusX1) next_lvl = std::max(1, cur_lvl - 1);
+                else if (tx >= sg.plusX0) next_lvl = std::min(10, cur_lvl + 1);
+                else next_lvl = sticky_ha::mapSliderTouchX(sg, tx, 1, 10);
+                sticky_ha::applyFanLevel(sticky_ha::devEntityBuf(4), next_lvl);
                 id(home_state_repaint)->execute();
                 return true;
               }
             } else if (dev == 5) {
-              if (sy >= 306 && sy <= 376) {
+              const bool spk_hit = land ? (sy >= 266 && sy <= 332) : (sy >= 306 && sy <= 376);
+              if (spk_hit) {
                 int cur_v = isnan(id(ha_spk_vol)->state) ? 40 : static_cast<int>(roundf(id(ha_spk_vol)->state * 100.0f));
                 int next_v = cur_v;
-                if (tx <= sticky_ha::kBtnMinusX1) next_v = std::max(0, cur_v - 10);
-                else if (tx >= sticky_ha::kBtnPlusX0) next_v = std::min(100, cur_v + 10);
-                else next_v = sticky_ha::mapTouchXToRange(tx, 0, 100);
-                sticky_ha::applySpeakerVol("${dev_5_entity}", next_v);
+                if (tx <= sg.minusX1) next_v = std::max(0, cur_v - 10);
+                else if (tx >= sg.plusX0) next_v = std::min(100, cur_v + 10);
+                else next_v = sticky_ha::mapSliderTouchX(sg, tx, 0, 100);
+                sticky_ha::applySpeakerVol(sticky_ha::devEntityBuf(5), next_v);
                 id(home_state_repaint)->execute();
                 return true;
               }
@@ -1098,151 +1223,198 @@ touchscreen:
           if (dx > -40 && dx < 40 && dy > -40 && dy < 40) {
             int x = x0;
             int y = y0;
-            if (id(menu_open)) {
-              if (x < 36 || x > 444 || y < 156 || y > 656 || y >= 584) {
+            if (id(ap_confirm_open)) {
+              const int cw_t = land ? 800 : 480;
+              const int ax0 = (cw_t - 392) / 2, ay0 = land ? 116 : 268;
+              if (x >= ax0 + 202 && x <= ax0 + 376 && y >= ay0 + 148 && y <= ay0 + 216) {
+                id(ap_confirm_open) = false;
+                id(force_ap_mode)->execute();
+                return;
+              }
+              id(ap_confirm_open) = false;
+            } else if (id(menu_open)) {
+              const int cw_m = land ? 800 : 480;
+              const int mw_m = land ? 548 : 432;
+              const int mx0 = (cw_m - mw_m) / 2, mx1 = mx0 + mw_m;
+              const int my0 = land ? 26 : 156, my1 = land ? 454 : 648;
+              const int mlineY = my1 - (land ? 48 : 54);
+              const int mrowY0 = land ? 98 : 244, mrowStride = land ? 70 : 76;
+              const int closeX0 = mx1 - 54;
+              const int webW_m = land ? 92 : 84;
+              const int webX0 = closeX0 - 8 - webW_m;
+              if (x >= closeX0 - 4 && x <= mx1 && y >= my0 && y <= mrowY0) {
                 id(menu_open) = false;
-              } else if (y >= 255 && y < 567) {
-                int idx = (y - 255) / 78;
+              } else if (x >= webX0 && x < closeX0 && y >= my0 && y <= mrowY0) {
+                id(handle_menu_action)->execute(4);
+                return;
+              } else if (x < mx0 || x > mx1 || y < my0 || y > my1 || y >= mlineY) {
+                id(menu_open) = false;
+              } else if (y >= mrowY0 && y < mrowY0 + 4 * mrowStride) {
+                int idx = (y - mrowY0) / mrowStride;
                 if (idx >= 0 && idx < 4) {
                   id(menu_sel) = idx;
                   id(handle_menu_action)->execute(idx);
                   return;
                 }
               }
-            } else if ((x >= 375 && y <= 95 && !(id(page_index) == 1 && id(subpage_dev) >= 0)) ||
-                       (id(page_index) == 0 && id(va_query).empty() && id(va_reply).empty() &&
-                        x >= 130 && x <= 350 && y >= 330 && y <= 420)) {
+            } else if (x >= (land ? 740 : 420) && y <= 54 && !(id(page_index) == 1 && id(subpage_dev) >= 0)) {
               id(menu_open) = true;
               id(menu_sel) = 1;
-            } else if (y >= 742 && id(page_index) > 0) {
+            } else if (((land && y >= 434) || (!land && y >= 742)) && !(id(page_index) == 1 && id(subpage_dev) >= 0)) {
               id(subpage_dev) = -1;
-              if (id(page_index) == 1) {
-                id(page_index) = (x < 240) ? 0 : 2;
+              if (x < (land ? 400 : 240)) {
+                id(page_index) = (id(page_index) + 2) % 3;
               } else {
-                id(page_index) = 1;
+                id(page_index) = (id(page_index) + 1) % 3;
               }
             } else if (id(page_index) == 0) {
-              if (y >= 642 && y <= 704 && x >= 24 && x <= 456) {
+              const bool txt_hit = land ? (y >= 258 && y <= 314 && x >= 12 && x <= 272)
+                                        : (y >= 598 && y <= 654 && x >= 16 && x <= 464);
+              const bool va_hit = land ? (y >= 318 && y <= 424 && x >= 12 && x <= 272)
+                                       : (y >= 656 && y <= 736 && x >= 16 && x <= 464);
+              const bool chip_hit = id(va_query).empty() && id(va_reply).empty() &&
+                                    (land ? (x >= 294 && x <= 788 && y >= 90 && y <= 280)
+                                          : (x >= 16 && x <= 464 && y >= 210 && y <= 430));
+              const int cancel_lim = land ? 122 : 186;
+              if (txt_hit) {
                 id(text_only_reply) = !id(text_only_reply);
                 sticky_prefs::setVoiceTextOnly(id(text_only_reply));
                 id(va_text_only_switch).publish_state(id(text_only_reply));
                 id(play_beep)->execute(id(text_only_reply) ? 1500 : 1200, 30, 0.30f);
-              } else if (y >= 708) {
+              } else if (va_hit) {
+                if (id(va).is_running() && x < cancel_lim) {
+                  id(cancel_voice_capture)->execute();
+                } else {
+                  id(toggle_voice_capture)->execute();
+                }
+                return;
+              } else if (chip_hit) {
                 id(toggle_voice_capture)->execute();
                 return;
               }
             } else if (id(page_index) == 1 && id(subpage_dev) < 0) {
-              int col = -1, row = -1;
-              if (x >= 24 && x <= 227) col = 0;
-              else if (x >= 253 && x <= 456) col = 1;
-              if (y >= 130 && y <= 300) row = 0;
-              else if (y >= 320 && y <= 490) row = 1;
-              else if (y >= 510 && y <= 680) row = 2;
-              if (col >= 0 && row >= 0) {
-                int btn = row * 2 + col;
-                int bx = (col == 0) ? 24 : 253;
-                int by = 130 + row * 190;
-                bool gear_hit = (x >= bx + 203 - 68 && y >= by + 170 - 50);
-                if (held_ms >= 420 || gear_hit) {
-                  id(subpage_dev) = btn;
-                  id(play_beep)->execute(1700, 35, 0.35f);
-                } else {
-                  id(handle_home_button)->execute(btn);
-                  return;
+              for (int btn = 0; btn < 6; ++btn) {
+                const int col = land ? (btn % 3) : (btn % 2);
+                const int row = land ? (btn / 3) : (btn / 2);
+                const int bx = land ? (16 + col * 260) : (16 + col * 228);
+                const int by = land ? (62 + row * 182) : (66 + row * 214);
+                const int bw = land ? 248 : 220;
+                const int bh = land ? 168 : 198;
+                if (x >= bx && x <= bx + bw && y >= by && y <= by + bh) {
+                  const int splitW = std::max(54, (bw * 28) / 100);
+                  const bool gear_hit = (x >= bx + bw - splitW);
+                  if (held_ms >= 420 || gear_hit) {
+                    id(subpage_dev) = btn;
+                    id(play_beep)->execute(1700, 35, 0.35f);
+                  } else {
+                    id(handle_home_button)->execute(btn);
+                    return;
+                  }
+                  break;
                 }
               }
             } else if (id(page_index) == 1 && id(subpage_dev) >= 0) {
               const int dev = id(subpage_dev);
-              // Top bar: Back left [20..136, 18..66], Power right [370..460, 18..66]
-              if (y >= 16 && y <= 72) {
-                if (x <= 142) {
+              // Top bar: Back left, Power right
+              const bool bar_hit = land ? (y >= 8 && y <= 66) : (y >= 16 && y <= 72);
+              if (bar_hit) {
+                if (x <= (land ? 156 : 142)) {
                   id(subpage_dev) = -1;
-                } else if (x >= 365) {
+                } else if (x >= (land ? 642 : 365)) {
                   id(handle_home_button)->execute(dev);
                   return;
                 }
               } else if (handle_slider_release(x, y)) {
                 return;
               } else if (dev >= 0 && dev <= 3) {
-                // 8 unified color presets: 2x4 starting y=366, stride 86, h=74
-                const char* entities[4] = {"${dev_0_entity}", "${dev_1_entity}", "${dev_2_entity}", "${dev_3_entity}"};
-                int pcol = (x >= 24 && x <= 232) ? 0 : ((x >= 248 && x <= 456) ? 1 : -1);
-                if (pcol >= 0 && y >= 366 && y <= 702) {
-                  int prow = (y - 366) / 86;
-                  int r_off = (y - 366) % 86;
-                  if (prow >= 0 && prow < 4 && r_off <= 74) {
-                    sticky_ha::applyLightPreset(entities[dev], dev, prow * 2 + pcol);
+                for (int p = 0; p < 8; ++p) {
+                  const int pc = p % 2, pr = p / 2;
+                  const int px = land ? (414 + pc * 188) : ((pc == 0) ? 24 : 248);
+                  const int py = land ? (118 + pr * 72) : (366 + pr * 86);
+                  const int pw = land ? 178 : 208;
+                  const int ph = land ? 62 : 74;
+                  if (x >= px && x <= px + pw && y >= py && y <= py + ph) {
+                    sticky_ha::applyLightPreset(sticky_ha::devEntityBuf(dev), dev, p);
                     id(home_state_repaint)->execute();
                     return;
                   }
                 }
               } else if (dev == 4) {
-                // Dyson 2x2 modes starting y=304, stride 118, h=102
-                int mcol = (x >= 24 && x <= 232) ? 0 : ((x >= 248 && x <= 456) ? 1 : -1);
-                if (mcol >= 0 && y >= 304 && y <= 530) {
-                  int mrow = (y - 304) / 118;
-                  int r_off = (y - 304) % 118;
-                  if (mrow >= 0 && mrow < 2 && r_off <= 102) {
-                    int m = mrow * 2 + mcol;
+                for (int m = 0; m < 4; ++m) {
+                  const int mc = m % 2, mr = m / 2;
+                  const int mx = land ? (414 + mc * 188) : ((mc == 0) ? 24 : 248);
+                  const int my = land ? (96 + mr * 150) : (304 + mr * 118);
+                  const int mw = land ? 178 : 208;
+                  const int mh = land ? 132 : 102;
+                  if (x >= mx && x <= mx + mw && y >= my && y <= my + mh) {
                     if (m == 0) {
                       bool is_auto = (id(ha_fan_preset)->state == "auto");
-                      sticky_ha::callService("fan.set_preset_mode", {{"entity_id", "${dev_4_entity}"}, {"preset_mode", is_auto ? "manual" : "auto"}});
+                      sticky_ha::callService("fan.set_preset_mode", {{"entity_id", sticky_ha::devEntityBuf(4)}, {"preset_mode", is_auto ? "manual" : "auto"}});
                     } else if (m == 1) {
-                      sticky_ha::callService("switch.toggle", {{"entity_id", "switch.living_room_fan_night_mode"}});
+                      sticky_ha::callService("switch.toggle", {{"entity_id", "switch.dyson_9hr_tw_uja0900a_night_mode"}});
                     } else if (m == 2) {
                       bool is_osc = (id(ha_fan_osc)->state == "True" || id(ha_fan_osc)->state == "true");
-                      sticky_ha::callService("fan.oscillate", {{"entity_id", "${dev_4_entity}"}, {"oscillating", is_osc ? "false" : "true"}});
+                      sticky_ha::callService("fan.oscillate", {{"entity_id", sticky_ha::devEntityBuf(4)}, {"oscillating", is_osc ? "false" : "true"}});
                     } else {
                       int cur_t = isnan(id(ha_fan_timer)->state) ? 0 : static_cast<int>(roundf(id(ha_fan_timer)->state));
                       int nxt_t = (cur_t < 30) ? 60 : ((cur_t < 110) ? 120 : ((cur_t < 220) ? 240 : 0));
-                      sticky_ha::callService("number.set_value", {{"entity_id", "number.living_room_fan_sleep_timer"}, {"value", std::to_string(nxt_t)}});
+                      sticky_ha::callService("number.set_value", {{"entity_id", "number.dyson_9hr_tw_uja0900a_sleep_timer"}, {"value", std::to_string(nxt_t)}});
                     }
                     id(home_state_repaint)->execute();
                     return;
                   }
                 }
               } else if (dev == 5) {
-                // Speaker Layer 2 controls
-                if (y >= 170 && y <= 248) {
-                  if (x <= 162) sticky_ha::callService("media_player.media_previous_track", {{"entity_id", "${dev_5_entity}"}});
-                  else if (x <= 316) sticky_ha::callService("media_player.media_play_pause", {{"entity_id", "${dev_5_entity}"}});
-                  else sticky_ha::callService("media_player.media_next_track", {{"entity_id", "${dev_5_entity}"}});
+                const bool tr_hit = land ? (y >= 148 && y <= 224 && x <= 392) : (y >= 170 && y <= 248);
+                const bool mute_hit = land ? (y >= 226 && y <= 270 && x >= 272 && x <= 392) : (y >= 262 && y <= 304 && x >= 352);
+                const bool mi_hit = land ? (y >= 330 && y <= 404 && x <= 392) : (y >= 388 && y <= 464);
+                const bool cmd_hit = land ? (y >= 120 && y <= 396 && x >= 412) : (y >= 484 && y <= 702 && x >= 20 && x <= 460);
+                const int sp1 = land ? 140 : 162;
+                const int sp2 = land ? 266 : 316;
+                if (tr_hit) {
+                  if (x <= sp1) sticky_ha::callService("media_player.media_previous_track", {{"entity_id", sticky_ha::devEntityBuf(5)}});
+                  else if (x <= sp2) sticky_ha::callService("media_player.media_play_pause", {{"entity_id", sticky_ha::devEntityBuf(5)}});
+                  else sticky_ha::callService("media_player.media_next_track", {{"entity_id", sticky_ha::devEntityBuf(5)}});
                   id(home_state_repaint)->execute();
                   return;
-                } else if (y >= 262 && y <= 304 && x >= 352) {
+                } else if (mute_hit) {
                   bool muted = (id(ha_spk_muted)->state == "True" || id(ha_spk_muted)->state == "true");
-                  sticky_ha::callService("media_player.volume_mute", {{"entity_id", "${dev_5_entity}"}, {"is_volume_muted", muted ? "false" : "true"}});
+                  sticky_ha::callService("media_player.volume_mute", {{"entity_id", sticky_ha::devEntityBuf(5)}, {"is_volume_muted", muted ? "false" : "true"}});
                   id(home_state_repaint)->execute();
                   return;
-                } else if (y >= 388 && y <= 464) {
-                  if (x <= 162) sticky_ha::callService("button.press", {{"entity_id", "button.living_room_speaker_play_music"}});
-                  else if (x <= 316) sticky_ha::callService("button.press", {{"entity_id", "button.living_room_speaker_stop_alarm"}});
-                  else sticky_ha::callService("button.press", {{"entity_id", "button.living_room_speaker_wake_up"}});
+                } else if (mi_hit) {
+                  if (x <= sp1) sticky_ha::callService("button.press", {{"entity_id", "button.xiaomi_l09a_f6b7_play_music"}});
+                  else if (x <= sp2) sticky_ha::callService("button.press", {{"entity_id", "button.xiaomi_l09a_f6b7_stop_alarm"}});
+                  else sticky_ha::callService("button.press", {{"entity_id", "button.xiaomi_l09a_f6b7_wake_up"}});
                   id(home_state_repaint)->execute();
                   return;
-                } else if (y >= 484 && y <= 702 && x >= 20 && x <= 460) {
-                  int drow = (y - 486) / 74;
-                  const char* cmds[3] = {"${spk_cmd_0_text}", "${spk_cmd_1_text}", "${spk_cmd_2_text}"};
+                } else if (cmd_hit) {
+                  const int cy0 = land ? 122 : 486;
+                  const int cstride = land ? 94 : 74;
+                  const int drow = (y - cy0) / cstride;
                   if (drow >= 0 && drow < 3) {
-                    sticky_ha::callService("text.set_value", {{"entity_id", "text.living_room_speaker_execute_text_directive"}, {"value", cmds[drow]}});
+                    sticky_ha::callService("text.set_value", {{"entity_id", "text.xiaomi_l09a_f6b7_execute_text_directive"}, {"value", sticky_ha::spkCmdBuf(drow)}});
                     id(play_beep)->execute(1900, 40, 0.35f);
                     return;
                   }
                 }
               }
             } else if (id(page_index) == 2) {
-              if (x >= 24 && x <= 456 && y >= 530 && y <= 586) {
+              const bool stay_hit = land ? (x >= 434 && x <= 784 && y >= 58 && y <= 148)
+                                         : (x >= 16 && x <= 464 && y >= 528 && y <= 604);
+              const bool ap_hit = land ? (x >= 434 && x <= 784 && y >= 158 && y <= 248)
+                                       : (x >= 16 && x <= 464 && y >= 612 && y <= 688);
+              if (stay_hit) {
                 id(stay_awake_local) = !id(stay_awake_local);
                 id(stay_awake).publish_state(id(stay_awake_local));
-              } else if (x >= 24 && x <= 456 && y >= 604 && y <= 660) {
+              } else if (ap_hit) {
                 bool ap_up = (captive_portal::global_captive_portal != nullptr &&
                               captive_portal::global_captive_portal->is_active());
                 if (ap_up) {
                   id(reconnect_wifi_reboot)->execute();
                 } else {
-                  id(force_ap_mode)->execute();
+                  id(ap_confirm_open) = true;
                 }
-                return;
               }
             }
           } else if (!id(menu_open) && (dx > 80 || dx < -80) && (abs(dx) >= abs(dy))) {
@@ -1259,6 +1431,20 @@ touchscreen:
       - component.update: epaper_display
 
 script:
+  - id: apply_rot_idx
+    parameters:
+      rot: int
+    mode: single
+    then:
+      - lambda: |-
+          const int r = rot & 3;
+          // Panel base transform is MIRROR_X; 90=0° Upright, 0=90° CW Landscape, 270=180°, 180=270° CW
+          esphome::display::DisplayRotation dr = esphome::display::DISPLAY_ROTATION_90_DEGREES;
+          if (r == 1) dr = esphome::display::DISPLAY_ROTATION_0_DEGREES;
+          else if (r == 2) dr = esphome::display::DISPLAY_ROTATION_270_DEGREES;
+          else if (r == 3) dr = esphome::display::DISPLAY_ROTATION_180_DEGREES;
+          id(epaper_display).set_rotation(dr);
+
   - id: play_beep
     parameters:
       freq_hz: int
@@ -1270,7 +1456,7 @@ script:
           condition:
             lambda: |-
               auto now = id(rtc_time).now();
-              return !now.is_valid() || !sticky_board::isQuietHours(now.hour);
+              return id(buzzer_enabled) && (!id(quiet_enabled) || !now.is_valid() || !sticky_board::isQuietHours(now.hour));
           then:
             - output.ledc.set_frequency:
                 id: buzzer_pwm
@@ -1284,6 +1470,35 @@ script:
                 id: buzzer_pwm
                 frequency: 1000Hz
 
+  - id: coalesced_repaint
+    mode: restart
+    then:
+      - delay: 60ms
+      - component.update: epaper_display
+
+  - id: handle_nav_button
+    parameters:
+      dir: int
+    mode: queued
+    max_runs: 4
+    then:
+      - lambda: |-
+          id(last_activity_ms) = millis();
+          if (id(menu_open)) {
+            id(menu_sel) = (id(menu_sel) + (dir < 0 ? 3 : 1)) % 4;
+            id(coalesced_repaint)->execute();
+          } else if (dir < 0 && id(page_index) == 0 && id(va).is_running()) {
+            id(cancel_voice_capture)->execute();
+          } else if (id(page_index) == 0 && !id(va).is_running() && !id(va_reply).empty() &&
+                     ((dir < 0 && id(reply_scroll) > 0) || (dir > 0 && id(reply_scroll) < 12))) {
+            id(reply_scroll) = std::max(0, std::min(40, id(reply_scroll) + (dir < 0 ? -4 : 4)));
+            id(coalesced_repaint)->execute();
+          } else {
+            id(page_index) = (id(page_index) + (dir < 0 ? 2 : 1)) % 3;
+            id(subpage_dev) = -1;
+            id(coalesced_repaint)->execute();
+          }
+
   - id: wait_epd_idle
     mode: single
     then:
@@ -1294,6 +1509,21 @@ script:
           while (digitalRead(sticky_board::kPinEpdBusy) == HIGH && (millis() - t0) < 2400) {
             delay(15);
           }
+
+  - id: cancel_voice_capture
+    mode: single
+    then:
+      - lambda: |-
+          id(va_discard_reply) = true;
+          id(va_status) = sticky_i18n::trBundle().msg_va_cancelled;
+          id(last_activity_ms) = millis();
+      - voice_assistant.stop:
+      - script.execute:
+          id: play_beep
+          freq_hz: 800
+          dur_ms: 60
+          duty: 0.40
+      - component.update: epaper_display
 
   - id: toggle_voice_capture
     mode: single
@@ -1322,68 +1552,27 @@ script:
       btn: int
     mode: single
     then:
-      - lambda: 'id(last_activity_ms) = millis();'
+      - lambda: |-
+          id(last_activity_ms) = millis();
+          text_sensor::TextSensor* dev_sensors[6] = {id(ha_dev_0), id(ha_dev_1), id(ha_dev_2), id(ha_dev_3), id(ha_dev_4), id(ha_dev_5)};
+          const char* fallback_acts[6] = {"${dev_0_action}", "${dev_1_action}", "${dev_2_action}",
+                                          "${dev_3_action}", "${dev_4_action}", "${dev_5_action}"};
+          if (btn >= 0 && btn < 6) {
+            const bool cur_on = sticky_ha::resolveDevOn(btn, dev_sensors[btn]->state);
+            sticky_ha::setOptimisticToggle(btn, cur_on);
+            sticky_ha::toggleDevice(btn, fallback_acts[btn]);
+          }
       - script.execute:
           id: play_beep
-          freq_hz: 1000
-          dur_ms: 50
+          freq_hz: 1100
+          dur_ms: 35
           duty: 0.35
-      - delay: 50ms
-      - if:
-          condition:
-            lambda: 'return btn == 0;'
-          then:
-            - homeassistant.action:
-                action: ${dev_0_action}
-                data:
-                  entity_id: ${dev_0_entity}
-      - if:
-          condition:
-            lambda: 'return btn == 1;'
-          then:
-            - homeassistant.action:
-                action: ${dev_1_action}
-                data:
-                  entity_id: ${dev_1_entity}
-      - if:
-          condition:
-            lambda: 'return btn == 2;'
-          then:
-            - homeassistant.action:
-                action: ${dev_2_action}
-                data:
-                  entity_id: ${dev_2_entity}
-      - if:
-          condition:
-            lambda: 'return btn == 3;'
-          then:
-            - homeassistant.action:
-                action: ${dev_3_action}
-                data:
-                  entity_id: ${dev_3_entity}
-      - if:
-          condition:
-            lambda: 'return btn == 4;'
-          then:
-            - homeassistant.action:
-                action: ${dev_4_action}
-                data:
-                  entity_id: ${dev_4_entity}
-      - if:
-          condition:
-            lambda: 'return btn == 5;'
-          then:
-            - homeassistant.action:
-                action: ${dev_5_action}
-                data:
-                  entity_id: ${dev_5_entity}
-      - delay: 650ms
       - component.update: epaper_display
 
   - id: home_state_repaint
     mode: restart
     then:
-      - delay: 150ms
+      - delay: 50ms
       - if:
           condition:
             lambda: 'return id(page_index) == 1 && !id(menu_open) && id(switching_target) < 0;'
@@ -1419,7 +1608,7 @@ script:
   - id: ok_hold_watch
     mode: restart
     then:
-      - delay: 600ms
+      - delay: 800ms
       - if:
           condition:
             lambda: 'return id(button_ok).state;'
@@ -1430,26 +1619,32 @@ script:
                 freq_hz: 2000
                 dur_ms: 20
                 duty: 0.50
-            - delay: 2400ms
+            - delay: 2200ms
             - if:
                 condition:
                   lambda: 'return id(button_ok).state;'
                 then:
                   - lambda: 'id(ok_hold_stage) = 2;'
-                  - repeat:
-                      count: 3
+                  - if:
+                      condition:
+                        lambda: |-
+                          auto now = id(rtc_time).now();
+                          return id(buzzer_enabled) && (!id(quiet_enabled) || !now.is_valid() || !sticky_board::isQuietHours(now.hour));
                       then:
+                        - repeat:
+                            count: 3
+                            then:
+                              - output.ledc.set_frequency:
+                                  id: buzzer_pwm
+                                  frequency: 1800Hz
+                              - light.turn_on: { id: buzzer, brightness: 65% }
+                              - delay: 55ms
+                              - light.turn_off: buzzer
+                              - delay: 45ms
                         - output.ledc.set_frequency:
                             id: buzzer_pwm
-                            frequency: 1800Hz
-                        - light.turn_on: { id: buzzer, brightness: 65% }
-                        - delay: 55ms
-                        - light.turn_off: buzzer
-                        - delay: 45ms
-                  - output.ledc.set_frequency:
-                      id: buzzer_pwm
-                      frequency: 1000Hz
-                  - delay: 200ms
+                            frequency: 1000Hz
+                  - delay: 900ms
                   - if:
                       condition:
                         lambda: 'return id(button_ok).state;'
@@ -1515,10 +1710,15 @@ script:
                       if (idx == 2) target = ESP_PARTITION_SUBTYPE_APP_OTA_2;
                       const char *label = sticky_multiboot::slotDisplayName(target);
                       char msg[64];
+                      const auto intent = (idx == 4)
+                                            ? sticky_multiboot::BootIntent::OpenWebStudio
+                                            : sticky_multiboot::BootIntent::Normal;
                       if (!sticky_multiboot::isSlotBootable(target)) {
                         snprintf(msg, sizeof(msg), tr.msg_not_installed_fmt, label);
                         id(va_status) = msg;
                         id(switching_target) = -1;
+                      } else if (sticky_prefs::getFastSwitch()) {
+                        sticky_multiboot::switchToSlot(target, intent);
                       } else {
                         id(switching_target) = idx;
                         snprintf(msg, sizeof(msg), tr.msg_switching_fmt, label);
@@ -1534,7 +1734,10 @@ script:
                         - lambda: |-
                             esp_partition_subtype_t target = ESP_PARTITION_SUBTYPE_APP_OTA_0;
                             if (id(switching_target) == 2) target = ESP_PARTITION_SUBTYPE_APP_OTA_2;
-                            sticky_multiboot::switchToSlot(target, sticky_multiboot::BootIntent::Normal);
+                            const auto intent = (id(switching_target) == 4)
+                                                  ? sticky_multiboot::BootIntent::OpenWebStudio
+                                                  : sticky_multiboot::BootIntent::Normal;
+                            sticky_multiboot::switchToSlot(target, intent);
 
   - id: followup_repaint
     mode: restart
@@ -1548,15 +1751,74 @@ script:
   - id: timer_alarm
     mode: single
     then:
-      - repeat:
-          count: 3
+      - if:
+          condition:
+            lambda: 'return id(buzzer_enabled);'
           then:
-            - light.turn_on: { id: buzzer, brightness: 85% }
-            - delay: 160ms
-            - light.turn_off: buzzer
-            - delay: 120ms
+            - repeat:
+                count: 3
+                then:
+                  - light.turn_on: { id: buzzer, brightness: 85% }
+                  - delay: 160ms
+                  - light.turn_off: buzzer
+                  - delay: 120ms
 
 interval:
+  - interval: 1s
+    then:
+      - lambda: |-
+          // 1. Live recording elapsed seconds on Page 0 (updates every 2s to avoid e-ink thrash)
+          if (id(va).is_running() && id(page_index) == 0 && !id(menu_open) && id(switching_target) < 0 &&
+              id(va_rec_start_ms) > 0) {
+            const int sec = static_cast<int>((millis() - id(va_rec_start_ms)) / 1000UL);
+            if (sec >= 2 && (sec % 2 == 0) && sec != id(va_rec_last_sec)) {
+              id(va_rec_last_sec) = sec;
+              char sbuf[40];
+              snprintf(sbuf, sizeof(sbuf), sticky_i18n::trBundle().msg_va_listening_sec_fmt, sec);
+              id(va_status) = sbuf;
+              id(epaper_display).update();
+            }
+          }
+          // 2. Auto 4-way / 0-180 IMU orientation polling (2-sample debounce; flat desk never jitters)
+          if (id(rot_mode) <= 1 && !id(va).is_running() && id(switching_target) < 0) {
+            uint8_t reg = 0x28;
+            uint8_t raw[6] = {0};
+            if (id(i2c_sensor).write_readv(0x6A, &reg, 1, raw, 6) == esphome::i2c::ERROR_OK) {
+              const int16_t ax = static_cast<int16_t>(static_cast<uint16_t>(raw[0]) | (static_cast<uint16_t>(raw[1]) << 8));
+              const int16_t ay = static_cast<int16_t>(static_cast<uint16_t>(raw[2]) | (static_cast<uint16_t>(raw[3]) << 8));
+              int desired = -1;
+              if (std::abs(ay) >= 7500 && std::abs(ay) >= std::abs(ax)) {
+                // Hardware LSM6DS3TR-C mounts with -Y pointing up in standard 0-deg upright portrait.
+                desired = (ay < 0) ? 0 : 2;
+              } else if (id(rot_mode) == 0 && std::abs(ax) >= 7500 && std::abs(ax) > std::abs(ay)) {
+                desired = (ax >= 0) ? 1 : 3;
+              }
+              if (desired >= 0) {
+                if (desired != id(rot_idx)) {
+                  if (id(imu_flip_cand) == desired) {
+                    if (++id(imu_flip_hits) >= 2) {
+                      id(rot_idx) = desired;
+                      id(is_flip_180) = (desired == 2);
+                      sticky_prefs::setActiveRot(static_cast<uint8_t>(desired));
+                      sticky_prefs::setFlip180(desired == 2);
+                      id(apply_rot_idx)->execute(desired);
+                      id(imu_flip_hits) = 0;
+                      id(imu_flip_cand) = -1;
+                      id(last_activity_ms) = millis();
+                      id(epaper_display).update();
+                    }
+                  } else {
+                    id(imu_flip_cand) = desired;
+                    id(imu_flip_hits) = 1;
+                  }
+                } else {
+                  id(imu_flip_cand) = -1;
+                  id(imu_flip_hits) = 0;
+                }
+              }
+            }
+          }
+
   - interval: 5s
     then:
       - lambda: |-
@@ -1585,7 +1847,7 @@ interval:
           float cur_bat = id(battery_level).state;
           bool usb_docked = id(usb_power).state;
           bool low_bat = !isnan(cur_bat) && cur_bat < static_cast<float>(sticky_board::kLowBatteryPct) && !usb_docked;
-          uint32_t idle_timeout = low_bat ? 30000 : ((id(page_index) > 0) ? 120000 : 60000);
+          uint32_t idle_timeout = sticky_prefs::ota1IdleTimeoutMs(id(page_index) > 0, low_bat);
           bool wifi_ok = id(wifi_client).is_connected();
           bool ap_active = (captive_portal::global_captive_portal != nullptr &&
                             captive_portal::global_captive_portal->is_active());
@@ -1604,7 +1866,7 @@ interval:
             while (digitalRead(sticky_board::kPinEpdBusy) == HIGH && (millis() - t0) < 2400) {
               delay(15);
             }
-            sticky_multiboot::switchToSlot(ESP_PARTITION_SUBTYPE_APP_OTA_0, sticky_multiboot::BootIntent::Normal);
+            sticky_multiboot::switchToSlot(ESP_PARTITION_SUBTYPE_APP_OTA_0, sticky_multiboot::BootIntent::IdleReturnSleep);
           }
 
 display:
@@ -1618,14 +1880,61 @@ display:
     lambda: |-
       const auto& tr = sticky_i18n::trBundle();
       const bool is_en = sticky_i18n::isEn();
-      it.fill(COLOR_ON);
-      // Seamless sleep / transition overlay (98 = Style-2 Calendar, 99 = Custom Flash Image)
+      const int r = id(rot_idx);
+      const bool land = (r & 1) != 0;
+      const int cw = land ? 800 : 480;
+      const int ch = land ? 480 : 800;
+      const auto& sg = sticky_ha::sliderGeomFor(land);
+      const auto cG0 = sticky_ha::g0Color();
+      const auto cG1 = sticky_ha::g1Color();
+      const auto cG2 = sticky_ha::g2Color();
+      const auto cG3 = sticky_ha::g3Color();
+
+      // Dual-Mode Partition: Mode A (Voice / Home / Modals = 1-bit + ordered dither, zero-flash)
+      // Mode B (Page 2 Device Status / Sleep Calendar & Image = Pure 4G Full Refresh)
+      const bool modal_now = id(menu_open) || id(ap_confirm_open) || (id(switching_target) >= 0);
+      const bool cur_page_mode_b = (id(page_index) == 2);
+      const bool draw_mode_b = (id(switching_target) == 98 || id(switching_target) == 99 || (!modal_now && cur_page_mode_b));
+      const bool prev_valid = (id(last_disp_page) >= 0);
+      const bool left_mode_b = (!modal_now && !cur_page_mode_b && id(last_disp_page) == 2);
+      const bool rot_changed = prev_valid && (id(last_disp_rot) != r);
+      const bool menu_closed_back_to_b = (!modal_now && id(was_modal_open) && cur_page_mode_b);
+      const bool scrub_due = (!modal_now && !id(va).is_running() && (id(partial_draw_cnt) >= 15 || id(scrub_requested)));
+
+      const bool need_full =
+          (id(switching_target) == 98 || id(switching_target) == 99) ||
+          (draw_mode_b && (!prev_valid || id(last_disp_page) != 2 || rot_changed || menu_closed_back_to_b)) ||
+          (!modal_now && !id(va).is_running() && (!prev_valid || left_mode_b || rot_changed || scrub_due));
+
+      if (need_full) {
+        id(epaper_display).request_full_update();
+        id(partial_draw_cnt) = 0;
+      } else {
+        id(partial_draw_cnt) += 1;
+        id(last_partial_ms) = millis();
+      }
+      id(scrub_requested) = false;
+      if (!modal_now) {
+        id(last_disp_page) = id(page_index);
+      } else if (!prev_valid) {
+        id(last_disp_page) = id(page_index);
+      }
+      id(last_disp_subdev) = id(subpage_dev);
+      id(last_disp_rot) = r;
+      id(was_modal_open) = (id(menu_open) || id(ap_confirm_open));
+
+      it.fill(cG0);
+      // Seamless sleep / transition overlay (98 = Style-2 4G Calendar, 99 = Custom Flash Image)
       if (id(switching_target) == 98 ||
           (id(switching_target) == 99 && sticky_sleep_image::hasValidFlashImage())) {
         uint8_t* sleepBuf = static_cast<uint8_t*>(
             heap_caps_malloc(sticky_sleep_image::kFrameBytes, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
-        if (!sleepBuf) {
-          sleepBuf = static_cast<uint8_t*>(malloc(sticky_sleep_image::kFrameBytes));
+        if (!sleepBuf) sleepBuf = static_cast<uint8_t*>(malloc(sticky_sleep_image::kFrameBytes));
+        uint8_t* lsbBuf = nullptr;
+        if (id(switching_target) == 98) {
+          lsbBuf = static_cast<uint8_t*>(
+              heap_caps_malloc(sticky_sleep_image::kFrameBytes, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
+          if (!lsbBuf) lsbBuf = static_cast<uint8_t*>(malloc(sticky_sleep_image::kFrameBytes));
         }
         if (sleepBuf) {
           bool okImg = false;
@@ -1635,312 +1944,495 @@ display:
             time_t nowEp = espt.is_valid() ? espt.timestamp : ::time(nullptr);
             sticky_time::ensureTimeZoneApplied("${timezone}");
             localtime_r(&nowEp, &loc);
-            sticky_sleep_calendar::renderStyle2Calendar(sleepBuf, &loc);
+            sticky_sleep_calendar::CalendarFooterTelemetry calTelem{};
+            calTelem.tempC = id(temp_sensor).state;
+            calTelem.humPct = id(hum_sensor).state;
+            if (!isnan(id(battery_level).state)) calTelem.batPct = static_cast<int>(roundf(id(battery_level).state));
+            calTelem.charging = (!isnan(id(battery_current).state) && id(battery_current).state >= -5.0f);
+            sticky_sleep_calendar::renderStyle2CalendarGray4(sleepBuf, lsbBuf, &loc, &calTelem);
             okImg = true;
           } else {
             okImg = sticky_sleep_image::loadFromFlash(sleepBuf, sticky_sleep_image::kFrameBytes);
           }
           if (okImg) {
-            constexpr int kPanelStride = 100;  // 800 / 8
-            for (int py = 0; py < 800; ++py) {
-              const int byteX = py >> 3;
-              const uint8_t mask = static_cast<uint8_t>(0x80u >> (py & 7));
-              for (int px = 0; px < 480; ++px) {
-                const int phyY = 479 - px;
-                if ((sleepBuf[phyY * kPanelStride + byteX] & mask) == 0) {
-                  it.draw_pixel_at(px, py, COLOR_OFF);
+            constexpr int kPanelStride = 100;
+            for (int py = 0; py < ch; ++py) {
+              for (int px = 0; px < cw; ++px) {
+                int phyX = px, phyY = py;
+                if (r == 0) { phyX = py; phyY = 479 - px; }
+                else if (r == 1) { phyX = 799 - px; phyY = 479 - py; }
+                else if (r == 2) { phyX = 799 - py; phyY = px; }
+                const int bIdx = phyY * kPanelStride + (phyX >> 3);
+                const uint8_t bMask = static_cast<uint8_t>(0x80u >> (phyX & 7));
+                const uint8_t msbBit = (sleepBuf[bIdx] & bMask) ? 2u : 0u;
+                if (lsbBuf) {
+                  const uint8_t lsbBit = (lsbBuf[bIdx] & bMask) ? 1u : 0u;
+                  const uint8_t g4 = msbBit | lsbBit;
+                  if (g4 == 0u) it.draw_pixel_at(px, py, cG3);
+                  else if (g4 == 1u) it.draw_pixel_at(px, py, cG2);
+                  else if (g4 == 2u) it.draw_pixel_at(px, py, cG1);
+                } else if (msbBit == 0u) {
+                  it.draw_pixel_at(px, py, cG3);
                 }
               }
             }
+            if (lsbBuf) free(lsbBuf);
             free(sleepBuf);
             return;
           }
+          if (lsbBuf) free(lsbBuf);
           free(sleepBuf);
         }
       }
       if (id(switching_target) >= 0) {
-        it.rectangle(30, 310, 420, 160, COLOR_OFF);
-        it.rectangle(32, 312, 416, 156, COLOR_OFF);
-        it.printf(240, 355, id(font_medium), COLOR_OFF, TextAlign::TOP_CENTER, "%s", id(transition_msg).c_str());
+        const int tbx = (cw - 420) / 2, tby = (ch - 160) / 2;
+        sticky_ha::fillRRect(it, tbx - 6, tby - 6, 432, 172, 16, cG0);
+        sticky_ha::fillRRect(it, tbx + 4, tby + 4, 420, 160, 14, cG1);
+        sticky_ha::fillRRect(it, tbx, tby, 420, 160, 14, cG0);
+        sticky_ha::drawRRectThick(it, tbx, tby, 420, 160, 14, 2, cG3);
+        it.printf(cw / 2, tby + 45, id(font_medium), cG3, TextAlign::TOP_CENTER, "%s", id(transition_msg).c_str());
         if (id(switching_target) == 99) {
-          it.printf(240, 405, id(font_small), COLOR_OFF, TextAlign::TOP_CENTER, "%s", tr.msg_release_wake_ok);
+          it.printf(cw / 2, tby + 95, id(font_small), cG2, TextAlign::TOP_CENTER, "%s", tr.msg_release_wake_ok);
         } else {
-          it.printf(240, 405, id(font_small), COLOR_OFF, TextAlign::TOP_CENTER, "%s", tr.msg_wait_2_4s);
+          it.printf(cw / 2, tby + 95, id(font_small), cG2, TextAlign::TOP_CENTER, "%s", tr.msg_wait_2_4s);
         }
         return;
       }
 
-      // Focus-mode full-screen content (no persistent top status bar or bottom nav bar)
       auto now = id(rtc_time).now();
 
-      // Page indicator dots (subtle, bottom-right)
-      for (int p = 0; p < 3; p++) {
-        int cx = 420 + p * 16;
-        if (p == id(page_index)) {
-          it.filled_circle(cx, 12, 4, COLOR_OFF);
-        } else {
-          it.circle(cx, 12, 3, COLOR_OFF);
+      // Unified single-row top-right page dots + >=16px gap + ••• trigger (only when not on subpage)
+      if (!(id(page_index) == 1 && id(subpage_dev) >= 0)) {
+        const int dotsY = 24;
+        for (int p = 0; p < 3; ++p) {
+          const int dx = (cw - 70) - (2 - p) * 14;
+          if (p == id(page_index)) it.filled_circle(dx, dotsY, 4, cG3);
+          else if (draw_mode_b) it.filled_circle(dx, dotsY, 3, cG1);
+          else it.circle(dx, dotsY, 3, cG3);
         }
+        it.filled_circle(cw - 42, dotsY, 3, cG3);
+        it.filled_circle(cw - 32, dotsY, 3, cG3);
+        it.filled_circle(cw - 22, dotsY, 3, cG3);
       }
 
-      // Subtle ••• trigger icon at top-right corner
-      it.filled_circle(426, 36, 3, COLOR_OFF);
-      it.filled_circle(440, 36, 3, COLOR_OFF);
-      it.filled_circle(454, 36, 3, COLOR_OFF);
-
-      // ===== PAGE 0: Voice Conversation =====
-      if (id(page_index) == 0) {
-        if (now.is_valid()) {
-          it.strftime(24, 20, id(font_xl), COLOR_OFF, "%H:%M", now);
-          it.strftime(24, 92, id(font_small), COLOR_OFF, "%Y-%m-%d", now);
-        } else {
-          it.printf(24, 24, id(font_large), COLOR_OFF, "%s", tr.title_voice);
+      auto draw_wrapped = [&](const std::string &txt, int start_x, int start_y, int max_w, int max_y, int skip_lines) -> int {
+        int y = start_y;
+        int line_idx = 0;
+        std::string cur;
+        size_t i = 0;
+        while (i < txt.size() && y <= max_y) {
+          if (txt[i] == '\n') {
+            if (line_idx >= skip_lines) {
+              it.printf(start_x, y, id(font_medium), cG3, "%s", cur.c_str());
+              y += 32;
+            }
+            line_idx++;
+            cur.clear();
+            i++;
+            continue;
+          }
+          size_t clen = 1;
+          unsigned char c = static_cast<unsigned char>(txt[i]);
+          if ((c & 0xE0) == 0xC0) clen = 2;
+          else if ((c & 0xF0) == 0xE0) clen = 3;
+          else if ((c & 0xF8) == 0xF0) clen = 4;
+          if (i + clen > txt.size()) clen = txt.size() - i;
+          std::string ch = txt.substr(i, clen);
+          std::string cand = cur + ch;
+          int x1 = 0, y1 = 0, tw = 0, th = 0;
+          it.get_text_bounds(0, 0, cand.c_str(), id(font_medium), TextAlign::TOP_LEFT, &x1, &y1, &tw, &th);
+          if (tw > max_w && !cur.empty()) {
+            if (line_idx >= skip_lines) {
+              it.printf(start_x, y, id(font_medium), cG3, "%s", cur.c_str());
+              y += 32;
+            }
+            line_idx++;
+            cur = ch;
+          } else {
+            cur = cand;
+          }
+          i += clen;
         }
-        it.line(24, 124, 456, 124, COLOR_OFF);
+        if (!cur.empty() && y <= max_y && line_idx >= skip_lines) {
+          it.printf(start_x, y, id(font_medium), cG3, "%s", cur.c_str());
+          y += 32;
+        }
+        return y;
+      };
 
-        // Status banner
-        it.printf(24, 138, id(font_small), COLOR_OFF, "%s", id(va_status).c_str());
+      const int navX = 16;
+      const int navY = land ? 438 : 746;
+      const int navW = cw - navX * 2;
+      const int navH = land ? 40 : 48;
 
-        // Active timers preview if any
-        int content_y = 176;
-        if (!id(timers_state).empty() && now.is_valid()) {
-          auto ts = now.timestamp;
-          std::string line;
-          for (char ch : id(timers_state) + std::string("\n")) {
-            if (ch != '\n') { line += ch; continue; }
-            if (!line.empty()) {
-              size_t p0 = line.find('|');
-              size_t p1 = (p0 == std::string::npos) ? std::string::npos : line.find('|', p0 + 1);
-              if (p1 != std::string::npos) {
-                std::string tname = line.substr(p0 + 1, p1 - p0 - 1);
-                long left = atol(line.substr(p1 + 1).c_str()) - (long) ts;
-                if (left > 0) {
-                  it.printf(24, content_y, id(font_small), COLOR_OFF, tr.lbl_timer_running_fmt, tname.c_str(), left / 60, left % 60);
-                  content_y += 28;
+      // ===== PAGE 0: Voice Conversation (Mode A: pure 1-bit + ordered dither, zero-flash) =====
+      if (id(page_index) == 0) {
+        std::string pill_txt = id(va_status);
+        if (pill_txt == tr.msg_va_standby || pill_txt.find("待機中") == 0) {
+          pill_txt = is_en ? "Standby" : "待機中";
+        } else if (pill_txt.find("Listening") == 0) {
+          pill_txt = "Listening...";
+        } else if (pill_txt.find("聆聽中") == 0) {
+          pill_txt = "聆聽中...";
+        }
+        if (land) {
+          if (now.is_valid()) {
+            it.strftime(18, 10, id(font_xl), cG3, "%H:%M", now);
+            it.strftime(18, 80, id(font_small), cG3, "%Y-%m-%d", now);
+          } else {
+            it.printf(18, 16, id(font_large), cG3, "%s", tr.title_voice);
+          }
+          sticky_ha::fillRRectDither1Bit(it, 16, 114, 252, 38, 10, 12);
+          sticky_ha::drawRRectThick(it, 16, 114, 252, 38, 10, 1, cG3);
+          const std::string pclip = sticky_ha::clipLabel(it, pill_txt, id(font_small), 228);
+          it.start_clipping(22, 114, 262, 152);
+          it.printf(142, 123, id(font_small), cG3, TextAlign::TOP_CENTER, "%s", pclip.c_str());
+          it.end_clipping();
+
+          int ty = 164;
+          if (!id(timers_state).empty() && now.is_valid()) {
+            auto ts = now.timestamp;
+            std::string line;
+            for (char ch_t : id(timers_state) + std::string("\n")) {
+              if (ch_t != '\n') { line += ch_t; continue; }
+              if (!line.empty() && ty <= 240) {
+                size_t p0 = line.find('|');
+                size_t p1 = (p0 == std::string::npos) ? std::string::npos : line.find('|', p0 + 1);
+                if (p1 != std::string::npos) {
+                  std::string tname = line.substr(p0 + 1, p1 - p0 - 1);
+                  long left = atol(line.substr(p1 + 1).c_str()) - (long) ts;
+                  if (left > 0) {
+                    char tbuf[48];
+                    snprintf(tbuf, sizeof(tbuf), tr.lbl_timer_running_fmt, tname.c_str(), left / 60, left % 60);
+                    const std::string tc = sticky_ha::clipLabel(it, tbuf, id(font_small), 244);
+                    it.printf(18, ty, id(font_small), cG3, "%s", tc.c_str());
+                    ty += 24;
+                  }
                 }
               }
+              line.clear();
             }
-            line.clear();
           }
-        }
 
-        // UTF-8 safe wrapping helper
-        auto draw_wrapped = [&](const std::string &txt, int start_x, int start_y, int max_w, int max_y, int skip_lines) -> int {
-          int y = start_y;
-          int line_idx = 0;
-          std::string cur;
-          size_t i = 0;
-          while (i < txt.size() && y <= max_y) {
-            if (txt[i] == '\n') {
-              if (line_idx >= skip_lines) {
-                it.printf(start_x, y, id(font_medium), COLOR_OFF, "%s", cur.c_str());
-                y += 32;
-              }
-              line_idx++;
-              cur.clear();
-              i++;
-              continue;
+          sticky_ha::fillRRectDither1Bit(it, 16, 262, 252, 48, 10, 12);
+          sticky_ha::drawRRectThick(it, 16, 262, 252, 48, 10, 1, cG3);
+          it.printf(28, 276, id(font_small), cG3, "%s", is_en ? "Text-Only" : "僅文字回覆");
+          sticky_ha::drawToggleSwitch(it, 204, 273, 52, 26, id(text_only_reply));
+
+          if (id(va).is_running()) {
+            sticky_ha::fillRRectDither1Bit(it, 16, 322, 102, 92, 12, 12);
+            sticky_ha::drawRRectThick(it, 16, 322, 102, 92, 12, 1, cG3);
+            sticky_ha::fillRRect(it, 124, 322, 144, 92, 12, cG3);
+            it.printf(67, 356, id(font_small), cG3, TextAlign::TOP_CENTER, "%s", tr.btn_cancel_voice);
+            it.printf(196, 356, id(font_small), cG0, TextAlign::TOP_CENTER, "%s", is_en ? "■ Send" : "■ 送出");
+          } else {
+            sticky_ha::fillRRect(it, 16, 322, 252, 92, 12, cG3);
+            sticky_ha::drawBitmap16(it, sticky_ui_theme::kIconMic16, 46, 360, cG0);
+            it.printf(154, 356, id(font_medium), cG0, TextAlign::TOP_CENTER, "%s", is_en ? "Voice Chat" : "開始語音對話");
+          }
+
+          it.line(282, 48, 282, 424, cG3);
+          it.printf(298, 12, id(font_large), cG3, "%s", tr.title_voice);
+          it.line(298, 48, 784, 48, cG3);
+
+          int cy = 60;
+          if (!id(va_query).empty()) {
+            const int qMaxH = 128;
+            int qEnd = draw_wrapped(id(va_query), 312, cy + 8, 458, cy + qMaxH, 0);
+            sticky_ha::fillRRectDither1Bit(it, 298, cy, 486, std::max(44, qEnd - cy + 4), 10, 12);
+            sticky_ha::drawRRectThick(it, 298, cy, 486, std::max(44, qEnd - cy + 4), 10, 1, cG3);
+            draw_wrapped(id(va_query), 312, cy + 8, 458, cy + qMaxH, 0);
+            cy = std::max(cy + 48, qEnd + 12);
+          }
+          if (!id(va_reply).empty()) {
+            draw_wrapped(id(va_reply), 300, cy + 4, 482, 418, id(reply_scroll));
+          } else if (id(va_query).empty()) {
+            it.printf(300, 62, id(font_small), cG3, "%s", is_en ? "Try asking:" : "試著點擊範例或按下方按鈕開始對話：");
+            const char* ex[3] = {
+                is_en ? "What is the weather tomorrow?" : "「請問明天會下雨嗎？」",
+                is_en ? "Turn on the living room light" : "「幫我打開客廳檯燈」",
+                is_en ? "Set a 10 minute timer" : "「設定 10 分鐘計時器」",
+            };
+            for (int e = 0; e < 3; ++e) {
+              const int ey = 96 + e * 62;
+              sticky_ha::fillRRectDither1Bit(it, 298, ey, 486, 52, 10, 12);
+              sticky_ha::drawRRectThick(it, 298, ey, 486, 52, 10, 1, cG3);
+              it.printf(316, ey + 15, id(font_medium), cG3, "%s", ex[e]);
             }
-            size_t clen = 1;
-            unsigned char c = static_cast<unsigned char>(txt[i]);
-            if ((c & 0xE0) == 0xC0) clen = 2;
-            else if ((c & 0xF0) == 0xE0) clen = 3;
-            else if ((c & 0xF8) == 0xF0) clen = 4;
-            if (i + clen > txt.size()) clen = txt.size() - i;
-            std::string ch = txt.substr(i, clen);
-            std::string cand = cur + ch;
-            int x1 = 0, y1 = 0, tw = 0, th = 0;
-            it.get_text_bounds(0, 0, cand.c_str(), id(font_medium), TextAlign::TOP_LEFT, &x1, &y1, &tw, &th);
-            if (tw > max_w && !cur.empty()) {
-              if (line_idx >= skip_lines) {
-                it.printf(start_x, y, id(font_medium), COLOR_OFF, "%s", cur.c_str());
-                y += 32;
-              }
-              line_idx++;
-              cur = ch;
-            } else {
-              cur = cand;
-            }
-            i += clen;
           }
-          if (!cur.empty() && y <= max_y && line_idx >= skip_lines) {
-            it.printf(start_x, y, id(font_medium), COLOR_OFF, "%s", cur.c_str());
-            y += 32;
-          }
-          return y;
-        };
-
-        if (!id(va_query).empty()) {
-          it.printf(24, content_y, id(font_small), COLOR_OFF, "%s", tr.lbl_ask_prefix);
-          content_y = draw_wrapped(id(va_query), 56, content_y - 2, 400, 320, 0) + 12;
-          it.line(24, content_y - 4, 456, content_y - 4, COLOR_OFF);
-        }
-        if (!id(va_reply).empty()) {
-          draw_wrapped(id(va_reply), 24, content_y + 4, 432, 628, id(reply_scroll));
-        } else if (id(va_query).empty()) {
-          it.printf(240, 340, id(font_medium), COLOR_OFF, TextAlign::TOP_CENTER, "%s", tr.msg_prompt_ok_voice);
-          it.printf(240, 382, id(font_small), COLOR_OFF, TextAlign::TOP_CENTER, "%s", tr.msg_prompt_menu);
-        }
-
-        // Text-Only Reply toggle pill above bottom voice button (y=646..700)
-        if (id(text_only_reply)) {
-          it.filled_rectangle(24, 646, 432, 54, COLOR_OFF);
-          it.printf(240, 660, id(font_small), COLOR_ON, TextAlign::TOP_CENTER, "%s", tr.btn_text_only_on);
+          it.line(navX, 434, cw - navX, 434, cG3);
+          it.line(cw / 2, navY + 6, cw / 2, navY + navH - 6, cG3);
+          it.printf(navX + navW / 4, navY + 10, id(font_small), cG3, TextAlign::TOP_CENTER, "%s", is_en ? "← Device Status" : "← 設備狀態");
+          it.printf(cw - navX - navW / 4, navY + 10, id(font_small), cG3, TextAlign::TOP_CENTER, "%s", is_en ? "Home Control →" : "家電控制 →");
         } else {
-          it.rectangle(24, 646, 432, 54, COLOR_OFF);
-          it.printf(240, 660, id(font_small), COLOR_OFF, TextAlign::TOP_CENTER, "%s", tr.btn_text_only_off);
+          // Portrait Voice Chat (Mode A)
+          if (now.is_valid()) {
+            it.strftime(20, 14, id(font_xl), cG3, "%H:%M", now);
+            it.strftime(20, 84, id(font_small), cG3, "%Y-%m-%d", now);
+          } else {
+            it.printf(20, 18, id(font_large), cG3, "%s", tr.title_voice);
+          }
+          it.line(20, 114, 460, 114, cG3);
+
+          sticky_ha::fillRRectDither1Bit(it, 20, 124, 440, 40, 10, 12);
+          sticky_ha::drawRRectThick(it, 20, 124, 440, 40, 10, 1, cG3);
+          const std::string pclip = sticky_ha::clipLabel(it, pill_txt, id(font_small), 416);
+          it.start_clipping(26, 124, 454, 164);
+          it.printf(240, 134, id(font_small), cG3, TextAlign::TOP_CENTER, "%s", pclip.c_str());
+          it.end_clipping();
+
+          int content_y = 178;
+          if (!id(timers_state).empty() && now.is_valid()) {
+            auto ts = now.timestamp;
+            std::string line;
+            for (char ch_t : id(timers_state) + std::string("\n")) {
+              if (ch_t != '\n') { line += ch_t; continue; }
+              if (!line.empty()) {
+                size_t p0 = line.find('|');
+                size_t p1 = (p0 == std::string::npos) ? std::string::npos : line.find('|', p0 + 1);
+                if (p1 != std::string::npos) {
+                  std::string tname = line.substr(p0 + 1, p1 - p0 - 1);
+                  long left = atol(line.substr(p1 + 1).c_str()) - (long) ts;
+                  if (left > 0) {
+                    it.printf(20, content_y, id(font_small), cG3, tr.lbl_timer_running_fmt, tname.c_str(), left / 60, left % 60);
+                    content_y += 26;
+                  }
+                }
+              }
+              line.clear();
+            }
+          }
+
+          if (!id(va_query).empty()) {
+            int qEnd = draw_wrapped(id(va_query), 34, content_y + 8, 412, content_y + 132, 0);
+            sticky_ha::fillRRectDither1Bit(it, 20, content_y, 440, std::max(44, qEnd - content_y + 4), 10, 12);
+            sticky_ha::drawRRectThick(it, 20, content_y, 440, std::max(44, qEnd - content_y + 4), 10, 1, cG3);
+            draw_wrapped(id(va_query), 34, content_y + 8, 412, content_y + 132, 0);
+            content_y = std::max(content_y + 52, qEnd + 14);
+          }
+          if (!id(va_reply).empty()) {
+            draw_wrapped(id(va_reply), 22, content_y + 4, 436, 588, id(reply_scroll));
+          } else if (id(va_query).empty()) {
+            it.printf(20, 184, id(font_small), cG3, "%s", is_en ? "Try asking:" : "試著點擊範例或按下方按鈕開始對話：");
+            const char* ex[3] = {
+                is_en ? "What is the weather tomorrow?" : "「請問明天會下雨嗎？」",
+                is_en ? "Turn on the living room light" : "「幫我打開客廳檯燈」",
+                is_en ? "Set a 10 minute timer" : "「設定 10 分鐘計時器」",
+            };
+            for (int e = 0; e < 3; ++e) {
+              const int ey = 216 + e * 68;
+              sticky_ha::fillRRectDither1Bit(it, 24, ey, 432, 56, 12, 12);
+              sticky_ha::drawRRectThick(it, 24, ey, 432, 56, 12, 1, cG3);
+              it.printf(240, ey + 16, id(font_medium), cG3, TextAlign::TOP_CENTER, "%s", ex[e]);
+            }
+          }
+
+          sticky_ha::fillRRectDither1Bit(it, 20, 602, 440, 48, 12, 12);
+          sticky_ha::drawRRectThick(it, 20, 602, 440, 48, 12, 1, cG3);
+          it.printf(36, 616, id(font_small), cG3, "%s", is_en ? "Text-Only Reply (Mute TTS)" : "僅文字回覆 (關閉語音朗讀)");
+          sticky_ha::drawToggleSwitch(it, 392, 613, 54, 26, id(text_only_reply));
+
+          if (id(va).is_running()) {
+            sticky_ha::fillRRectDither1Bit(it, 20, 660, 162, 72, 12, 12);
+            sticky_ha::drawRRectThick(it, 20, 660, 162, 72, 12, 1, cG3);
+            sticky_ha::fillRRect(it, 190, 660, 270, 72, 12, cG3);
+            it.printf(101, 683, id(font_medium), cG3, TextAlign::TOP_CENTER, "%s", tr.btn_cancel_voice);
+            it.printf(325, 683, id(font_medium), cG0, TextAlign::TOP_CENTER, "%s", tr.btn_stop_submit_voice);
+          } else {
+            sticky_ha::fillRRect(it, 20, 660, 440, 72, 12, cG3);
+            sticky_ha::drawBitmap16(it, sticky_ui_theme::kIconMic16, 126, 688, cG0);
+            it.printf(254, 683, id(font_medium), cG0, TextAlign::TOP_CENTER, "%s", tr.btn_start_voice);
+          }
+
+          // Unified Portrait Bottom Nav Bar on Voice Page
+          it.line(navX, navY - 2, cw - navX, navY - 2, cG3);
+          it.line(cw / 2, navY + 6, cw / 2, navY + navH - 6, cG3);
+          it.printf(navX + navW / 4, navY + 14, id(font_small), cG3, TextAlign::TOP_CENTER, "%s",
+                    is_en ? "← Device Status" : "← 設備狀態");
+          it.printf(cw - navX - navW / 4, navY + 14, id(font_small), cG3, TextAlign::TOP_CENTER, "%s",
+                    is_en ? "Home Control →" : "家電控制 →");
         }
 
-        // Tap-to-start / tap-again-to-submit voice button at bottom (y=712..774)
-        if (id(va).is_running()) {
-          it.filled_rectangle(24, 712, 432, 62, COLOR_OFF);
-          it.printf(240, 730, id(font_medium), COLOR_ON, TextAlign::TOP_CENTER, "%s", tr.btn_stop_submit_voice);
-        } else {
-          it.rectangle(24, 712, 432, 62, COLOR_OFF);
-          it.printf(240, 730, id(font_medium), COLOR_OFF, TextAlign::TOP_CENTER, "%s", tr.btn_start_voice);
-        }
-
-      // ===== PAGE 1: Home Device Control (2x3 Grid & Layer 2 Detail Pages) =====
+      // ===== PAGE 1: Home Device Control (Mode A: 1-bit + ordered dither, zero-flash partial) =====
       } else if (id(page_index) == 1) {
-        const char* labels_zh[6] = {"${dev_0_label}", "${dev_1_label}", "${dev_2_label}", "${dev_3_label}", "${dev_4_label}", "${dev_5_label}"};
-        const char* labels_en[6] = {"${dev_0_label_en}", "${dev_1_label_en}", "${dev_2_label_en}", "${dev_3_label_en}", "${dev_4_label_en}", "${dev_5_label_en}"};
         text_sensor::TextSensor* dev_sensors[6] = {id(ha_dev_0), id(ha_dev_1), id(ha_dev_2), id(ha_dev_3), id(ha_dev_4), id(ha_dev_5)};
         sensor::Sensor* lgt_bri[4] = {id(ha_lgt0_bri), id(ha_lgt1_bri), id(ha_lgt2_bri), id(ha_lgt3_bri)};
         sensor::Sensor* lgt_ct[4] = {id(ha_lgt0_ct), id(ha_lgt1_ct), id(ha_lgt2_ct), id(ha_lgt3_ct)};
 
         if (id(subpage_dev) < 0) {
-          it.printf(24, 24, id(font_large), COLOR_OFF, "%s", tr.title_home_ctrl);
-          it.line(24, 72, 456, 72, COLOR_OFF);
-          it.printf(24, 84, id(font_small), COLOR_OFF, "%s",
-                    is_en ? "Tap Toggle  |  Hold or Corner: Settings" : "點按開關  |  長按或右下角圖示進細部調整");
-          it.line(24, 112, 456, 112, COLOR_OFF);
+          it.printf(20, land ? 8 : 12, id(font_large), cG3, "%s", tr.title_home_ctrl);
+          it.line(16, land ? 50 : 54, cw - 16, land ? 50 : 54, cG3);
 
           for (int i = 0; i < 6; i++) {
-            int col = i % 2;
-            int row = i / 2;
-            int bx = (col == 0) ? 24 : 253;
-            int by = 130 + row * 190;
-            int bw = 203;
-            int bh = 170;
+            const int col = land ? (i % 3) : (i % 2);
+            const int row = land ? (i / 3) : (i / 2);
+            const int bx = land ? (16 + col * 260) : (16 + col * 228);
+            const int by = land ? (62 + row * 182) : (66 + row * 214);
+            const int bw = land ? 248 : 220;
+            const int bh = land ? 168 : 198;
             const std::string& st = dev_sensors[i]->state;
-            bool is_on = (i == 5) ? (st == "playing") : (st == "on");
-            Color bg = is_on ? COLOR_OFF : COLOR_ON;
-            Color fg = is_on ? COLOR_ON : COLOR_OFF;
-            if (is_on) it.filled_rectangle(bx, by, bw, bh, COLOR_OFF);
-            else it.rectangle(bx, by, bw, bh, COLOR_OFF);
+            bool is_on = sticky_ha::resolveDevOn(i, st);
 
-            // Large centered device name (NO [燈]/[扇]/[響] prefix!)
-            const char* lbl = is_en ? labels_en[i] : labels_zh[i];
-            it.printf(bx + bw / 2, by + 40, id(font_tile), fg, TextAlign::TOP_CENTER, "%s", lbl);
+            if (is_on) {
+              sticky_ha::fillRRect(it, bx, by, bw, bh, 12, cG0);
+              sticky_ha::drawRRectThick(it, bx, by, bw, bh, 12, 3, cG3);
+              sticky_ha::fillRRect(it, bx + 2, by + 10, 6, bh - 20, 3, cG3);
+            } else {
+              sticky_ha::fillRRectDither1Bit(it, bx, by, bw, bh, 12, 12);
+              sticky_ha::drawRRectThick(it, bx, by, bw, bh, 12, 1, cG3);
+            }
 
-            // Compact live summary line below device name
+            // Explicit 72% Toggle / 28% (>=54px) Detail Split separated by dashed hairline
+            const int splitW = std::max(54, (bw * 28) / 100);
+            const int splitX = bx + bw - splitW;
+            sticky_ha::drawDashedVLine(it, splitX, by + 12, bh - 24, cG3, 4, 4);
+            sticky_ha::drawBitmap16(it, sticky_ui_theme::kIconSliders16, splitX + (splitW - 16) / 2, by + bh / 2 - 14, cG3);
+            it.printf(splitX + splitW / 2, by + bh / 2 + 8, id(font_small), cG3, TextAlign::TOP_CENTER, "%s", is_en ? "Adj" : "細部");
+
+            const int leftX = bx + 16;
+            const int leftMaxW = std::max(60, splitX - leftX - 8);
+            const auto& devIco = (i <= 3) ? (is_on ? sticky_ui_theme::kIconLightOn20 : sticky_ui_theme::kIconLightOff20)
+                                          : ((i == 4) ? sticky_ui_theme::kIconFan20 : sticky_ui_theme::kIconSpeaker20);
+            sticky_ha::drawBitmap20(it, devIco, leftX, by + 18, cG3);
+
+            const std::string lbl_c = sticky_ha::clipLabel(it, sticky_ha::devLabelBuf(i), id(font_tile), leftMaxW);
+            it.printf(leftX, by + 48, id(font_tile), cG3, "%s", lbl_c.c_str());
+
             char sub[48];
+            int level_pct = 0;
             if (i <= 3) {
               if (!is_on) {
                 snprintf(sub, sizeof(sub), "%s", tr.lbl_state_off);
               } else {
                 int bpct = isnan(lgt_bri[i]->state) ? 100 : static_cast<int>(roundf(lgt_bri[i]->state * 100.0f / 255.0f));
-                if (!isnan(lgt_ct[i]->state)) {
-                  snprintf(sub, sizeof(sub), "%d%% · %dK", bpct, static_cast<int>(roundf(lgt_ct[i]->state)));
-                } else {
-                  snprintf(sub, sizeof(sub), "%s · %d%%", tr.lbl_state_on, bpct);
-                }
+                level_pct = bpct;
+                if (!isnan(lgt_ct[i]->state)) snprintf(sub, sizeof(sub), "%d%% · %dK", bpct, static_cast<int>(roundf(lgt_ct[i]->state)));
+                else snprintf(sub, sizeof(sub), "%s · %d%%", tr.lbl_state_on, bpct);
               }
             } else if (i == 4) {
               if (!is_on) {
                 snprintf(sub, sizeof(sub), "%s", tr.lbl_state_off);
               } else {
                 int lvl = isnan(id(ha_fan_pct)->state) ? 1 : std::max(1, std::min(10, static_cast<int>(roundf(id(ha_fan_pct)->state / 10.0f))));
+                level_pct = lvl * 10;
                 snprintf(sub, sizeof(sub), tr.lbl_fan_speed_fmt, lvl);
               }
             } else {
               int vp = isnan(id(ha_spk_vol)->state) ? 40 : static_cast<int>(roundf(id(ha_spk_vol)->state * 100.0f));
-              if (st == "playing") snprintf(sub, sizeof(sub), is_en ? "Playing · %d%%" : "▶ 播放中 · %d%%", vp);
-              else if (st == "paused") snprintf(sub, sizeof(sub), is_en ? "Paused · %d%%" : "暫停 · %d%%", vp);
-              else snprintf(sub, sizeof(sub), is_en ? "Idle · %d%%" : "○ 待機 · %d%%", vp);
+              level_pct = (st == "playing") ? vp : 0;
+              const auto& trIco = (st == "playing") ? sticky_ui_theme::kIconPlay16 : sticky_ui_theme::kIconPause16;
+              sticky_ha::drawBitmap16(it, trIco, leftX + 26, by + 20, cG3);
+              if (st == "playing") snprintf(sub, sizeof(sub), is_en ? "Playing · %d%%" : "播放中 · %d%%", vp);
+              else if (st == "paused") snprintf(sub, sizeof(sub), is_en ? "Paused · %d%%" : "已暫停 · %d%%", vp);
+              else snprintf(sub, sizeof(sub), is_en ? "Standby · %d%%" : "待機中 · %d%%", vp);
             }
-            it.printf(bx + bw / 2, by + 98, id(font_small), fg, TextAlign::TOP_CENTER, "%s", sub);
+            const std::string sub_c = sticky_ha::clipLabel(it, sub, id(font_small), leftMaxW);
+            it.printf(leftX, by + 92, id(font_small), cG3, "%s", sub_c.c_str());
 
-            // Crisp vector 3-slider gear icon in bottom-right corner
-            for (int l = 0; l < 3; ++l) {
-              int ly = by + bh - 28 + l * 8;
-              it.line(bx + bw - 42, ly, bx + bw - 14, ly, fg);
-              int kx = bx + bw - 36 + ((l == 1) ? 14 : (l * 4));
-              it.filled_circle(kx, ly, 2, fg);
+            // 1-bit high-contrast bottom intensity bar (no 4G gray under Mode A)
+            if (is_on && level_pct > 0) {
+              const int barW = leftMaxW;
+              const int barY = by + bh - 16;
+              sticky_ha::drawRRectThick(it, leftX, barY, barW, 6, 3, 1, cG3);
+              const int fw = std::max(6, (barW * std::max(0, std::min(100, level_pct))) / 100);
+              sticky_ha::fillRRect(it, leftX, barY, fw, 6, 3, cG3);
             }
           }
         } else {
           const int dev = std::max(0, std::min(5, id(subpage_dev)));
           const std::string& st = dev_sensors[dev]->state;
-          bool is_on = (dev == 5) ? (st == "playing") : (st == "on");
+          bool is_on = sticky_ha::resolveDevOn(dev, st);
 
-          // Shared Top Bar: [<- Back]  Device Name  [On/Off or Play]
-          it.rectangle(20, 18, 116, 48, COLOR_OFF);
-          it.printf(78, 30, id(font_medium), COLOR_OFF, TextAlign::TOP_CENTER, "%s", tr.lbl_back);
-          it.printf(252, 23, id(font_tile), COLOR_OFF, TextAlign::TOP_CENTER, "%s", is_en ? labels_en[dev] : labels_zh[dev]);
+          const int topY = land ? 12 : 18;
+          const int barH = land ? 46 : 48;
+          const int backW = land ? 128 : 116;
+          const int pwrW = land ? 130 : 90;
+          const int pwrX = cw - 20 - pwrW;
+          sticky_ha::fillRRectDither1Bit(it, 20, topY, backW, barH, 10, 12);
+          sticky_ha::drawRRectThick(it, 20, topY, backW, barH, 10, 1, cG3);
+          it.printf(20 + backW / 2, topY + 11, id(font_medium), cG3, TextAlign::TOP_CENTER, "%s", tr.lbl_back);
+          it.printf(land ? 400 : 252, topY + 5, id(font_tile), cG3, TextAlign::TOP_CENTER, "%s", sticky_ha::devLabelBuf(dev));
           if (is_on) {
-            it.filled_rectangle(370, 18, 90, 48, COLOR_OFF);
-            it.printf(415, 30, id(font_small), COLOR_ON, TextAlign::TOP_CENTER, "%s", tr.lbl_state_on);
+            sticky_ha::fillRRect(it, pwrX, topY, pwrW, barH, 10, cG3);
+            it.printf(pwrX + pwrW / 2, topY + 12, id(font_small), cG0, TextAlign::TOP_CENTER, "%s", tr.lbl_state_on);
           } else {
-            it.rectangle(370, 18, 90, 48, COLOR_OFF);
-            it.printf(415, 30, id(font_small), COLOR_OFF, TextAlign::TOP_CENTER, "%s", tr.lbl_state_off);
+            sticky_ha::fillRRectDither1Bit(it, pwrX, topY, pwrW, barH, 10, 12);
+            sticky_ha::drawRRectThick(it, pwrX, topY, pwrW, barH, 10, 1, cG3);
+            it.printf(pwrX + pwrW / 2, topY + 12, id(font_small), cG3, TextAlign::TOP_CENTER, "%s", tr.lbl_state_off);
           }
-          it.line(20, 76, 460, 76, COLOR_OFF);
+          it.line(20, land ? 66 : 76, cw - 20, land ? 66 : 76, cG3);
+          if (land) it.line(400, 76, 400, 412, cG3);
 
           auto draw_slider = [&](const char* title_line, int top_y, float ratio_0_1) {
             ratio_0_1 = std::max(0.0f, std::min(1.0f, ratio_0_1));
-            it.printf(24, top_y, id(font_medium), COLOR_OFF, "%s", title_line);
+            it.printf(24, top_y, id(font_medium), cG3, "%s", title_line);
             int row_y = top_y + 38;
-            it.rectangle(sticky_ha::kBtnMinusX0, row_y, sticky_ha::kBtnMinusX1 - sticky_ha::kBtnMinusX0, 40, COLOR_OFF);
-            it.printf((sticky_ha::kBtnMinusX0 + sticky_ha::kBtnMinusX1) / 2, row_y + 6, id(font_medium), COLOR_OFF, TextAlign::TOP_CENTER, "-");
-            it.rectangle(sticky_ha::kBtnPlusX0, row_y, sticky_ha::kBtnPlusX1 - sticky_ha::kBtnPlusX0, 40, COLOR_OFF);
-            it.printf((sticky_ha::kBtnPlusX0 + sticky_ha::kBtnPlusX1) / 2, row_y + 6, id(font_medium), COLOR_OFF, TextAlign::TOP_CENTER, "+");
+            sticky_ha::fillRRectDither1Bit(it, sg.minusX0, row_y, sg.minusX1 - sg.minusX0, 40, 8, 12);
+            sticky_ha::drawRRectThick(it, sg.minusX0, row_y, sg.minusX1 - sg.minusX0, 40, 8, 1, cG3);
+            it.printf((sg.minusX0 + sg.minusX1) / 2, row_y + 6, id(font_medium), cG3, TextAlign::TOP_CENTER, "-");
+            sticky_ha::fillRRectDither1Bit(it, sg.plusX0, row_y, sg.plusX1 - sg.plusX0, 40, 8, 12);
+            sticky_ha::drawRRectThick(it, sg.plusX0, row_y, sg.plusX1 - sg.plusX0, 40, 8, 1, cG3);
+            it.printf((sg.plusX0 + sg.plusX1) / 2, row_y + 6, id(font_medium), cG3, TextAlign::TOP_CENTER, "+");
             int ty = row_y + 12;
-            it.rectangle(sticky_ha::kTrackX0, ty, sticky_ha::kTrackW, 16, COLOR_OFF);
-            int fill_w = static_cast<int>(roundf(ratio_0_1 * sticky_ha::kTrackW));
-            if (fill_w > 0) it.filled_rectangle(sticky_ha::kTrackX0, ty, fill_w, 16, COLOR_OFF);
-            int knob_x = std::max(sticky_ha::kTrackX0 + 6, std::min(sticky_ha::kTrackX1 - 6, sticky_ha::kTrackX0 + fill_w));
-            it.filled_circle(knob_x, ty + 8, 12, COLOR_OFF);
-            it.circle(knob_x, ty + 8, 13, COLOR_ON);
+            sticky_ha::drawRRectThick(it, sg.trackX0, ty, sg.trackW, 16, 8, 2, cG3);
+            int fill_w = static_cast<int>(roundf(ratio_0_1 * sg.trackW));
+            if (fill_w > 0) sticky_ha::fillRRect(it, sg.trackX0, ty, fill_w, 16, 8, cG3);
+            int knob_x = std::max(sg.trackX0 + 6, std::min(sg.trackX1 - 6, sg.trackX0 + fill_w));
+            it.filled_circle(knob_x, ty + 8, 12, cG3);
+            it.circle(knob_x, ty + 8, 13, cG0);
           };
 
           if (dev <= 3) {
             int cur_bri = isnan(lgt_bri[dev]->state) ? (is_on ? 100 : 0) : static_cast<int>(roundf(lgt_bri[dev]->state * 100.0f / 255.0f));
             char b_lbl[36];
             snprintf(b_lbl, sizeof(b_lbl), "%s: %d%%", tr.lbl_brightness, cur_bri);
-            draw_slider(b_lbl, 94, static_cast<float>(cur_bri) / 100.0f);
+            draw_slider(b_lbl, land ? 92 : 94, static_cast<float>(cur_bri) / 100.0f);
 
             int min_k = sticky_ha::lightMinKelvin(dev);
             int cur_ct = isnan(lgt_ct[dev]->state) ? 4000 : static_cast<int>(roundf(lgt_ct[dev]->state));
             char k_lbl[36];
             snprintf(k_lbl, sizeof(k_lbl), "%s: %dK", tr.lbl_color_temp, cur_ct);
-            draw_slider(k_lbl, 214, static_cast<float>(cur_ct - min_k) / static_cast<float>(6500 - min_k));
+            draw_slider(k_lbl, land ? 222 : 214, static_cast<float>(cur_ct - min_k) / static_cast<float>(6500 - min_k));
 
-            it.printf(24, 336, id(font_small), COLOR_OFF, "%s", is_en ? "Unified Color & Scene Presets" : "顏色預設情境");
+            it.printf(land ? 414 : 24, land ? 82 : 336, id(font_small), cG3, "%s",
+                      is_en ? "Unified Color & Scene Presets" : "顏色預設情境");
             for (int p = 0; p < 8; p++) {
-              int pc = p % 2;
-              int pr = p / 2;
-              int px = (pc == 0) ? 24 : 248;
-              int py = 366 + pr * 86;
-              it.rectangle(px, py, 208, 74, COLOR_OFF);
+              int pc = p % 2, pr = p / 2;
+              int px = land ? (414 + pc * 188) : ((pc == 0) ? 24 : 248);
+              int py = land ? (118 + pr * 72) : (366 + pr * 86);
+              int pw = land ? 178 : 208;
+              int ph = land ? 62 : 74;
+              sticky_ha::fillRRectDither1Bit(it, px, py, pw, ph, 10, 12);
+              sticky_ha::drawRRectThick(it, px, py, pw, ph, 10, 1, cG3);
               const auto& spec = sticky_ha::kLightPresets[p];
-              it.printf(px + 104, py + 23, id(font_medium), COLOR_OFF, TextAlign::TOP_CENTER, "%s",
+              it.printf(px + pw / 2, py + (ph - 26) / 2, id(font_medium), cG3, TextAlign::TOP_CENTER, "%s",
                         is_en ? spec.labelEn : spec.labelZh);
             }
           } else if (dev == 4) {
-            it.rectangle(20, 92, 440, 56, COLOR_OFF);
-            char air[72];
-            snprintf(air, sizeof(air), "PM2.5: %s  |  AQI: %s  |  %s: %s%%",
-                     isnan(id(ha_fan_pm25)->state) ? "--" : std::to_string((int) roundf(id(ha_fan_pm25)->state)).c_str(),
-                     isnan(id(ha_fan_aqi)->state) ? "--" : std::to_string((int) roundf(id(ha_fan_aqi)->state)).c_str(),
-                     is_en ? "Filter" : "濾網",
-                     isnan(id(ha_fan_hepa)->state) ? "--" : std::to_string((int) roundf(id(ha_fan_hepa)->state)).c_str());
-            it.printf(240, 108, id(font_small), COLOR_OFF, TextAlign::TOP_CENTER, "%s", air);
+            const std::string pm_str = isnan(id(ha_fan_pm25)->state) ? "--" : std::to_string((int) roundf(id(ha_fan_pm25)->state));
+            const std::string aqi_str = isnan(id(ha_fan_aqi)->state) ? "--" : std::to_string((int) roundf(id(ha_fan_aqi)->state));
+            const std::string hep_str = isnan(id(ha_fan_hepa)->state) ? "--" : std::to_string((int) roundf(id(ha_fan_hepa)->state));
+            if (land) {
+              sticky_ha::fillRRectDither1Bit(it, 20, 86, 368, 74, 12, 12);
+              sticky_ha::drawRRectThick(it, 20, 86, 368, 74, 12, 1, cG3);
+              char a1[48], a2[36];
+              snprintf(a1, sizeof(a1), "PM2.5: %s  |  AQI: %s", pm_str.c_str(), aqi_str.c_str());
+              snprintf(a2, sizeof(a2), "%s: %s%%", is_en ? "Filter" : "濾網壽命", hep_str.c_str());
+              it.printf(204, 96, id(font_small), cG3, TextAlign::TOP_CENTER, "%s", a1);
+              it.printf(204, 126, id(font_small), cG3, TextAlign::TOP_CENTER, "%s", a2);
+            } else {
+              sticky_ha::fillRRectDither1Bit(it, 20, 92, 440, 56, 12, 12);
+              sticky_ha::drawRRectThick(it, 20, 92, 440, 56, 12, 1, cG3);
+              char air[72];
+              snprintf(air, sizeof(air), "PM2.5: %s  |  AQI: %s  |  %s: %s%%",
+                       pm_str.c_str(), aqi_str.c_str(), is_en ? "Filter" : "濾網", hep_str.c_str());
+              it.printf(240, 108, id(font_small), cG3, TextAlign::TOP_CENTER, "%s", air);
+            }
 
             int lvl = (!is_on || isnan(id(ha_fan_pct)->state)) ? 0 : std::max(1, std::min(10, static_cast<int>(roundf(id(ha_fan_pct)->state / 10.0f))));
             char f_lbl[36];
             snprintf(f_lbl, sizeof(f_lbl), tr.lbl_fan_speed_fmt, lvl);
-            draw_slider(f_lbl, 174, static_cast<float>(lvl) / 10.0f);
+            draw_slider(f_lbl, land ? 192 : 174, static_cast<float>(lvl) / 10.0f);
 
             bool is_auto = (id(ha_fan_preset)->state == "auto");
             bool is_night = (id(ha_fan_night)->state == "on");
@@ -1956,218 +2448,301 @@ display:
                                     t_lbl};
             bool m_act[4] = {is_auto, is_night, is_osc, cur_t > 0};
             for (int m = 0; m < 4; m++) {
-              int mc = m % 2;
-              int mr = m / 2;
-              int mx = (mc == 0) ? 24 : 248;
-              int my = 304 + mr * 118;
+              int mc = m % 2, mr = m / 2;
+              int mx = land ? (414 + mc * 188) : ((mc == 0) ? 24 : 248);
+              int my = land ? (96 + mr * 150) : (304 + mr * 118);
+              int mw = land ? 178 : 208;
+              int mh = land ? 132 : 102;
               if (m_act[m]) {
-                it.filled_rectangle(mx, my, 208, 102, COLOR_OFF);
-                it.printf(mx + 104, my + 37, id(font_medium), COLOR_ON, TextAlign::TOP_CENTER, "%s", m_lbl[m]);
+                sticky_ha::fillRRect(it, mx, my, mw, mh, 12, cG3);
+                it.printf(mx + mw / 2, my + (mh - 28) / 2, id(font_medium), cG0, TextAlign::TOP_CENTER, "%s", m_lbl[m]);
               } else {
-                it.rectangle(mx, my, 208, 102, COLOR_OFF);
-                it.printf(mx + 104, my + 37, id(font_medium), COLOR_OFF, TextAlign::TOP_CENTER, "%s", m_lbl[m]);
+                sticky_ha::fillRRectDither1Bit(it, mx, my, mw, mh, 12, 12);
+                sticky_ha::drawRRectThick(it, mx, my, mw, mh, 12, 1, cG3);
+                it.printf(mx + mw / 2, my + (mh - 28) / 2, id(font_medium), cG3, TextAlign::TOP_CENTER, "%s", m_lbl[m]);
               }
             }
           } else {
-            // Smart Speaker Layer 2
-            it.rectangle(20, 88, 440, 66, COLOR_OFF);
+            sticky_ha::fillRRectDither1Bit(it, 20, land ? 82 : 88, land ? 368 : 440, land ? 54 : 66, 12, 12);
+            sticky_ha::drawRRectThick(it, 20, land ? 82 : 88, land ? 368 : 440, land ? 54 : 66, 12, 1, cG3);
             std::string ttl = id(ha_spk_title)->state;
             if (ttl.empty() || ttl == "None" || ttl == "unknown") ttl = is_en ? "Speaker Ready" : "音響待命中";
             char np[64];
-            snprintf(np, sizeof(np), "%s · %s", (st == "playing") ? (is_en ? "Playing" : "▶ 播放中") : (is_en ? "Standby" : "待命/暫停"), ttl.c_str());
-            it.printf(240, 109, id(font_small), COLOR_OFF, TextAlign::TOP_CENTER, "%s", np);
+            snprintf(np, sizeof(np), "%s · %s", (st == "playing") ? (is_en ? "Playing" : "播放中") : (is_en ? "Standby" : "待命/暫停"), ttl.c_str());
+            const std::string np_c = sticky_ha::clipLabel(it, np, id(font_small), (land ? 344 : 416));
+            it.printf(land ? 204 : 240, land ? 97 : 109, id(font_small), cG3, TextAlign::TOP_CENTER, "%s", np_c.c_str());
 
-            // Transport row
-            it.rectangle(20, 172, 138, 72, COLOR_OFF);
-            it.printf(89, 195, id(font_small), COLOR_OFF, TextAlign::TOP_CENTER, "%s", is_en ? "<< Prev" : "<< 上首");
+            const int tr_y = land ? 152 : 172;
+            const int tr_h = land ? 66 : 72;
+            const int bw_side = land ? 116 : 138;
+            const int bw_mid = land ? 116 : 140;
+            const int x1 = land ? 146 : 170;
+            const int x2 = land ? 272 : 322;
+            sticky_ha::fillRRectDither1Bit(it, 20, tr_y, bw_side, tr_h, 10, 12);
+            sticky_ha::drawRRectThick(it, 20, tr_y, bw_side, tr_h, 10, 1, cG3);
+            it.printf(20 + bw_side / 2, tr_y + 21, id(font_small), cG3, TextAlign::TOP_CENTER, "%s", is_en ? "<< Prev" : "<< 上首");
             if (st == "playing") {
-              it.filled_rectangle(170, 172, 140, 72, COLOR_OFF);
-              it.printf(240, 195, id(font_small), COLOR_ON, TextAlign::TOP_CENTER, "%s", is_en ? "Play/Pause" : "▶ 播/暫");
+              sticky_ha::fillRRect(it, x1, tr_y, bw_mid, tr_h, 10, cG3);
+              sticky_ha::drawBitmap16(it, sticky_ui_theme::kIconPause16, x1 + bw_mid / 2 - 8, tr_y + tr_h / 2 - 8, cG0);
             } else {
-              it.rectangle(170, 172, 140, 72, COLOR_OFF);
-              it.printf(240, 195, id(font_small), COLOR_OFF, TextAlign::TOP_CENTER, "%s", is_en ? "Play/Pause" : "▶ 播/暫");
+              sticky_ha::fillRRectDither1Bit(it, x1, tr_y, bw_mid, tr_h, 10, 12);
+              sticky_ha::drawRRectThick(it, x1, tr_y, bw_mid, tr_h, 10, 1, cG3);
+              sticky_ha::drawBitmap16(it, sticky_ui_theme::kIconPlay16, x1 + bw_mid / 2 - 8, tr_y + tr_h / 2 - 8, cG3);
             }
-            it.rectangle(322, 172, 138, 72, COLOR_OFF);
-            it.printf(391, 195, id(font_small), COLOR_OFF, TextAlign::TOP_CENTER, "%s", is_en ? "Next >>" : "下首 >>");
+            sticky_ha::fillRRectDither1Bit(it, x2, tr_y, bw_side, tr_h, 10, 12);
+            sticky_ha::drawRRectThick(it, x2, tr_y, bw_side, tr_h, 10, 1, cG3);
+            it.printf(x2 + bw_side / 2, tr_y + 21, id(font_small), cG3, TextAlign::TOP_CENTER, "%s", is_en ? "Next >>" : "下首 >>");
 
-            // Volume slider + Mute badge
             int vp = isnan(id(ha_spk_vol)->state) ? 40 : static_cast<int>(roundf(id(ha_spk_vol)->state * 100.0f));
             bool muted = (id(ha_spk_muted)->state == "True" || id(ha_spk_muted)->state == "true");
             char v_lbl[36];
             snprintf(v_lbl, sizeof(v_lbl), tr.lbl_speaker_vol_fmt, vp);
+            const int muteX = land ? 278 : 356, muteY = land ? 232 : 266, muteW = land ? 110 : 104;
             if (muted) {
-              it.filled_rectangle(356, 266, 104, 34, COLOR_OFF);
-              it.printf(408, 273, id(font_small), COLOR_ON, TextAlign::TOP_CENTER, "%s", is_en ? "Muted" : "已靜音");
+              sticky_ha::fillRRect(it, muteX, muteY, muteW, 34, 8, cG3);
+              it.printf(muteX + muteW / 2, muteY + 7, id(font_small), cG0, TextAlign::TOP_CENTER, "%s", is_en ? "Muted" : "已靜音");
             } else {
-              it.rectangle(356, 266, 104, 34, COLOR_OFF);
-              it.printf(408, 273, id(font_small), COLOR_OFF, TextAlign::TOP_CENTER, "%s", is_en ? "Mute" : "靜音");
+              sticky_ha::fillRRectDither1Bit(it, muteX, muteY, muteW, 34, 8, 12);
+              sticky_ha::drawRRectThick(it, muteX, muteY, muteW, 34, 8, 1, cG3);
+              it.printf(muteX + muteW / 2, muteY + 7, id(font_small), cG3, TextAlign::TOP_CENTER, "%s", is_en ? "Mute" : "靜音");
             }
-            draw_slider(v_lbl, 272, static_cast<float>(vp) / 100.0f);
+            draw_slider(v_lbl, land ? 240 : 272, static_cast<float>(vp) / 100.0f);
 
-            // Mi Action buttons
-            it.rectangle(20, 390, 138, 72, COLOR_OFF);
-            it.printf(89, 413, id(font_small), COLOR_OFF, TextAlign::TOP_CENTER, "%s", is_en ? "Play Music" : "播放音樂");
-            it.rectangle(170, 390, 140, 72, COLOR_OFF);
-            it.printf(240, 413, id(font_small), COLOR_OFF, TextAlign::TOP_CENTER, "%s", is_en ? "Stop Alarm" : "停止鬧鐘");
-            it.rectangle(322, 390, 138, 72, COLOR_OFF);
-            it.printf(391, 413, id(font_small), COLOR_OFF, TextAlign::TOP_CENTER, "%s", is_en ? "Wake XiaoAi" : "喚醒小愛");
-
-            // 3 Quick Directives
-            const char* cmd_lbls[3] = {
-                is_en ? "${spk_cmd_0_label_en}" : "${spk_cmd_0_text}",
-                is_en ? "${spk_cmd_1_label_en}" : "${spk_cmd_1_text}",
-                is_en ? "${spk_cmd_2_label_en}" : "${spk_cmd_2_text}",
+            const int mi_y = land ? 334 : 390;
+            auto drawMiBtn = [&](int mx0, int mw0, const char* lbl) {
+              sticky_ha::fillRRectDither1Bit(it, mx0, mi_y, mw0, tr_h, 10, 12);
+              sticky_ha::drawRRectThick(it, mx0, mi_y, mw0, tr_h, 10, 1, cG3);
+              it.printf(mx0 + mw0 / 2, mi_y + 21, id(font_small), cG3, TextAlign::TOP_CENTER, "%s", lbl);
             };
+            drawMiBtn(20, bw_side, is_en ? "Play Music" : "播放音樂");
+            drawMiBtn(x1, bw_mid, is_en ? "Stop Alarm" : "停止鬧鐘");
+            drawMiBtn(x2, bw_side, is_en ? "Wake XiaoAi" : "喚醒小愛");
+
+            if (land) it.printf(414, 84, id(font_small), cG3, "%s", is_en ? "Quick Commands" : "小愛快捷指令");
             for (int d = 0; d < 3; d++) {
-              int dy = 486 + d * 74;
-              it.rectangle(20, dy, 440, 62, COLOR_OFF);
-              it.printf(240, dy + 17, id(font_medium), COLOR_OFF, TextAlign::TOP_CENTER, "%s", cmd_lbls[d]);
+              int dy = land ? (122 + d * 94) : (486 + d * 74);
+              int dx_c = land ? 414 : 20;
+              int dw_c = land ? 366 : 440;
+              int dh_c = land ? 80 : 62;
+              sticky_ha::fillRRectDither1Bit(it, dx_c, dy, dw_c, dh_c, 12, 12);
+              sticky_ha::drawRRectThick(it, dx_c, dy, dw_c, dh_c, 12, 1, cG3);
+              it.printf(dx_c + dw_c / 2, dy + (dh_c - 26) / 2, id(font_medium), cG3, TextAlign::TOP_CENTER, "%s", sticky_ha::spkCmdBuf(d));
             }
           }
         }
 
-        // Page hint at bottom
-        it.printf(240, 760, id(font_small), COLOR_OFF, TextAlign::TOP_CENTER, "%s", tr.lbl_nav_p1_footer);
+        // Unified Bottom Nav Bar (cG3 Pure Black)
+        it.line(navX, navY - 2, cw - navX, navY - 2, cG3);
+        it.line(cw / 2, navY + 6, cw / 2, navY + navH - 6, cG3);
+        it.printf(navX + navW / 4, navY + (land ? 10 : 14), id(font_small), cG3, TextAlign::TOP_CENTER, "%s",
+                  is_en ? "← Voice Chat" : "← 語音對話");
+        it.printf(cw - navX - navW / 4, navY + (land ? 10 : 14), id(font_small), cG3, TextAlign::TOP_CENTER, "%s",
+                  is_en ? "Device Status →" : "設備狀態 →");
 
-      // ===== PAGE 2: Device & Environment Status =====
+      // ===== PAGE 2: Device & Environment Status (Mode B: Pure 4G + Pure Black Text) =====
       } else if (id(page_index) == 2) {
-        it.printf(24, 24, id(font_large), COLOR_OFF, "%s", tr.title_dev_status);
-        it.line(24, 72, 456, 72, COLOR_OFF);
+        it.printf(20, land ? 8 : 12, id(font_large), cG3, "%s", tr.title_dev_status);
+        it.line(16, land ? 50 : 54, cw - 16, land ? 50 : 54, cG3);
 
-        int sy = 88;
-        // Battery info
+        auto fmt_t10 = [](float v, char *buf, size_t n) {
+          if (isnan(v)) { snprintf(buf, n, "--"); return; }
+          int t10 = (int) roundf(v * 10.0f);
+          snprintf(buf, n, "%s%d.%d", t10 < 0 ? "-" : "", abs(t10) / 10, abs(t10) % 10);
+        };
         float bat = id(battery_level).state;
         float bv = id(battery_voltage).state;
         float bi = id(battery_current).state;
         bool usb_on = id(usb_power).state;
         bool low_bat = !isnan(bat) && bat < static_cast<float>(sticky_board::kLowBatteryPct) && !usb_on;
         const char *bat_tag = (!isnan(bi) && bi >= -5.0f) ? tr.tag_charging : (usb_on ? tr.tag_usb_pwr : (low_bat ? tr.tag_low_bat : ""));
-        it.printf(24, sy, id(font_medium), COLOR_OFF, tr.lbl_bat_status_fmt,
-                  isnan(bat) ? "--%" : (std::to_string((int) bat) + "%").c_str(),
-                  bat_tag);
-        sy += 32;
-        it.printf(24, sy, id(font_small), COLOR_OFF, tr.lbl_volt_curr_fmt,
+
+        const int cX = 16;
+        const int cW = land ? 392 : 448;
+        int curY = land ? 60 : 66;
+
+        // Card 1: Power Gauge (4G Light Gray card + G3 Pure Black text)
+        const int h1 = land ? 90 : 112;
+        sticky_ha::fillRRect(it, cX, curY, cW, h1, 12, cG1);
+        it.printf(cX + 16, curY + 14, id(font_medium), cG3, tr.lbl_bat_status_fmt,
+                  isnan(bat) ? "--%" : (std::to_string((int) bat) + "%").c_str(), bat_tag);
+        it.rectangle(cX + cW - 72, curY + 16, 48, 22, cG3);
+        it.filled_rectangle(cX + cW - 24, curY + 22, 4, 10, cG3);
+        if (!isnan(bat)) {
+          const int bw_g = std::max(0, std::min(42, static_cast<int>(roundf(bat * 42.0f / 100.0f))));
+          if (bw_g > 0) it.filled_rectangle(cX + cW - 69, curY + 19, bw_g, 16, cG3);
+        }
+        it.printf(cX + 16, curY + 52, id(font_small), cG3, tr.lbl_volt_curr_fmt,
                   isnan(bv) ? "--" : std::to_string((int) bv).c_str(),
                   isnan(bi) ? "--" : std::to_string((int) bi).c_str());
-        sy += 28;
-        it.line(24, sy, 456, sy, COLOR_OFF);
-        sy += 10;
+        curY += h1 + (land ? 10 : 14);
 
-        // Temperature & Humidity (SHT40)
+        // Card 2: Side-by-side Large Indoor Temp & Hum + Crisp 16x16 Line-Art Outdoor Weather
+        const int h2 = land ? 108 : 134;
+        sticky_ha::fillRRect(it, cX, curY, cW, h2, 12, cG1);
         float temp_v = id(temp_sensor).state;
         float hum_v = id(hum_sensor).state;
-        auto fmt_t10 = [](float v, char *buf, size_t n) {
-          if (isnan(v)) { snprintf(buf, n, "--"); return; }
-          int t10 = (int) roundf(v * 10.0f);
-          snprintf(buf, n, "%s%d.%d", t10 < 0 ? "-" : "", abs(t10) / 10, abs(t10) % 10);
-        };
         char tbuf[16];
         fmt_t10(temp_v, tbuf, sizeof(tbuf));
-        it.printf(24, sy, id(font_medium), COLOR_OFF, tr.lbl_in_temp_fmt, tbuf);
-        sy += 32;
-        it.printf(24, sy, id(font_medium), COLOR_OFF, tr.lbl_in_hum_fmt,
-                  isnan(hum_v) ? "--" : std::to_string((int) hum_v).c_str());
-        sy += 32;
+        char inT[24], inH[24];
+        snprintf(inT, sizeof(inT), "%s %s°C", is_en ? "In" : "室內", tbuf);
+        snprintf(inH, sizeof(inH), "%s %s%%", is_en ? "Hum" : "濕度",
+                 isnan(hum_v) ? "--" : std::to_string((int) roundf(hum_v)).c_str());
+        it.printf(cX + 16, curY + (land ? 14 : 18), id(font_tile), cG3, "%s", inT);
+        it.printf(cX + cW / 2 + 8, curY + (land ? 14 : 18), id(font_tile), cG3, "%s", inH);
 
-        // Outdoor weather from HA
         float out_temp = id(ha_out_temp).state;
         fmt_t10(out_temp, tbuf, sizeof(tbuf));
-        it.printf(24, sy, id(font_medium), COLOR_OFF, tr.lbl_out_temp_fmt,
-                  tbuf,
-                  id(ha_weather_state).state.c_str());
-        sy += 32;
-        it.line(24, sy, 456, sy, COLOR_OFF);
-        sy += 10;
+        const std::string& rawWeather = id(ha_weather_state).state;
+        const char* locWeather = sticky_ui_theme::localizeWeatherState(rawWeather.c_str(), is_en);
+        const auto& wIco16 = sticky_ui_theme::weatherIcon16(rawWeather.c_str());
+        const int wRowY = curY + (land ? 66 : 84);
+        sticky_ha::drawBitmap16(it, wIco16, cX + 16, wRowY + 4, cG3);
+        char outBuf[64];
+        snprintf(outBuf, sizeof(outBuf), tr.lbl_out_temp_fmt, tbuf, locWeather);
+        const std::string out_c = sticky_ha::clipLabel(it, outBuf, id(font_medium), cW - 56);
+        it.printf(cX + 40, wRowY, id(font_medium), cG3, "%s", out_c.c_str());
+        curY += h2 + (land ? 10 : 14);
 
-        // Wi-Fi info
+        // Card 3: Network + RSSI Bars (no redundant left Wi-Fi icon) + Clock Time (G3 Pure Black)
+        const int h3 = land ? 140 : 174;
+        sticky_ha::fillRRect(it, cX, curY, cW, h3, 12, cG1);
         bool wok = id(wifi_client).is_connected();
         bool ap_up = (captive_portal::global_captive_portal != nullptr &&
                       captive_portal::global_captive_portal->is_active());
-        it.printf(24, sy, id(font_medium), COLOR_OFF, "Wi-Fi: %s",
-                  ap_up ? tr.lbl_wifi_ap : (wok ? id(wifi_ssid_info).state.c_str() : tr.lbl_wifi_disc));
-        sy += 32;
-        if (ap_up) {
-          it.printf(24, sy, id(font_small), COLOR_OFF, "%s", tr.msg_ap_guide);
-          sy += 28;
-        } else if (wok) {
+        char wline[64];
+        snprintf(wline, sizeof(wline), "Wi-Fi: %s",
+                 ap_up ? tr.lbl_wifi_ap : (wok ? id(wifi_ssid_info).state.c_str() : tr.lbl_wifi_disc));
+        const std::string wl_c = sticky_ha::clipLabel(it, wline, id(font_medium), cW - 76);
+        it.printf(cX + 16, curY + 12, id(font_medium), cG3, "%s", wl_c.c_str());
+
+        if (wok && !ap_up) {
           float rssi_v = id(wifi_rssi).state;
-          it.printf(24, sy, id(font_small), COLOR_OFF, "RSSI: %s dBm  IP: %s",
+          int bars = isnan(rssi_v) ? 0 : ((rssi_v >= -58) ? 4 : ((rssi_v >= -68) ? 3 : ((rssi_v >= -78) ? 2 : 1)));
+          for (int b = 0; b < 4; ++b) {
+            const int bh_b = 6 + b * 4;
+            it.filled_rectangle(cX + cW - 44 + b * 7, curY + 32 - bh_b, 5, bh_b, (b < bars) ? cG3 : cG0);
+          }
+          it.printf(cX + 16, curY + 50, id(font_small), cG3, "RSSI: %s dBm  IP: %s",
                     isnan(rssi_v) ? "--" : std::to_string((int) rssi_v).c_str(),
                     id(wifi_ip_info).state.c_str());
-          sy += 28;
+        } else if (ap_up) {
+          it.printf(cX + 16, curY + 50, id(font_small), cG3, "%s", tr.msg_ap_guide);
         }
-        it.line(24, sy, 456, sy, COLOR_OFF);
-        sy += 10;
-
-        // Time
         if (now.is_valid()) {
-          it.strftime(24, sy, id(font_medium), COLOR_OFF, tr.lbl_time_fmt, now);
-          sy += 36;
+          it.strftime(cX + 16, curY + (land ? 88 : 112), id(font_small), cG3, tr.lbl_time_fmt, now);
         }
 
-        // Fixed-Y interactive buttons (match touchscreen handler: 530..586 and 604..660)
-        constexpr int stay_y = 530;
-        if (id(stay_awake_local)) {
-          it.filled_rectangle(24, stay_y, 432, 56, COLOR_OFF);
-          it.printf(240, stay_y + 14, id(font_medium), COLOR_ON, TextAlign::TOP_CENTER, "%s", tr.btn_pinned_on);
-        } else {
-          it.rectangle(24, stay_y, 432, 56, COLOR_OFF);
-          it.printf(240, stay_y + 14, id(font_medium), COLOR_OFF, TextAlign::TOP_CENTER, "%s", tr.btn_pinned_off);
-        }
+        if (land) it.line(420, 60, 420, 422, cG3);
+        const int actX = land ? 434 : 16, actW = land ? 350 : 448;
+        const int stayY = land ? 60 : 528, stayH = land ? 84 : 74;
+        sticky_ha::fillRRect(it, actX, stayY, actW, stayH, 12, cG1);
+        const std::string stay_c = sticky_ha::clipLabel(
+            it, id(stay_awake_local) ? tr.btn_pinned_on : tr.btn_pinned_off, id(font_medium), actW - 92);
+        it.printf(actX + 16, stayY + (stayH - 26) / 2, id(font_medium), cG3, "%s", stay_c.c_str());
+        sticky_ha::drawToggleSwitch(it, actX + actW - 70, stayY + (stayH - 28) / 2, 54, 28, id(stay_awake_local));
 
-        constexpr int ap_y = 604;
+        const int apY = land ? 160 : 614, apH = land ? 84 : 74;
         if (ap_up) {
-          it.filled_rectangle(24, ap_y, 432, 56, COLOR_OFF);
-          it.printf(240, ap_y + 14, id(font_medium), COLOR_ON, TextAlign::TOP_CENTER, "%s", tr.btn_ap_reboot);
+          sticky_ha::fillRRect(it, actX, apY, actW, apH, 12, cG3);
+          it.printf(actX + actW / 2, apY + (apH - 26) / 2, id(font_medium), cG0, TextAlign::TOP_CENTER, "%s", tr.btn_ap_reboot);
         } else {
-          it.rectangle(24, ap_y, 432, 56, COLOR_OFF);
-          it.printf(240, ap_y + 14, id(font_medium), COLOR_OFF, TextAlign::TOP_CENTER, "%s", tr.btn_ap_open);
+          sticky_ha::drawDashedRRect(it, actX, apY, actW, apH, cG3, 8, 6);
+          it.printf(actX + actW / 2, apY + (apH - 26) / 2, id(font_medium), cG3, TextAlign::TOP_CENTER, "%s", tr.btn_ap_open);
         }
 
-        // Page hint at bottom
-        it.printf(240, 760, id(font_small), COLOR_OFF, TextAlign::TOP_CENTER, "%s", tr.lbl_nav_p2_footer);
+        // Unified Bottom Nav Bar (cG3 Pure Black)
+        it.line(navX, navY - 2, cw - navX, navY - 2, cG3);
+        it.line(cw / 2, navY + 6, cw / 2, navY + navH - 6, cG3);
+        it.printf(navX + navW / 4, navY + (land ? 10 : 14), id(font_small), cG3, TextAlign::TOP_CENTER, "%s",
+                  is_en ? "← Home Control" : "← 家電控制");
+        it.printf(cw - navX - navW / 4, navY + (land ? 10 : 14), id(font_small), cG3, TextAlign::TOP_CENTER, "%s",
+                  is_en ? "Voice Chat →" : "語音對話 →");
       }
 
-      // Floating ••• System Switcher Menu (expanded overlay only, unified 4-row Tri-Boot card)
+      // Floating ••• System Switcher Menu (Mode A: 1-bit Scrim + Dithered Shadow + Dithered Rows)
       if (id(menu_open)) {
-        it.filled_rectangle(36, 156, 408, 500, COLOR_ON);
-        it.rectangle(36, 156, 408, 500, COLOR_OFF);
-        it.rectangle(38, 158, 404, 496, COLOR_OFF);
+        sticky_ha::drawScrim1Bit(it, cw, ch);
+        const int mw = land ? 548 : 432, mh = land ? 428 : 492;
+        const int mx = (cw - mw) / 2, my = land ? 26 : 156;
+        sticky_ha::fillRRect(it, mx - 6, my - 6, mw + 12, mh + 12, 16, cG0);
+        sticky_ha::fillRRectDither1Bit(it, mx + 4, my + 4, mw, mh, 14, 25);
+        sticky_ha::fillRRect(it, mx, my, mw, mh, 14, cG0);
+        sticky_ha::drawRRectThick(it, mx, my, mw, mh, 14, 2, cG3);
 
-        // Status header ONLY visible when ••• menu is expanded
+        const int closeSize = 44;
+        const int closeX = mx + mw - 10 - closeSize;
+        const int closeY = my + 10;
+        const int webW = land ? 92 : 84, webH = 38;
+        const int webX = closeX - 8 - webW, webY = my + 12;
+
         float bat = id(battery_level).state;
         float bi = id(battery_current).state;
         bool usb_on = id(usb_power).state;
         bool wok = id(wifi_client).is_connected();
         const char *m_tag = (!isnan(bi) && bi >= -5.0f) ? tr.tag_charging : (usb_on ? tr.tag_usb_pwr : "");
-        if (isnan(bat)) {
-          it.printf(54, 170, id(font_small), COLOR_OFF, tr.lbl_bat_na_fmt, m_tag);
-        } else {
-          it.printf(54, 170, id(font_small), COLOR_OFF, tr.lbl_bat_fmt, static_cast<unsigned>(bat), m_tag);
-        }
-        it.printf(54, 198, id(font_small), COLOR_OFF, "Wi-Fi: %s",
-                  wok ? id(wifi_ssid_info).state.c_str() : tr.lbl_wifi_disc);
-        it.line(50, 232, 430, 232, COLOR_OFF);
+        char hdr1[64], hdr2[64];
+        if (isnan(bat)) snprintf(hdr1, sizeof(hdr1), tr.lbl_bat_na_fmt, m_tag);
+        else snprintf(hdr1, sizeof(hdr1), tr.lbl_bat_fmt, static_cast<unsigned>(bat), m_tag);
+        snprintf(hdr2, sizeof(hdr2), "Wi-Fi: %s", wok ? id(wifi_ssid_info).state.c_str() : tr.lbl_wifi_disc);
+        const int hdrMaxW = std::max(80, webX - (mx + 18) - 8);
+        it.printf(mx + 18, my + 12, id(font_small), cG3, "%s", sticky_ha::clipLabel(it, hdr1, id(font_small), hdrMaxW).c_str());
+        it.printf(mx + 18, my + 40, id(font_small), cG3, "%s", sticky_ha::clipLabel(it, hdr2, id(font_small), hdrMaxW).c_str());
+
+        sticky_ha::drawRRectThick(it, webX, webY, webW, webH, 8, 2, cG3);
+        it.printf(webX + webW / 2, webY + 8, id(font_small), cG3, TextAlign::TOP_CENTER, "%s", tr.pill_web_short);
+
+        sticky_ha::fillRRectDither1Bit(it, closeX + 4, closeY + 4, 36, 36, 8, 12);
+        sticky_ha::drawRRectThick(it, closeX + 4, closeY + 4, 36, 36, 8, 1, cG3);
+        sticky_ha::drawBitmap16(it, sticky_ui_theme::kIconClose16, closeX + 14, closeY + 14, cG3);
+
+        const int rowY0 = land ? 98 : 244;
+        it.line(mx + 14, rowY0 - 10, mx + mw - 14, rowY0 - 10, cG3);
 
         const char *titles[3] = {tr.title_ota0, tr.title_ota1, tr.title_ota2};
+        const int rowStride = land ? 70 : 76;
+        const int rowH = land ? 58 : 62;
         for (int i = 0; i < 4; i++) {
-          int by = 255 + i * 78;
+          int by = rowY0 + i * rowStride;
           bool sel = (id(menu_sel) == i);
           char row_lbl[56];
           if (i < 3) {
             if (i == 1) snprintf(row_lbl, sizeof(row_lbl), tr.lbl_current_fmt, titles[i]);
-            else snprintf(row_lbl, sizeof(row_lbl), "%s (ota_%d)", titles[i], i);
+            else snprintf(row_lbl, sizeof(row_lbl), "%s", titles[i]);
           } else {
             snprintf(row_lbl, sizeof(row_lbl), "%s", tr.btn_deep_sleep);
           }
           if (sel) {
-            it.filled_rectangle(54, by, 372, 64, COLOR_OFF);
-            it.printf(74, by + 18, id(font_medium), COLOR_ON, "%s", row_lbl);
+            sticky_ha::fillRRect(it, mx + 18, by, mw - 36, rowH, 10, cG3);
+            it.printf(mx + 36, by + (rowH - 26) / 2, id(font_medium), cG0, "%s", row_lbl);
           } else {
-            it.rectangle(54, by, 372, 64, COLOR_OFF);
-            it.printf(74, by + 18, id(font_medium), COLOR_OFF, "%s", row_lbl);
+            sticky_ha::fillRRectDither1Bit(it, mx + 18, by, mw - 36, rowH, 10, 12);
+            sticky_ha::drawRRectThick(it, mx + 18, by, mw - 36, rowH, 10, 1, cG3);
+            it.printf(mx + 36, by + (rowH - 26) / 2, id(font_medium), cG3, "%s", row_lbl);
           }
         }
-        it.line(50, 584, 430, 584, COLOR_OFF);
-        it.printf(240, 606, id(font_small), COLOR_OFF, TextAlign::TOP_CENTER, "%s", tr.btn_close_menu_ok);
+        const int lineY = my + mh - (land ? 48 : 54);
+        it.line(mx + 14, lineY, mx + mw - 14, lineY, cG3);
+        const std::string foot_c = sticky_ha::clipLabel(it, tr.btn_close_menu_ok, id(font_small), mw - 24);
+        it.printf(cw / 2, lineY + 12, id(font_small), cG3, TextAlign::TOP_CENTER, "%s", foot_c.c_str());
+      }
+
+      // 2-Step Confirmation Modal for High-Risk AP Hotspot Button (Mode A 1-bit)
+      if (id(ap_confirm_open)) {
+        sticky_ha::drawScrim1Bit(it, cw, ch);
+        const int ax = (cw - 392) / 2, ay = land ? 116 : 268;
+        sticky_ha::fillRRect(it, ax - 6, ay - 6, 404, 244, 16, cG0);
+        sticky_ha::fillRRectDither1Bit(it, ax + 4, ay + 4, 392, 232, 14, 25);
+        sticky_ha::fillRRect(it, ax, ay, 392, 232, 14, cG0);
+        sticky_ha::drawRRectThick(it, ax, ay, 392, 232, 14, 2, cG3);
+        it.printf(cw / 2, ay + 24, id(font_large), cG3, TextAlign::TOP_CENTER, "%s",
+                  is_en ? "Open Setup AP?" : "啟動配網熱點？");
+        it.printf(cw / 2, ay + 82, id(font_small), cG3, TextAlign::TOP_CENTER, "%s",
+                  is_en ? "Wi-Fi disconnects & starts AP portal" : "確定中斷目前 Wi-Fi 並開啟熱點嗎？");
+        sticky_ha::fillRRectDither1Bit(it, ax + 20, ay + 154, 166, 56, 10, 12);
+        sticky_ha::drawRRectThick(it, ax + 20, ay + 154, 166, 56, 10, 1, cG3);
+        it.printf(ax + 103, ay + 170, id(font_medium), cG3, TextAlign::TOP_CENTER, "%s",
+                  is_en ? "Cancel" : "取消");
+        sticky_ha::fillRRect(it, ax + 206, ay + 154, 166, 56, 10, cG3);
+        it.printf(ax + 289, ay + 170, id(font_medium), cG0, TextAlign::TOP_CENTER, "%s",
+                  is_en ? "Confirm" : "確認開啟");
       }

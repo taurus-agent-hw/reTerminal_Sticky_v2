@@ -73,10 +73,45 @@ STUDIO_HTML = r"""<!doctype html>
         <option value="1">時鐘 ＋ AI 語音備忘錄瀏覽卡片</option>
       </select>
     </div>
+    <div class="row"><label>省電模式（三系統共用）</label>
+      <select id="power_profile">
+        <option value="eco">省電 (Eco：30s休眠 / 5分跳鐘 / 夜間停更)</option>
+        <option value="balanced">標準 (Balanced：45s休眠 / 1分跳鐘 / 夜間停更)</option>
+        <option value="active">高響應 (Active：120s休眠 / 全天候更新)</option>
+      </select>
+    </div>
     <div class="row"><label>白天盤中自動輪動</label>
       <select id="day_include_clock">
         <option value="false">僅輪動股票 1~3 頁（預設）</option>
         <option value="true">股票 1~3 頁 ＋ 時鐘頁一起輪動</option>
+      </select>
+    </div>
+    <div class="row"><label>螢幕方向（三系統共用）</label>
+      <select id="rot_mode">
+        <option value="0">自動四向旋轉（直/橫全向）</option>
+        <option value="1">僅直立自動翻轉 (0°/180°)</option>
+        <option value="2">鎖定直式 (0°)</option>
+        <option value="3">鎖定橫式 (90°)</option>
+        <option value="4">鎖定倒置直式 (180°)</option>
+        <option value="5">鎖定反向橫式 (270°)</option>
+      </select>
+    </div>
+    <div class="row"><label>嗶嗶提示音（三系統共用）</label>
+      <select id="buzzer_enabled">
+        <option value="true">開啟（按鍵與提示音效，夜間自動靜音）</option>
+        <option value="false">全面靜音（關閉所有嗶嗶提示聲）</option>
+      </select>
+    </div>
+    <div class="row"><label>端側 VAD 靜音結束</label>
+      <select id="vad_auto_stop">
+        <option value="false">關閉（預設：僅裁剪頭尾靜音）</option>
+        <option value="true">開啟（靜音 2.2 秒自動結束）</option>
+      </select>
+    </div>
+    <div class="row"><label>Pi 時段自動切頁排程</label>
+      <select id="schedule_enabled">
+        <option value="false">關閉（手動切頁為主）</option>
+        <option value="true">開啟（晨間時鐘 → 台股 → 午後時鐘 → 美股夜盤）</option>
       </select>
     </div>
     <div class="row"><label>自動輪動秒數</label><input id="rotate_sec" type="number" min="10" max="600" value="20"></div>
@@ -84,6 +119,7 @@ STUDIO_HTML = r"""<!doctype html>
       <select id="locale"><option value="zh-TW">繁體中文 (zh-TW)</option><option value="en-US">English (en-US)</option></select>
     </div>
     <div class="row"><label>時區 (IANA)</label><input id="timezone" type="text" value="Asia/Taipei"></div>
+    <div id="envInfo" class="meta" style="margin:6px 0"></div>
     <div class="bar">
       <button onclick="savePrefs()">儲存並推播設定到 Sticky</button>
       <button class="sec" onclick="postCtrl({action:'force_refresh'})">立即重抓股價</button>
@@ -92,6 +128,9 @@ STUDIO_HTML = r"""<!doctype html>
       <button class="sec" onclick="setPage(2)">股2</button>
       <button class="sec" onclick="setPage(3)">股3</button>
     </div>
+    <h3 style="margin-top:16px">今日行程／待辦（顯示於看板時鐘頁，每行一筆，如 14:00 專案評審）</h3>
+    <textarea id="agendaTxt" rows="3" style="width:100%;padding:8px;border:1px solid var(--line);border-radius:8px;font:inherit"></textarea>
+    <div class="bar"><button class="sec" onclick="saveAgenda()">更新今日行程</button></div>
   </div>
 
   <div class="card pane hidden" id="pane-art">
@@ -124,14 +163,25 @@ STUDIO_HTML = r"""<!doctype html>
   </div>
 
   <div class="card pane hidden" id="pane-stocks">
-    <h2>台美股看板設定（3 頁 × 4 格）</h2>
+    <h2>台美股看板設定（日間 3 頁 ＋ 夜間美股替換頁）</h2>
+    <div id="fetchInfo" class="meta" style="margin-bottom:8px"></div>
     <div id="stockTables"></div>
     <h3 style="margin-top:16px">修改單一股票欄位</h3>
-    <div class="row"><label>分頁 (1~3)</label><input id="st_p" type="number" min="1" max="3" value="1"></div>
+    <div class="row"><label>目標分頁</label>
+      <select id="st_p">
+        <option value="1">第 1 頁（日間大盤／核心）</option>
+        <option value="2">第 2 頁（日間權值／金融）</option>
+        <option value="3">第 3 頁（日間全球焦點）</option>
+        <option value="4">夜間美股（美東開盤自動替換第 3 頁）</option>
+      </select>
+    </div>
     <div class="row"><label>欄位 (1~4)</label><input id="st_s" type="number" min="1" max="4" value="1"></div>
-    <div class="row"><label>代號 (如 2330 / NVDA)</label><input id="st_c" type="text" placeholder="2330"></div>
+    <div class="row"><label>代號 (如 2330 / NVDA / USD/TWD)</label><input id="st_c" type="text" placeholder="2330"></div>
     <div class="row"><label>名稱 (可留空自動查)</label><input id="st_n" type="text" placeholder=""></div>
-    <div class="bar"><button onclick="saveStockSlot()">更新並推送</button></div>
+    <div class="bar">
+      <button onclick="saveStockSlot()">更新並推送</button>
+      <button class="sec" onclick="testStock()">即時試抓驗證</button>
+    </div>
   </div>
 </div>
 
@@ -163,12 +213,23 @@ async function loadState(){
     const c = d.control || {};
     el('sleep_mode').value = c.sleep_mode || 'calendar';
     el('clock_view').value = String(c.clock_view ?? 0);
+    el('power_profile').value = c.power_profile || 'balanced';
     el('day_include_clock').value = String(!!c.day_include_clock);
+    el('rot_mode').value = String(c.rot_mode ?? (c.flip_180 ? 4 : 0));
+    el('buzzer_enabled').value = String(c.buzzer_enabled !== false);
+    el('vad_auto_stop').value = String(!!c.vad_auto_stop);
+    el('schedule_enabled').value = String(!!c.schedule_enabled);
     el('rotate_sec').value = c.rotate_sec || 20;
     el('locale').value = c.locale || d.locale || 'zh-TW';
     el('timezone').value = c.timezone || d.timezone || 'Asia/Taipei';
+    const ev = d.env || {};
+    const wTxt = (ev.weather_tmin !== undefined) ? `${ev.weather_tmin}°~${ev.weather_tmax}° (${ev.weather_pop||0}%)` : '未同步';
+    const hTxt = ev.holiday_label ? `今日假日：${ev.holiday_label}` : `當月假日遮罩：0x${(ev.holiday_mask||0).toString(16)}`;
+    el('envInfo').textContent = `天氣：${wTxt} | ${hTxt}`;
+    el('agendaTxt').value = (d.agenda || []).map(a => (a.t ? (a.t + ' ') : '') + (a.s || '')).join('\n');
     renderMemos(d.memos || []);
-    renderStocks(d.pages || []);
+    renderStocks(d.pages || [], d.us_night_page || null);
+    el('fetchInfo').textContent = '抓取狀態：' + (d.fetch_status || 'OK') + ' | 更新時間：' + (d.cached_at || '');
     refreshArtPreview();
     note('已載入最新狀態 (' + (d.cached_at||'') + ')');
   }catch(e){ note('讀取失敗: ' + e.message, true); }
@@ -190,12 +251,19 @@ function savePrefs(){
     action:'set_preferences',
     sleep_mode: el('sleep_mode').value,
     clock_view: Number(el('clock_view').value),
+    power_profile: el('power_profile').value,
     day_include_clock: el('day_include_clock').value === 'true',
+    flip_180: Number(el('rot_mode').value) === 4,
+    rot_mode: Number(el('rot_mode').value),
+    buzzer_enabled: el('buzzer_enabled').value === 'true',
+    vad_auto_stop: el('vad_auto_stop').value === 'true',
+    schedule_enabled: el('schedule_enabled').value === 'true',
     rotate_sec: Number(el('rotate_sec').value),
     locale: el('locale').value,
     timezone: el('timezone').value.trim(),
   });
 }
+function saveAgenda(){ postCtrl({action:'set_agenda', text: el('agendaTxt').value}); }
 function setPage(p){ postCtrl({action:'set_page', page:p}); }
 async function uploadArt(usbPush){
   const f = el('imgFile').files[0];
@@ -224,25 +292,46 @@ function renderMemos(list){
       + (m.transcript ? `<div class="meta" style="margin-top:6px">逐字稿：${esc(m.transcript)}</div>` : '')
       + (aud ? `<audio controls preload="none" src="${aud}" style="width:100%;margin-top:8px"></audio>` : '')
       + `<div class="bar"><button class="sec" onclick="pushMemo('${escA(m.title||'AI 備忘錄')}','${escA(m.summary_short||m.summary||m.transcript||'')}')">推播到看板</button>`
+      + `<button class="sec" onclick="editMemo('${escA(m.id||'')}','${escA(m.title||'')}','${escA(m.summary_short||m.summary||'')}')">編輯</button>`
       + `<button class="danger" onclick="delMemo('${escA(m.id||'')}')">刪除</button></div>`;
     box.appendChild(div);
   });
 }
 function pushMemo(title, body){ postCtrl({action:'push_notice', title, body}); }
+async function editMemo(id, curTitle, curBody){
+  if(!id) return;
+  const title = prompt('編輯標題：', curTitle);
+  if(title === null) return;
+  const body = prompt('編輯摘要內容：', curBody);
+  if(body === null) return;
+  try{ await api('/api/studio/memos/' + encodeURIComponent(id), {method:'PUT', headers:hdrs(true), body:JSON.stringify({title, body})}); loadState(); }
+  catch(e){ note('編輯失敗: ' + e.message, true); }
+}
 async function delMemo(id){
   if(!id) return;
   try{ await api('/api/studio/memos/' + encodeURIComponent(id), {method:'DELETE', headers:hdrs(false)}); loadState(); }
   catch(e){ note('刪除失敗: ' + e.message, true); }
 }
-function renderStocks(pages){
+function renderStocks(pages, usNight){
   const box = el('stockTables'); box.innerHTML = '';
   pages.forEach(p=>{
     const rows = (p.items||[]).map((it,idx)=>`<tr><td>${idx+1}</td><td><b>${esc(it[0])}</b></td><td>${esc(it[1])}</td><td>${esc(it[2])}</td><td>${esc(it[3])}</td></tr>`).join('');
     box.innerHTML += `<h3>第 ${p.p} 頁：${esc(p.title||'')} (${esc(p.ts||'')})</h3><table><tr><th>#</th><th>代號</th><th>名稱</th><th>報價</th><th>漲跌</th></tr>${rows}</table>`;
   });
+  if(usNight && Array.isArray(usNight.items)){
+    const rows = usNight.items.map((it,idx)=>`<tr><td>${idx+1}</td><td><b>${esc(it.code||'')}</b></td><td>${esc(it.name||'')}</td><td colspan="2" class="meta">YF: ${esc(it.yf||'')}</td></tr>`).join('');
+    box.innerHTML += `<h3>夜間美股替換清單（自動取代第 3 頁）：${esc(usNight.title||'')}</h3><table><tr><th>#</th><th>代號</th><th>名稱</th><th colspan="2">報價來源</th></tr>${rows}</table>`;
+  }
 }
 function saveStockSlot(){
   postCtrl({action:'update_stock_slot', page:Number(el('st_p').value), slot:Number(el('st_s').value), code:el('st_c').value, name:el('st_n').value});
+}
+async function testStock(){
+  try{
+    note('試抓即時報價中...');
+    const d = await api('/sticky-ha-control', {method:'POST', headers:hdrs(true), body:JSON.stringify({action:'test_stock', code:el('st_c').value, name:el('st_n').value})});
+    note(`試抓成功：${d.spec.code} (${d.spec.name}) = ${d.price} (${d.change})`);
+  }catch(e){ note('試抓失敗: ' + e.message, true); }
 }
 function esc(s){ return String(s).replace(/[&<>"]/g, c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c])); }
 function escA(s){ return esc(s).replace(/'/g, '&#39;'); }

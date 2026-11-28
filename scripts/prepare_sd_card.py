@@ -119,18 +119,46 @@ def extract_tc_fonts(fonts_dir: Path, extra_font_dir: Path | None = None) -> Non
             print(f"[FONT] Populated CJK fallback -> {fallback_sans}")
 
 
-def sync_sd_shared_config(sd_root: Path, timezone: str, locale: str) -> None:
-    """Write or update /sticky/ota0_config.json with STICKY_TIMEZONE and STICKY_LOCALE."""
+def _normalize_power_profile(raw: str | None) -> str:
+    val = (raw or "").strip().lower()
+    if val in ("eco", "balanced", "active"):
+        return val
+    return "balanced"
+
+
+def _env_truthy(raw: str | None) -> bool:
+    return (raw or "").strip().lower() in ("1", "true", "yes", "on")
+
+
+def sync_sd_shared_config(
+    sd_root: Path,
+    timezone: str,
+    locale: str,
+    power_profile: str = "balanced",
+    ap_ssid: str = "",
+    ap_password: str = "",
+    ap_hidden: bool = False,
+    lat: float = 25.0330,
+    lon: float = 121.5654,
+    vad_auto_stop: bool = False,
+) -> None:
+    """Write or update /sticky/ota0_config.json with shared timezone, locale, power profile, geo, VAD, and AP policy."""
     cfg_path = sd_root / "sticky" / "ota0_config.json"
     cfg_path.parent.mkdir(parents=True, exist_ok=True)
     data: dict[str, object] = {
         "timezone": timezone,
         "locale": locale,
+        "power_profile": _normalize_power_profile(power_profile),
         "rotate_sec": 20,
         "default_page": 0,
         "imu_tap_wake": False,
+        "flip_180": False,
+        "vad_auto_stop": bool(vad_auto_stop),
+        "lat": round(float(lat), 4),
+        "lon": round(float(lon), 4),
         "quiet_start_hour": 22,
         "quiet_end_hour": 7,
+        "ap_hidden": bool(ap_hidden),
     }
     if cfg_path.is_file():
         try:
@@ -143,8 +171,25 @@ def sync_sd_shared_config(sd_root: Path, timezone: str, locale: str) -> None:
         data["timezone"] = timezone
     if locale:
         data["locale"] = locale
+    data["power_profile"] = _normalize_power_profile(power_profile)
+    data["vad_auto_stop"] = bool(vad_auto_stop)
+    data["lat"] = round(float(lat), 4)
+    data["lon"] = round(float(lon), 4)
+    data["ap_hidden"] = bool(ap_hidden)
+    ap_ssid_clean = ap_ssid.strip()[:31]
+    if ap_ssid_clean:
+        data["ap_ssid"] = ap_ssid_clean
+    ap_pass_clean = ap_password.strip()[:63]
+    if len(ap_pass_clean) >= 8:
+        data["ap_password"] = ap_pass_clean
+    elif ap_pass_clean:
+        print("[CONFIG] Warning: STICKY_AP_PASSWORD < 8 chars ignored; device will generate an 8-char random WPA2 PIN.")
     cfg_path.write_text(json.dumps(data, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
-    print(f"[CONFIG] Synced {cfg_path} (timezone={data['timezone']}, locale={data['locale']})")
+    ap_pass_state = "configured" if len(str(data.get("ap_password") or "")) >= 8 else "auto-pin"
+    print(
+        f"[CONFIG] Synced {cfg_path} (timezone={data['timezone']}, locale={data['locale']}, "
+        f"power_profile={data['power_profile']}, ap_hidden={data['ap_hidden']}, ap_pass={ap_pass_state})"
+    )
 
 
 def file_sha256(path: Path) -> str:
@@ -467,6 +512,15 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--font-dir", default=None, help="Directory holding Noto CJK .ttc collections")
     ap.add_argument("--timezone", default=None, help="Default timezone written to /sticky/ota0_config.json")
     ap.add_argument("--locale", default=None, help="Default UI locale (zh-TW or en-US) written to /sticky/ota0_config.json")
+    ap.add_argument(
+        "--power-profile",
+        choices=["eco", "balanced", "active"],
+        default=None,
+        help="Default power profile (eco/balanced/active) written to /sticky/ota0_config.json",
+    )
+    ap.add_argument("--ap-ssid", default=None, help="Optional custom Web Studio AP SSID")
+    ap.add_argument("--ap-password", default=None, help="Optional Web Studio WPA2 password (>= 8 chars)")
+    ap.add_argument("--ap-hidden", action="store_true", default=None, help="Hide Web Studio SoftAP SSID broadcast")
     ap.add_argument("--scanned", action="append", default=None, help="Force PDF filename to render as scanned .xtch")
     ap.add_argument("--min-text-chars", type=float, default=None, help="Auto-detect scanned PDF below N chars/page")
     ap.add_argument("--skip-fonts", action="store_true", help="Skip extracting Noto CJK OTF fonts")
@@ -487,6 +541,19 @@ def main(argv: list[str] | None = None) -> int:
     tz_val = (args.timezone or os.environ.get("STICKY_TIMEZONE", "Asia/Taipei")).strip() or "Asia/Taipei"
     loc_raw = (args.locale or os.environ.get("STICKY_LOCALE", "zh-TW")).strip()
     loc_val = "en-US" if loc_raw.lower().startswith("en") else "zh-TW"
+    power_profile = _normalize_power_profile(args.power_profile or os.environ.get("STICKY_POWER_PROFILE", "balanced"))
+    ap_ssid = (args.ap_ssid if args.ap_ssid is not None else os.environ.get("STICKY_AP_SSID", "")).strip()
+    ap_password = (args.ap_password if args.ap_password is not None else os.environ.get("STICKY_AP_PASSWORD", "")).strip()
+    ap_hidden = bool(args.ap_hidden) if args.ap_hidden is not None else _env_truthy(os.environ.get("STICKY_AP_HIDDEN", "0"))
+    try:
+        lat_val = float(os.environ.get("STICKY_LAT", "25.0330") or "25.0330")
+    except ValueError:
+        lat_val = 25.0330
+    try:
+        lon_val = float(os.environ.get("STICKY_LON", "121.5654") or "121.5654")
+    except ValueError:
+        lon_val = 121.5654
+    vad_auto_stop = _env_truthy(os.environ.get("STICKY_VAD_AUTO_STOP", "0"))
     threshold = args.min_text_chars if args.min_text_chars is not None else float(
         os.environ.get("STICKY_SCANNED_TEXT_THRESHOLD", "25")
     )
@@ -510,7 +577,18 @@ def main(argv: list[str] | None = None) -> int:
     ]:
         d.mkdir(parents=True, exist_ok=True)
 
-    sync_sd_shared_config(sd_root, tz_val, loc_val)
+    sync_sd_shared_config(
+        sd_root,
+        tz_val,
+        loc_val,
+        power_profile=power_profile,
+        ap_ssid=ap_ssid,
+        ap_password=ap_password,
+        ap_hidden=ap_hidden,
+        lat=lat_val,
+        lon=lon_val,
+        vad_auto_stop=vad_auto_stop,
+    )
 
     if args.sleep_image:
         src_img = Path(args.sleep_image)

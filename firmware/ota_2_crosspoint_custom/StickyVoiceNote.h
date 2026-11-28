@@ -25,6 +25,21 @@ struct TickResult {
   bool needsPageRedraw = false;  // true once a toast expires and the page should repaint
 };
 
+enum class FlushStatus : uint8_t {
+  Ok = 0,
+  Empty,
+  NoUrl,
+  WifiFailed,
+  HttpFailed,
+};
+
+struct FlushReport {
+  FlushStatus status = FlushStatus::Empty;
+  int sent = 0;
+  int remaining = 0;
+  int lastHttpCode = 0;
+};
+
 class StickyVoiceNoteManager {
  public:
   bool isRecording() const { return recording_; }
@@ -39,6 +54,7 @@ class StickyVoiceNoteManager {
   int countQueuedNotes() const;
 
   // Flush pending offline notes via temporary Wi-Fi -> HTTPS POST -> /notes/archive.
+  FlushReport flushOfflineQueueDetailed(GfxRenderer& renderer, int maxFlush = 10);
   int flushOfflineQueue(GfxRenderer& renderer, int maxFlush = 10);
 
   // Start capturing 16kHz mono PCM into PSRAM (up to 60s = 1.92MB, zero SPI2 access while recording).
@@ -65,6 +81,7 @@ class StickyVoiceNoteManager {
   unsigned long recordStartMs_ = 0;
   unsigned long lastCornerTapMs_ = 0;
   sticky_voice_core::ChunkedWavBuffer wavBuf_;
+  sticky_voice_core::SilenceAutoStopTracker vadTracker_;
   NoteContext ctx_;
 };
 

@@ -1,3 +1,80 @@
+diff --git a/libs/display/FreeInkDisplay/include/FreeInkDisplay.h b/libs/display/FreeInkDisplay/include/FreeInkDisplay.h
+index aa581c9..9874e0c 100644
+--- a/libs/display/FreeInkDisplay/include/FreeInkDisplay.h
++++ b/libs/display/FreeInkDisplay/include/FreeInkDisplay.h
+@@ -168,6 +168,7 @@ class FreeInkDisplay {
+ #endif
+ 
+   void displayBuffer(RefreshMode mode = FAST_REFRESH, bool turnOffScreen = false);
++  bool seedRetainedFrame(const uint8_t* buf, uint32_t size);
+ 
+   // Non-blocking refresh: pushes the frame, starts the panel waveform, and
+   // returns (~25 ms) while the panel refreshes on its own (~0.3-2 s). Poll
+diff --git a/libs/display/FreeInkDisplay/src/FreeInkDisplay.cpp b/libs/display/FreeInkDisplay/src/FreeInkDisplay.cpp
+index bafb646..779a5b9 100644
+--- a/libs/display/FreeInkDisplay/src/FreeInkDisplay.cpp
++++ b/libs/display/FreeInkDisplay/src/FreeInkDisplay.cpp
+@@ -310,6 +310,14 @@ void FreeInkDisplay::begin() {
+   _driver->begin(_bus);
+ }
+ 
++bool FreeInkDisplay::seedRetainedFrame(const uint8_t* buf, uint32_t size) {
++  if (!_driver || !buf || size != bufferSize) return false;
++#ifndef EINK_DISPLAY_SINGLE_BUFFER_MODE
++  if (frameBufferActive) memcpy(frameBufferActive, buf, size);
++#endif
++  return _driver->seedRetainedFrame(buf, size);
++}
++
+ // ============================================================================
+ // Framebuffer composition (facade-owned; no driver involvement)
+ // ============================================================================
+diff --git a/libs/display/FreeInkDisplay/src/driver/PanelDriver.h b/libs/display/FreeInkDisplay/src/driver/PanelDriver.h
+index fa986b4..41ac3e6 100644
+--- a/libs/display/FreeInkDisplay/src/driver/PanelDriver.h
++++ b/libs/display/FreeInkDisplay/src/driver/PanelDriver.h
+@@ -113,6 +113,15 @@ class PanelDriver {
+     (void)buf;
+   }
+ 
++  // Seed driver's retained host-side previous frame after deep-sleep begin()
++  // so subsequent FAST_REFRESH diffs against the physical glass instead of
++  // forcing an initial FULL_REFRESH black flash.
++  virtual bool seedRetainedFrame(const uint8_t* buf, uint32_t size) {
++    (void)buf;
++    (void)size;
++    return false;
++  }
++
+   // Paint a B/W rectangle over the last absolute gray image, or restore it (fb == nullptr).
+   // Returns false without painting when no retained image is available. May repaint the full panel.
+   virtual bool displayRetainedGrayscaleOverlay(EpdBus& bus, const uint8_t* fb, uint16_t x, uint16_t y,
+diff --git a/libs/display/FreeInkDisplay/src/driver/Ssd2677Driver.h b/libs/display/FreeInkDisplay/src/driver/Ssd2677Driver.h
+index c86b342..c466433 100644
+--- a/libs/display/FreeInkDisplay/src/driver/Ssd2677Driver.h
++++ b/libs/display/FreeInkDisplay/src/driver/Ssd2677Driver.h
+@@ -26,6 +26,7 @@
+ // on a Sticky when stickyHasSsd2677().
+ 
+ #include <BoardConfig.h>
++#include <cstring>
+ 
+ #include "PanelDriver.h"
+ #include "X4ProTextAa.h"
+@@ -70,6 +71,13 @@ class Ssd2677Driver : public PanelDriver {
+     _grayPending = false;
+     if (BoardConfig::ACTIVE.board != BoardConfig::Board::Sticky) _needsInitialFull = true;
+   }
++  bool seedRetainedFrame(const uint8_t* buf, uint32_t size) override {
++    if (!buf || !_old || size != geometry().bufferSize) return false;
++    std::memcpy(_old, buf, size);
++    _needsInitialFull = false;
++    _glassUnknown = false;
++    return true;
++  }
+   void beginGrayscale(EpdBus& bus, const uint8_t* fb, GrayscaleMode mode, RefreshMode fallback, bool turnOff) override;
+   void copyGrayscaleLsb(EpdBus& bus, const uint8_t* lsb) override;
+   void copyGrayscaleMsb(EpdBus& bus, const uint8_t* msb) override;
 diff --git a/libs/hardware/InputManager/include/InputManager.h b/libs/hardware/InputManager/include/InputManager.h
 index 5bd8743..1505946 100644
 --- a/libs/hardware/InputManager/include/InputManager.h

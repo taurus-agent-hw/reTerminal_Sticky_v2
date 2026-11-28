@@ -81,7 +81,8 @@ inline uint8_t readOrientationCode(TwoWire& wire = Wire) {
     return 0xFF;
   }
   if (std::abs(ay) >= std::abs(ax)) {
-    return (ay >= 0) ? 0 : 2;
+    // Hardware LSM6DS3TR-C mounts with -Y pointing up in standard 0-deg upright portrait.
+    return (ay < 0) ? 0 : 2;
   }
   return (ax >= 0) ? 1 : 3;
 }

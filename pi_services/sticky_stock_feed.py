@@ -157,16 +157,52 @@ def normalize_locale(raw: str | None, fallback: str = "zh-TW") -> str:
     return fallback
 
 
+def normalize_power_profile(raw: str | None, fallback: str = "balanced") -> str:
+    s = (raw or "").strip().lower().split(" ")[0]
+    if not s or "${" in s:
+        return fallback
+    if s.startswith(("eco", "low")) or s == "0":
+        return "eco"
+    if s.startswith(("act", "always", "high")) or s == "2":
+        return "active"
+    if s.startswith(("bal", "std", "norm")) or s == "1":
+        return "balanced"
+    return fallback
+
+
 TAIPEI_TZ = _resolve_tz("Asia/Taipei", fallback_hours=8)
 NEW_YORK_TZ = _resolve_tz("America/New_York", fallback_hours=-5)
 USER_TZ_NAME = clean_env_val("STICKY_TIMEZONE", "Asia/Taipei")
 USER_TZ = _resolve_tz(USER_TZ_NAME, fallback_hours=8)
 USER_LOCALE = normalize_locale(clean_env_val("STICKY_LOCALE", "zh-TW"))
+USER_POWER_PROFILE = normalize_power_profile(clean_env_val("STICKY_POWER_PROFILE", "balanced"))
+try:
+    USER_LAT = float(clean_env_val("STICKY_LAT", "25.0330") or "25.0330")
+except ValueError:
+    USER_LAT = 25.0330
+try:
+    USER_LON = float(clean_env_val("STICKY_LON", "121.5654") or "121.5654")
+except ValueError:
+    USER_LON = 121.5654
+USER_VAD_AUTO_STOP = clean_env_val("STICKY_VAD_AUTO_STOP", "0").lower() in ("1", "true", "yes", "on")
+USER_SCHEDULE_ENABLED = clean_env_val("STICKY_SCHEDULE_ENABLED", "0").lower() in ("1", "true", "yes", "on")
+HOLIDAY_URL_TEMPLATE = clean_env_val(
+    "STICKY_HOLIDAY_URL", "https://cdn.jsdelivr.net/gh/ruyut/TaiwanCalendar/data/{year}.json"
+)
+HA_URL = clean_env_val("HA_URL", "").rstrip("/")
+HA_TOKEN = clean_env_val("HA_TOKEN", "")
+HA_CALENDAR_ENTITY = clean_env_val("HA_CALENDAR_ENTITY", "")
+HA_TODO_ENTITY = clean_env_val("HA_TODO_ENTITY", "")
 
 STOCKS_EXAMPLE_CONFIG = _BASE_DIR / "config/stocks.example.json"
 STOCKS_CONFIG = Path(clean_env_val("STICKY_STOCKS_CONFIG", str(_BASE_DIR / "config/stocks.json")))
 NOTICE_FILE = Path(clean_env_val("STICKY_NOTICE_FILE", str(_BASE_DIR / "sticky_notice.txt")))
 MEMOS_FILE = Path(clean_env_val("STICKY_MEMOS_FILE", str(_PI_DIR / "sticky_memos.json")))
+AGENDA_FILE = Path(clean_env_val("STICKY_AGENDA_FILE", str(_PI_DIR / "sticky_agenda.json")))
+WEATHER_CACHE_FILE = Path(
+    clean_env_val("STICKY_WEATHER_CACHE_FILE", str(Path(tempfile.gettempdir()) / "sticky_weather_cache.json"))
+)
+HOLIDAY_CACHE_DIR = _PI_DIR
 SLEEP_BIN_FILE = Path(clean_env_val("STICKY_SLEEP_BIN_FILE", str(_PI_DIR / "sticky_sleep_screen.bin")))
 SYNC_CACHE_FILE = Path(
     clean_env_val("STICKY_SYNC_CACHE_FILE", str(Path(tempfile.gettempdir()) / "sticky_ble_sync_cache.json"))
@@ -266,6 +302,14 @@ def format_price(val: float, is_index: bool = False, is_fx: bool = False) -> str
     return f"{val:.2f}"
 
 
+def clean_stock_display_name(code: str, name: str) -> str:
+    """Normalize display name and strip malformed trailing TWSE/config suffix like 'xT'."""
+    s = (name or "").strip()
+    if s.endswith("xT"):
+        s = s[:-2].strip()
+    return s or code
+
+
 def format_pct(price: float, prev: float) -> str:
     if prev <= 0:
         return "--"
@@ -304,13 +348,28 @@ async def fetch_twse_mis(session: aiohttp.ClientSession, channels: list[str]) ->
     return out
 
 
-async def fetch_yahoo_chart(session: aiohttp.ClientSession, symbol: str) -> tuple[float, float]:
-    url = f"https://query1.finance.yahoo.com/v8/finance/chart/{symbol}?range=5d&interval=1d"
+def _normalize_spark_points(closes: list[float], max_pts: int = 12) -> list[int]:
+    vals = [float(c) for c in closes if c is not None and float(c) > 0]
+    if len(vals) < 2:
+        return []
+    if len(vals) > max_pts:
+        step = (len(vals) - 1) / float(max_pts - 1)
+        vals = [vals[min(len(vals) - 1, int(round(i * step)))] for i in range(max_pts)]
+    mn = min(vals)
+    mx = max(vals)
+    span = mx - mn
+    if span <= 1e-9:
+        return [16 for _ in vals]
+    return [max(0, min(32, int(round((v - mn) * 32.0 / span)))) for v in vals]
+
+
+async def fetch_yahoo_chart(session: aiohttp.ClientSession, symbol: str) -> tuple[float, float, list[int]]:
+    url = f"https://query1.finance.yahoo.com/v8/finance/chart/{symbol}?range=1mo&interval=1d"
     headers = {"User-Agent": "Mozilla/5.0"}
     try:
         async with session.get(url, headers=headers, timeout=aiohttp.ClientTimeout(total=8)) as resp:
             if resp.status != 200:
-                return 0.0, 0.0
+                return 0.0, 0.0, []
             data = await resp.json()
             res0 = data["chart"]["result"][0]
             meta = res0["meta"]
@@ -320,12 +379,14 @@ async def fetch_yahoo_chart(session: aiohttp.ClientSession, symbol: str) -> tupl
             mkt_time = int(meta.get("regularMarketTime") or 0)
             timestamps = res0.get("timestamp") or []
             closes = res0.get("indicators", {}).get("quote", [{}])[0].get("close", [])
+            spark: list[int] = []
             if timestamps and len(timestamps) == len(closes):
                 bars = [
                     (int(t), float(c))
                     for t, c in zip(timestamps, closes)
                     if t is not None and c is not None and float(c) > 0
                 ]
+                spark = _normalize_spark_points([b[1] for b in bars] + ([price] if price > 0 else []))
                 if len(bars) >= 2 and price > 0:
                     ex_tz = dt.timezone(dt.timedelta(seconds=gmtoffset))
                     last_bar_date = dt.datetime.fromtimestamp(bars[-1][0], ex_tz).date()
@@ -333,11 +394,12 @@ async def fetch_yahoo_chart(session: aiohttp.ClientSession, symbol: str) -> tupl
                     prev = bars[-2][1] if last_bar_date >= mkt_date else bars[-1][1]
             else:
                 valid_closes = [float(c) for c in closes if c is not None and float(c) > 0]
+                spark = _normalize_spark_points(valid_closes + ([price] if price > 0 else []))
                 if len(valid_closes) >= 2 and price > 0:
                     prev = valid_closes[-2] if abs(price - valid_closes[-1]) / price < 0.002 else valid_closes[-1]
-            return price, prev
+            return price, prev, spark
     except Exception:
-        return 0.0, 0.0
+        return 0.0, 0.0, []
 
 
 async def fetch_all_stock_pages(now: dt.datetime | None = None) -> list[dict[str, Any]]:
@@ -356,9 +418,7 @@ async def fetch_all_stock_pages(now: dt.datetime | None = None) -> list[dict[str
         yf_tasks = {}
         for page in pages_cfg:
             for item in page["items"]:
-                tw_key = item.get("twse", "")
-                tw = twse_map.get(tw_key, (0.0, 0.0, "")) if tw_key else (0.0, 0.0, "")
-                if tw[0] <= 0 or tw[1] <= 0:
+                if item.get("yf"):
                     yf_tasks[item["code"]] = asyncio.create_task(fetch_yahoo_chart(session, item["yf"]))
         yf_results = {k: await t for k, t in yf_tasks.items()}
 
@@ -397,6 +457,7 @@ async def fetch_all_stock_pages(now: dt.datetime | None = None) -> list[dict[str
     built_pages: list[dict[str, Any]] = []
     for page in pages_cfg:
         rows: list[list[str]] = []
+        sparks: list[list[int]] = []
         is_us_slot = use_us_page and page.get("p") == 3
         for item in page["items"]:
             code = item["code"]
@@ -404,8 +465,8 @@ async def fetch_all_stock_pages(now: dt.datetime | None = None) -> list[dict[str
             is_fx = "/" in code or item.get("yf", "").endswith("=X")
             tw_key = item.get("twse", "")
             price, prev, _ = twse_map.get(tw_key, (0.0, 0.0, "")) if tw_key else (0.0, 0.0, "")
+            yp, yprev, yspark = yf_results.get(code, (0.0, 0.0, []))
             if price <= 0 or prev <= 0:
-                yp, yprev = yf_results.get(code, (0.0, 0.0))
                 if yp > 0:
                     price = yp
                 if yprev > 0:
@@ -413,8 +474,10 @@ async def fetch_all_stock_pages(now: dt.datetime | None = None) -> list[dict[str
             price_str = format_price(price, is_index=is_idx, is_fx=is_fx) if price > 0 else "--"
             wait_lbl = "After Hours" if is_en else "盤後待更新"
             chg_str = format_pct(price, prev) if (price > 0 and prev > 0) else wait_lbl
-            disp_name = en_names.get(item["name"], item["name"]) if is_en else item["name"]
+            raw_disp = clean_stock_display_name(code, item["name"])
+            disp_name = en_names.get(raw_disp, raw_disp) if is_en else raw_disp
             rows.append([code, disp_name, price_str, chg_str])
+            sparks.append(yspark if isinstance(yspark, list) else [])
         src_tag = "US/FX" if is_us_slot else "TWSE/YF"
         raw_title = page["title"]
         raw_note = page["note"]
@@ -426,6 +489,7 @@ async def fetch_all_stock_pages(now: dt.datetime | None = None) -> list[dict[str
                 "note": en_notes.get(raw_note, raw_note) if is_en else raw_note,
                 "ts": f"{now_hm} {src_tag}",
                 "items": rows,
+                "sparks": sparks,
             }
         )
     return built_pages
@@ -528,6 +592,12 @@ def read_control_state() -> dict[str, Any]:
         "sleep_mode": "calendar",
         "clock_view": 0,
         "day_include_clock": False,
+        "power_profile": USER_POWER_PROFILE,
+        "flip_180": False,
+        "rot_mode": 0,
+        "buzzer_enabled": True,
+        "vad_auto_stop": USER_VAD_AUTO_STOP,
+        "schedule_enabled": USER_SCHEDULE_ENABLED,
         "rotate_sec": 20,
         "locale": USER_LOCALE,
         "timezone": USER_TZ_NAME,
@@ -566,10 +636,271 @@ def append_memo_entry(entry: dict[str, Any], limit: int = 50) -> list[dict[str, 
     return items
 
 
+def update_memo_entry(entry_id: str, title: str | None = None, body: str | None = None) -> tuple[bool, list[dict[str, Any]]]:
+    items = load_recent_memos(limit=50)
+    updated = False
+    for m in items:
+        if str(m.get("id") or "") == entry_id:
+            if title is not None:
+                m["title"] = str(title).strip()[:60]
+            if body is not None:
+                clean_b = str(body).strip()[:320]
+                m["summary_short"] = clean_b
+                m["summary"] = clean_b
+            updated = True
+            break
+    if updated:
+        _atomic_write_text(MEMOS_FILE, json.dumps(items, ensure_ascii=False, indent=2))
+    return updated, items
+
+
 def delete_memo_entry(entry_id: str) -> list[dict[str, Any]]:
     items = [m for m in load_recent_memos(limit=50) if str(m.get("id") or "") != entry_id]
     _atomic_write_text(MEMOS_FILE, json.dumps(items, ensure_ascii=False, indent=2))
     return items
+
+
+def load_agenda_items(limit: int = 5) -> list[dict[str, str]]:
+    if not AGENDA_FILE.exists():
+        return []
+    try:
+        data = json.loads(AGENDA_FILE.read_text(encoding="utf-8"))
+        raw = data.get("items", []) if isinstance(data, dict) else (data if isinstance(data, list) else [])
+        out: list[dict[str, str]] = []
+        for it in raw:
+            if not isinstance(it, dict):
+                continue
+            s = str(it.get("s") or it.get("title") or "").strip()[:64]
+            t = str(it.get("t") or it.get("time") or "").strip()[:14]
+            if s:
+                out.append({"t": t, "s": s})
+            if len(out) >= limit:
+                break
+        return out
+    except Exception:
+        return []
+
+
+def save_agenda_items(items: list[dict[str, Any]], limit: int = 5) -> list[dict[str, str]]:
+    clean: list[dict[str, str]] = []
+    for it in items:
+        if not isinstance(it, dict):
+            continue
+        s = str(it.get("s") or it.get("title") or "").strip()[:64]
+        t = str(it.get("t") or it.get("time") or "").strip()[:14]
+        if s:
+            clean.append({"t": t, "s": s})
+        if len(clean) >= limit:
+            break
+    _atomic_write_text(
+        AGENDA_FILE,
+        json.dumps({"updated_at": now_local().isoformat(timespec="seconds"), "items": clean}, ensure_ascii=False, indent=2),
+    )
+    return clean
+
+
+async def fetch_ha_agenda(now: dt.datetime | None = None, limit: int = 5) -> list[dict[str, str]]:
+    """Optional live pull from Home Assistant calendar/todo entities; falls back to locally saved agenda."""
+    local_items = load_agenda_items(limit=limit)
+    if not HA_URL or not HA_TOKEN or (not HA_CALENDAR_ENTITY and not HA_TODO_ENTITY):
+        return local_items
+    cur = _as_user_tz(now)
+    headers = {"Authorization": f"Bearer {HA_TOKEN}", "Content-Type": "application/json"}
+    merged: list[dict[str, str]] = []
+    try:
+        timeout = aiohttp.ClientTimeout(total=6)
+        async with aiohttp.ClientSession(timeout=timeout) as session:
+            if HA_CALENDAR_ENTITY:
+                start_iso = cur.replace(hour=0, minute=0, second=0, microsecond=0).isoformat()
+                end_iso = cur.replace(hour=23, minute=59, second=59, microsecond=0).isoformat()
+                url = f"{HA_URL}/api/calendars/{HA_CALENDAR_ENTITY}"
+                async with session.get(url, params={"start": start_iso, "end": end_iso}, headers=headers) as resp:
+                    if resp.status == 200:
+                        evs = await resp.json()
+                        if isinstance(evs, list):
+                            for ev in evs:
+                                summary = str(ev.get("summary") or "").strip()[:64]
+                                st = ev.get("start") or {}
+                                dt_str = str(st.get("dateTime") or "") if isinstance(st, dict) else ""
+                                hhmm = dt_str[11:16] if len(dt_str) >= 16 else ""
+                                if summary:
+                                    merged.append({"t": hhmm, "s": summary})
+            if HA_TODO_ENTITY and len(merged) < limit:
+                url = f"{HA_URL}/api/services/todo/get_items?return_response=true"
+                payload = {"entity_id": HA_TODO_ENTITY, "status": "needs_action"}
+                async with session.post(url, json=payload, headers=headers) as resp:
+                    if resp.status == 200:
+                        body = await resp.json()
+                        svc = body.get("service_response", body) if isinstance(body, dict) else {}
+                        ent = svc.get(HA_TODO_ENTITY, {}) if isinstance(svc, dict) else {}
+                        for td in ent.get("items", []) if isinstance(ent, dict) else []:
+                            summary = str(td.get("summary") or "").strip()[:64]
+                            if summary:
+                                merged.append({"t": "", "s": summary})
+    except Exception:
+        return local_items
+    if merged:
+        return save_agenda_items(merged, limit=limit)
+    return local_items
+
+
+_FIXED_TW_SOLAR_HOLIDAYS: dict[tuple[int, int], str] = {
+    (1, 1): "元旦",
+    (2, 28): "和平紀念日",
+    (4, 4): "兒童節",
+    (4, 5): "清明節",
+    (5, 1): "勞動節",
+    (10, 10): "國慶日",
+}
+
+
+async def _load_year_holidays(year: int) -> dict[str, str]:
+    """Load/cache Taiwan named national holidays {'YYYYMMDD': label} for `year` (fetches once/year)."""
+    cache_path = HOLIDAY_CACHE_DIR / f"sticky_holidays_{year}.json"
+    if cache_path.is_file():
+        try:
+            loaded = json.loads(cache_path.read_text(encoding="utf-8"))
+            if isinstance(loaded, dict):
+                return {str(k): str(v) for k, v in loaded.items()}
+        except Exception:
+            pass
+
+    parsed: dict[str, str] = {}
+    url = HOLIDAY_URL_TEMPLATE.format(year=year)
+    if url and "${" not in url:
+        try:
+            timeout = aiohttp.ClientTimeout(total=8)
+            async with aiohttp.ClientSession(timeout=timeout) as session:
+                async with session.get(url) as resp:
+                    if resp.status == 200:
+                        raw = await resp.json(content_type=None)
+                        if isinstance(raw, list):
+                            for row in raw:
+                                if not isinstance(row, dict):
+                                    continue
+                                if not row.get("isHoliday"):
+                                    continue
+                                desc = str(row.get("description") or "").strip()
+                                dstr = str(row.get("date") or "").strip()
+                                if desc and len(dstr) == 8 and dstr.isdigit():
+                                    parsed[dstr] = desc[:18]
+        except Exception:
+            pass
+
+    if parsed:
+        try:
+            _atomic_write_text(cache_path, json.dumps(parsed, ensure_ascii=False, indent=2))
+        except Exception:
+            pass
+        return parsed
+
+    # Offline fallback: fixed Taiwan statutory solar holidays
+    return {f"{year:04d}{m:02d}{d:02d}": lbl for (m, d), lbl in _FIXED_TW_SOLAR_HOLIDAYS.items()}
+
+
+async def fetch_daily_weather(now: dt.datetime | None = None, force: bool = False) -> dict[str, Any]:
+    """Fetch & cache local daily weather from Open-Meteo (free, no key) for up to 3 hours."""
+    cur = _as_user_tz(now)
+    now_ep = int(cur.timestamp())
+    if not force and WEATHER_CACHE_FILE.is_file():
+        try:
+            cached = json.loads(WEATHER_CACHE_FILE.read_text(encoding="utf-8"))
+            if isinstance(cached, dict) and (now_ep - int(cached.get("weather_ts", 0))) < 3 * 3600:
+                return cached
+        except Exception:
+            pass
+
+    url = (
+        f"https://api.open-meteo.com/v1/forecast?latitude={USER_LAT:.4f}&longitude={USER_LON:.4f}"
+        "&daily=weather_code,temperature_2m_max,temperature_2m_min,precipitation_probability_max"
+        "&timezone=auto&forecast_days=1"
+    )
+    try:
+        timeout = aiohttp.ClientTimeout(total=8)
+        async with aiohttp.ClientSession(timeout=timeout) as session:
+            async with session.get(url) as resp:
+                if resp.status == 200:
+                    data = await resp.json()
+                    daily = data.get("daily") or {}
+                    codes = daily.get("weather_code") or []
+                    tmins = daily.get("temperature_2m_min") or []
+                    tmaxs = daily.get("temperature_2m_max") or []
+                    pops = daily.get("precipitation_probability_max") or [0]
+                    if codes and tmins and tmaxs:
+                        out = {
+                            "weather_ts": now_ep,
+                            "weather_code": int(codes[0]),
+                            "weather_tmin": round(float(tmins[0]), 1),
+                            "weather_tmax": round(float(tmaxs[0]), 1),
+                            "weather_pop": max(0, min(100, int(pops[0] or 0))),
+                        }
+                        _atomic_write_text(WEATHER_CACHE_FILE, json.dumps(out, ensure_ascii=False))
+                        return out
+    except Exception:
+        pass
+
+    if WEATHER_CACHE_FILE.is_file():
+        try:
+            cached = json.loads(WEATHER_CACHE_FILE.read_text(encoding="utf-8"))
+            if isinstance(cached, dict):
+                return cached
+        except Exception:
+            pass
+    return {}
+
+
+async def build_env_packet(now: dt.datetime | None = None, force_weather: bool = False) -> dict[str, Any]:
+    cur = _as_user_tz(now)
+    hol_map = await _load_year_holidays(cur.year)
+    ym_prefix = f"{cur.year:04d}{cur.month:02d}"
+    mask = 0
+    for dstr in hol_map:
+        if dstr.startswith(ym_prefix) and len(dstr) == 8:
+            day = int(dstr[6:8])
+            if 1 <= day <= 31:
+                mask |= 1 << (day - 1)
+    today_key = f"{cur.year:04d}{cur.month:02d}{cur.day:02d}"
+    today_lbl = hol_map.get(today_key, "")
+    weather = await fetch_daily_weather(cur, force=force_weather)
+    pkt: dict[str, Any] = {
+        "t": "env",
+        "lat": round(USER_LAT, 4),
+        "lon": round(USER_LON, 4),
+        "holiday_ym": cur.year * 100 + cur.month,
+        "holiday_mask": mask,
+        "holiday_day": cur.day if today_lbl else 0,
+        "holiday_label": today_lbl,
+    }
+    pkt.update(weather)
+    return pkt
+
+
+DEFAULT_SCHEDULE_SLOTS: list[dict[str, Any]] = [
+    {"id": "morning_clock", "start": "07:30", "end": "08:54", "page": 0},
+    {"id": "tw_market", "start": "08:55", "end": "13:37", "page": 1},
+    {"id": "afternoon_clock", "start": "13:38", "end": "21:29", "page": 0},
+    {"id": "us_night", "start": "21:30", "end": "23:59", "page": 3},
+    {"id": "us_late", "start": "00:00", "end": "05:00", "page": 3},
+]
+
+
+def resolve_scheduled_page(now: dt.datetime | None = None, ctrl: dict[str, Any] | None = None) -> tuple[str, int] | None:
+    """Evaluate Pi time-slot playlist schedule; returns (slot_id, page) or None if disabled."""
+    c = ctrl if ctrl is not None else read_control_state()
+    if not bool(c.get("schedule_enabled", USER_SCHEDULE_ENABLED)):
+        return None
+    cur = _as_user_tz(now)
+    hm = cur.strftime("%H:%M")
+    slots = c.get("schedule_slots") if isinstance(c.get("schedule_slots"), list) else DEFAULT_SCHEDULE_SLOTS
+    for sl in slots:
+        if not isinstance(sl, dict):
+            continue
+        st = str(sl.get("start") or "")
+        en = str(sl.get("end") or "")
+        if st and en and st <= hm <= en:
+            p = max(0, min(3, int(sl.get("page", 0))))
+            return str(sl.get("id") or f"{st}-{en}"), p
+    return None
 
 
 def write_control_state(patch: dict[str, Any]) -> dict[str, Any]:
@@ -646,17 +977,44 @@ async def resolve_stock_spec(code: str, name: str = "", market: str = "auto") ->
     return {"code": clean_code, "name": clean_name or clean_code, "twse": "", "yf": clean_code}
 
 
+async def probe_stock_quote(code: str, name: str = "", market: str = "auto") -> dict[str, Any]:
+    """Resolve ticker and fetch a single live quote immediately for UI verification."""
+    spec = await resolve_stock_spec(code, name=name, market=market)
+    is_idx = spec["code"] == "TWII"
+    is_fx = "/" in spec["code"] or spec.get("yf", "").endswith("=X")
+    price, prev = 0.0, 0.0
+    async with aiohttp.ClientSession() as session:
+        if spec.get("twse"):
+            tw_map = await fetch_twse_mis(session, [spec["twse"]])
+            price, prev, _ = tw_map.get(spec["twse"], (0.0, 0.0, ""))
+        if price <= 0 or prev <= 0:
+            yp, yprev = await fetch_yahoo_chart(session, spec["yf"])
+            if yp > 0:
+                price = yp
+            if yprev > 0:
+                prev = yprev
+    return {
+        "ok": price > 0,
+        "spec": spec,
+        "price": format_price(price, is_index=is_idx, is_fx=is_fx) if price > 0 else "--",
+        "change": format_pct(price, prev) if (price > 0 and prev > 0) else "--",
+    }
+
+
 async def update_stock_slot(
     page_num: int, slot_num: int, code: str, name: str = "", market: str = "auto"
 ) -> dict[str, Any]:
-    if page_num not in (1, 2, 3):
-        raise ValueError("page must be 1..3")
+    if page_num not in (1, 2, 3, 4):
+        raise ValueError("page must be 1..3 or 4 (us_night_page)")
     if slot_num not in (1, 2, 3, 4):
         raise ValueError("slot must be 1..4")
 
     spec = await resolve_stock_spec(code, name=name, market=market)
     cfg = load_stocks_config()
-    target_page = next((p for p in cfg.get("pages", []) if int(p.get("p", 0)) == page_num), None)
+    if page_num == 4:
+        target_page = cfg.get("us_night_page") if isinstance(cfg.get("us_night_page"), dict) else None
+    else:
+        target_page = next((p for p in cfg.get("pages", []) if int(p.get("p", 0)) == page_num), None)
     if target_page is None or len(target_page.get("items", [])) < slot_num:
         raise ValueError(f"page {page_num} slot {slot_num} not found in stocks.json")
 
@@ -727,6 +1085,26 @@ def is_cache_fresh(
     return age < 86400
 
 
+def summarize_pages_health(pages: list[dict[str, Any]]) -> tuple[bool, int, int, str]:
+    total = 0
+    live = 0
+    for pg in pages:
+        for row in pg.get("items", []):
+            total += 1
+            if len(row) >= 3 and str(row[2]) not in ("", "--"):
+                live += 1
+    ok = (total > 0 and live > 0)
+    if total == 0:
+        status = "Empty"
+    elif live == total:
+        status = f"OK ({live}/{total})"
+    elif live > 0:
+        status = f"Partial ({live}/{total})"
+    else:
+        status = f"Fetch Failed (0/{total})"
+    return ok, live, total, status
+
+
 async def get_sync_snapshot(force: bool = False) -> dict[str, Any]:
     now = now_local()
     tz_name, _ = active_tz_info()
@@ -737,6 +1115,7 @@ async def get_sync_snapshot(force: bool = False) -> dict[str, Any]:
         pages = await fetch_all_stock_pages(now)
         write_sync_cache(pages, now)
         fetched_at = now
+    fetch_ok, live_cnt, total_cnt, fetch_status = summarize_pages_health(pages)
     compact_memos = [
         {
             "id": str(m.get("id") or ""),
@@ -747,8 +1126,14 @@ async def get_sync_snapshot(force: bool = False) -> dict[str, Any]:
         }
         for m in load_recent_memos(limit=5)
     ]
+    env_pkt = await build_env_packet(now, force_weather=force)
+    agenda_items = await fetch_ha_agenda(now, limit=5)
     return {
         "ok": True,
+        "fetch_ok": fetch_ok,
+        "live_count": live_cnt,
+        "total_count": total_cnt,
+        "fetch_status": fetch_status,
         "locale": loc_code,
         "timezone": tz_name,
         "in_market": is_tw_market_hours(now),
@@ -756,9 +1141,16 @@ async def get_sync_snapshot(force: bool = False) -> dict[str, Any]:
         "close_freeze": is_tw_close_freeze_window(now),
         "cached_at": _as_user_tz(fetched_at).isoformat() if fetched_at else now.isoformat(),
         "time": build_time_packet(now),
+        "env": env_pkt,
+        "agenda": agenda_items,
         "prefs": {
             "sleep_mode": str(ctrl.get("sleep_mode") or "calendar"),
             "clock_view": int(ctrl.get("clock_view", 0)),
+            "power_profile": normalize_power_profile(ctrl.get("power_profile"), USER_POWER_PROFILE),
+            "flip_180": bool(ctrl.get("flip_180", False)),
+            "rot_mode": int(ctrl.get("rot_mode", 4 if ctrl.get("flip_180", False) else 0)),
+            "buzzer_enabled": bool(ctrl.get("buzzer_enabled", True)),
+            "vad_auto_stop": bool(ctrl.get("vad_auto_stop", USER_VAD_AUTO_STOP)),
             "day_include_clock": bool(ctrl.get("day_include_clock", False)),
             "rotate_sec": int(ctrl.get("rotate_sec", 20)),
             "prefs_rev": int(ctrl.get("prefs_rev", 0)),
@@ -777,16 +1169,23 @@ async def get_ha_state(force: bool = False) -> dict[str, Any]:
     memos = load_recent_memos(limit=10)
     return {
         "ok": True,
+        "fetch_ok": snap["fetch_ok"],
+        "fetch_status": snap["fetch_status"],
+        "live_count": snap["live_count"],
+        "total_count": snap["total_count"],
         "locale": snap["locale"],
         "timezone": snap["timezone"],
         "cached_at": snap["cached_at"],
         "in_market": snap["in_market"],
         "us_session": snap["us_session"],
         "close_freeze": snap["close_freeze"],
+        "env": snap["env"],
+        "agenda": snap["agenda"],
         "pages": snap["pages"],
         "notice": snap["notice"],
         "recent_memos": memos,
         "control": ctrl,
         "stocks_config": cfg.get("pages", []),
+        "us_night_page": cfg.get("us_night_page", {}),
         "alternatives": cfg.get("alternatives", []),
     }

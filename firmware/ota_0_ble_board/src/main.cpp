@@ -35,11 +35,14 @@
 #include <utility>
 #include <vector>
 
+#include "sticky_astro.h"
 #include "sticky_board.h"
 #include "sticky_fonts.h"
+#include "sticky_frame_cache.h"
 #include "sticky_gfx.h"
 #include "sticky_i18n.h"
 #include "sticky_imu.h"
+#include "sticky_lunar.h"
 #include "sticky_menu.h"
 #include "sticky_multiboot.h"
 #include "sticky_preferences.h"
@@ -76,6 +79,18 @@
 
 #ifndef STICKY_BLE_SYNC_URL
 #define STICKY_BLE_SYNC_URL ""
+#endif
+
+#ifndef STICKY_LAT
+#define STICKY_LAT 25.0330f
+#endif
+
+#ifndef STICKY_LON
+#define STICKY_LON 121.5654f
+#endif
+
+#ifndef STICKY_VAD_AUTO_STOP
+#define STICKY_VAD_AUTO_STOP 0
 #endif
 
 SET_LOOP_TASK_STACK_SIZE(32768);
@@ -145,6 +160,8 @@ struct StockEntry {
   char name[48];
   char price[24];
   char change[32];
+  int16_t spark[12];
+  uint8_t sparkCount;
 };
 
 struct StockPageData {
@@ -168,7 +185,7 @@ Preferences prefs;
 sticky_menu::SystemMenu sysMenu(0);
 sticky_multiboot::OkHoldTracker okTracker;
 
-constexpr uint32_t kRtcMagic = 0x53544B38;
+constexpr uint32_t kRtcMagic = 0x53544B3C;
 constexpr unsigned long kInteractiveIdleMs = 45000UL;
 constexpr unsigned long kMenuIdleMs = 90000UL;
 constexpr unsigned long kBleTimerWindowMs = 3500UL;
@@ -198,6 +215,7 @@ struct StickyOta0RtcState {
   uint16_t rotateSec;
   uint8_t quietStartHour;
   uint8_t quietEndHour;
+  bool clockQuietPause;
   bool imuTapWake;
   bool prefsLoaded;
   float cachedTempC;
@@ -207,26 +225,61 @@ struct StickyOta0RtcState {
   uint8_t clockView;
   uint8_t sleepMode;
   bool dayIncludeClock;
+  uint8_t powerProfile;
   uint32_t prefsRev;
   uint32_t sleepImgRev;
+  bool flip180;
+  bool vadAutoStop;
+  float latDeg;
+  float lonDeg;
+  uint8_t rotMode;
+  uint8_t rotIdx;
+  bool quietEnabled;
+  bool buzzerEnabled;
+  bool fastSwitch;
+  uint8_t lastFullRefreshHour;
+  bool nightSaverShown;
 };
 
 RTC_DATA_ATTR StickyOta0RtcState rtcState = {
-    0, 0, -1, 0, 0, 0, 0, 0, 0, 0, 0, 20, 22, 7, false, false, NAN, NAN, 0, "CST-8", 0, 0, false, 0, 0};
+    0, 0, -1, 0, 0, 0, 0, 0, 0, 0, 0, 20, 22, 7, false, false, false, NAN, NAN, 0, "CST-8",
+    0, 0, false, 1, 0, 0, false, (STICKY_VAD_AUTO_STOP != 0), static_cast<float>(STICKY_LAT),
+    static_cast<float>(STICKY_LON), 0, 0, true, true, false, 255, false};
 
+struct AgendaEntry {
+  char time[16] = "";
+  char title[72] = "";
+};
+
+std::vector<AgendaEntry> cachedAgenda;
 std::vector<sticky_sd_bridge::MemoItem> cachedMemos;
 int cachedMemoIdx = 0;
 int cachedQueuedCount = 0;
 bool pendingWebStudioStart = false;
 bool pendingSleepImgSync = false;
+bool memoRecordingActive = false;
+bool localSettingsOpen = false;
+int localSettingsPage = 0;
+int localSettingsSel = 0;
+bool memoDeleteConfirmOpen = false;
+uint8_t autoFlipCandidate = 0xFF;
+uint8_t autoFlipHits = 0;
+bool imuOrientationReady = false;
 sticky_web_studio::WebStudioSession webStudio;
 
 [[noreturn]] void enterBoardDeepSleep(bool manualPowerOff = false);
+
+void onMenuRequestLocalSettings() {
+  localSettingsOpen = true;
+  localSettingsPage = 0;
+  localSettingsSel = 0;
+}
 
 void onMenuRequestWebStudio() { pendingWebStudioStart = true; }
 
 void onMenuSleepRequest() { enterBoardDeepSleep(true); }
 
+sticky_sleep_calendar::CalendarFooterTelemetry buildOta0CalTelem();
 sticky_menu::MenuConfig makeOta0MenuCfg();
 
 RunMode runMode = RunMode::BleDashboard;
@@ -237,7 +290,7 @@ bool displayInited = false;
 bool bleActive = false;
 bool gotBleSyncDone = false;
 bool forceFullRefreshOnce = false;
-bool useHalfRefresh = true;
+bool useHalfRefresh = false;
 bool carouselPaused = false;
 bool cachedUsbAttached = true;
 
@@ -258,8 +311,13 @@ bool bleConnected = false;
 char statusHeaderLine[64] = "BLE: 等待樹莓派連線推播";
 
 sticky_menu::MenuConfig makeOta0MenuCfg() {
-  return sticky_menu::MenuConfig{
-      0, statusHeaderLine, sticky_i18n::trBundle().pill_web_cfg, &onMenuRequestWebStudio, &onMenuSleepRequest};
+  const auto& tr = sticky_i18n::trBundle();
+  sticky_menu::MenuConfig cfg{
+      0, statusHeaderLine, tr.pill_local_cfg, &onMenuRequestLocalSettings,
+      tr.pill_web_short, &onMenuRequestWebStudio, &onMenuSleepRequest};
+  cfg.hasCalendarTelem = true;
+  cfg.calendarTelem = buildOta0CalTelem();
+  return cfg;
 }
 
 int lastRenderedMinute = -1;
@@ -302,12 +360,44 @@ std::vector<std::string> pendingPackets;
 NimBLECharacteristic* txChar = nullptr;
 
 bool isNowQuiet() {
+  return rtcState.quietEnabled &&
+         sticky_board::isQuietHours(cachedHour, rtcState.quietStartHour, rtcState.quietEndHour);
+}
+
+bool isInQuietWindow() {
   return sticky_board::isQuietHours(cachedHour, rtcState.quietStartHour, rtcState.quietEndHour);
 }
 
 void beepShort(uint16_t freqHz, uint16_t durMs) {
-  if (!isNowQuiet() && buzzer.present()) {
+  if (rtcState.buzzerEnabled && !isNowQuiet() && buzzer.present()) {
     buzzer.tone(freqHz, durMs);
+  }
+}
+
+void applyRotationIndex(uint8_t rotIdx, bool persistNvs = true) {
+  rtcState.rotIdx = static_cast<uint8_t>(rotIdx & 3u);
+  rtcState.flip180 = (rtcState.rotIdx == 2u);
+  canvas.setRotation(rtcState.rotIdx);
+  if (persistNvs) {
+    sticky_prefs::setActiveRot(rtcState.rotIdx);
+  }
+}
+
+bool shouldPollImuRotation() {
+  return rtcState.rotMode == static_cast<uint8_t>(sticky_prefs::RotationMode::Auto4Way) ||
+         rtcState.rotMode == static_cast<uint8_t>(sticky_prefs::RotationMode::Auto0_180);
+}
+
+void seedRetainedFrameIfOwned() {
+  if (!displayInited || sticky_prefs::getGlassOwner() != 0u) return;
+  auto* tmp = static_cast<uint8_t*>(
+      heap_caps_malloc(kFrame1BitSize, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
+  if (!tmp) tmp = static_cast<uint8_t*>(malloc(kFrame1BitSize));
+  if (tmp) {
+    if (sticky_frame_cache::loadLastFrame(tmp, kFrame1BitSize)) {
+      display.seedRetainedFrame(tmp, kFrame1BitSize);
+    }
+    free(tmp);
   }
 }
 
@@ -422,6 +512,7 @@ bool applyStockPageJson(JsonObjectConst doc) {
     snprintf(dst.updatedAt, sizeof(dst.updatedAt), "%s", doc["ts"].as<const char*>());
   }
   JsonArrayConst items = doc["items"].as<JsonArrayConst>();
+  JsonArrayConst sparks = doc["sparks"].as<JsonArrayConst>();
   int i = 0;
   for (JsonVariantConst v : items) {
     if (i >= 4) break;
@@ -437,6 +528,15 @@ bool applyStockPageJson(JsonObjectConst doc) {
       snprintf(dst.items[i].name, sizeof(dst.items[i].name), "%s", obj["n"] | "");
       snprintf(dst.items[i].price, sizeof(dst.items[i].price), "%s", obj["z"] | "--");
       snprintf(dst.items[i].change, sizeof(dst.items[i].change), "%s", obj["d"] | "--");
+    }
+    dst.items[i].sparkCount = 0;
+    if (!sparks.isNull() && i < static_cast<int>(sparks.size()) && sparks[i].is<JsonArrayConst>()) {
+      int k = 0;
+      for (JsonVariantConst pt : sparks[i].as<JsonArrayConst>()) {
+        if (k >= 12) break;
+        dst.items[i].spark[k++] = static_cast<int16_t>(pt.as<int>());
+      }
+      dst.items[i].sparkCount = static_cast<uint8_t>(k);
     }
     ++i;
   }
@@ -562,7 +662,9 @@ bool applyNoticeObject(JsonObjectConst doc, const std::string& rawJson) {
   return false;
 }
 
-void syncOta0PrefsToSd() {
+void writeOta0PrefsSnapshotToSd(uint32_t rev) {
+  sticky_sd_bridge::ScopedSdMount sd;
+  if (!sd.ok()) return;
   sticky_sd_bridge::Ota0Preferences cfg;
   sticky_sd_bridge::loadOta0Preferences(cfg);
   cfg.rotateSec = rtcState.rotateSec;
@@ -570,15 +672,40 @@ void syncOta0PrefsToSd() {
   cfg.imuTapWake = rtcState.imuTapWake;
   cfg.quietStartHour = rtcState.quietStartHour;
   cfg.quietEndHour = rtcState.quietEndHour;
+  cfg.clockQuietPause = rtcState.clockQuietPause;
+  cfg.prefsRev = rev;
   cfg.sleepMode = rtcState.sleepMode;
   cfg.clockView = rtcState.clockView;
   cfg.dayIncludeClock = rtcState.dayIncludeClock;
+  cfg.powerProfile = rtcState.powerProfile;
+  cfg.flip180 = rtcState.flip180;
+  cfg.vadAutoStop = rtcState.vadAutoStop;
+  cfg.rotMode = rtcState.rotMode;
+  cfg.activeRot = rtcState.rotIdx;
+  cfg.quietEnabled = rtcState.quietEnabled;
+  cfg.buzzerEnabled = rtcState.buzzerEnabled;
+  cfg.fastSwitch = rtcState.fastSwitch;
+  cfg.apHidden = sticky_prefs::getApHidden();
+  sticky_prefs::getApPassword(cfg.apPassword, sizeof(cfg.apPassword));
+  sticky_prefs::getApSsid(cfg.apSsid, sizeof(cfg.apSsid));
+  sticky_prefs::getNoteUrl(cfg.noteUrl, sizeof(cfg.noteUrl));
+  sticky_prefs::getSyncUrl(cfg.bleSyncUrl, sizeof(cfg.bleSyncUrl));
+  sticky_prefs::getNoteToken(cfg.noteToken, sizeof(cfg.noteToken));
+  cfg.latDeg = rtcState.latDeg;
+  cfg.lonDeg = rtcState.lonDeg;
   snprintf(cfg.locale, sizeof(cfg.locale), "%s",
            sticky_i18n::localeCode(sticky_i18n::activeLocale()));
   sticky_sd_bridge::saveOta0Preferences(cfg);
 }
 
+void syncOta0PrefsToSd() {
+  rtcState.prefsRev = sticky_prefs::bumpPrefsRev();
+  writeOta0PrefsSnapshotToSd(rtcState.prefsRev);
+}
+
 void reloadMemosFromSd() {
+  sticky_sd_bridge::ScopedSdMount sd;
+  if (!sd.ok()) return;
   sticky_sd_bridge::loadMemosList(cachedMemos, 25);
   cachedQueuedCount = sticky_sd_bridge::countQueuedWavs();
   if (cachedMemoIdx >= static_cast<int>(cachedMemos.size()) + 1) {
@@ -624,19 +751,142 @@ bool applyPrefsObject(JsonObjectConst doc) {
       changed = true;
     }
   }
+  if (doc["power_profile"].is<const char*>()) {
+    const uint8_t nextPp = static_cast<uint8_t>(
+        sticky_prefs::parsePowerProfile(doc["power_profile"] | "balanced"));
+    if (rtcState.powerProfile != nextPp) {
+      rtcState.powerProfile = nextPp;
+      sticky_prefs::setPowerProfile(static_cast<sticky_prefs::PowerProfile>(nextPp));
+      changed = true;
+    }
+  }
+  if (!doc["rot_mode"].isNull()) {
+    const int rm = doc["rot_mode"] | 0;
+    const uint8_t nextRm = static_cast<uint8_t>((rm >= 0 && rm <= 5) ? rm : 0);
+    if (rtcState.rotMode != nextRm) {
+      rtcState.rotMode = nextRm;
+      sticky_prefs::setRotationMode(static_cast<sticky_prefs::RotationMode>(nextRm));
+      if (nextRm >= 2 && nextRm <= 5) {
+        applyRotationIndex(static_cast<uint8_t>(nextRm - 2));
+      } else if (nextRm == 1 && (rtcState.rotIdx & 1u) != 0) {
+        applyRotationIndex(0u);
+      }
+      dirtyScreen = true;
+      changed = true;
+    }
+  } else if (!doc["flip_180"].isNull()) {
+    const bool nextFlip = doc["flip_180"] | false;
+    const uint8_t nextIdx = nextFlip ? 2u : 0u;
+    if (rtcState.rotIdx != nextIdx) {
+      applyRotationIndex(nextIdx);
+      dirtyScreen = true;
+      changed = true;
+    }
+  }
+  if (!doc["buzzer_enabled"].isNull()) {
+    const bool nextBuz = doc["buzzer_enabled"] | true;
+    if (rtcState.buzzerEnabled != nextBuz) {
+      rtcState.buzzerEnabled = nextBuz;
+      sticky_prefs::setBuzzerEnabled(nextBuz);
+      changed = true;
+    }
+  }
+  if (!doc["quiet_enabled"].isNull()) {
+    const bool nextQuiet = doc["quiet_enabled"] | true;
+    if (rtcState.quietEnabled != nextQuiet) {
+      rtcState.quietEnabled = nextQuiet;
+      sticky_prefs::setQuietEnabled(nextQuiet);
+      changed = true;
+    }
+  }
+  if (!doc["clock_quiet_pause"].isNull()) {
+    const bool nextPause = doc["clock_quiet_pause"] | false;
+    if (rtcState.clockQuietPause != nextPause) {
+      rtcState.clockQuietPause = nextPause;
+      sticky_prefs::setClockQuietPause(nextPause);
+      changed = true;
+    }
+  }
+  if (!doc["quiet_start_hour"].isNull() || !doc["quiet_end_hour"].isNull()) {
+    const uint8_t qs = static_cast<uint8_t>((doc["quiet_start_hour"] | rtcState.quietStartHour) % 24);
+    const uint8_t qe = static_cast<uint8_t>((doc["quiet_end_hour"] | rtcState.quietEndHour) % 24);
+    if (rtcState.quietStartHour != qs || rtcState.quietEndHour != qe) {
+      rtcState.quietStartHour = qs;
+      rtcState.quietEndHour = qe;
+      sticky_prefs::setQuietHours(qs, qe);
+      changed = true;
+    }
+  }
+  if (!doc["vad_auto_stop"].isNull()) {
+    const bool nextVad = doc["vad_auto_stop"] | false;
+    if (rtcState.vadAutoStop != nextVad) {
+      rtcState.vadAutoStop = nextVad;
+      sticky_prefs::setVadAutoStop(nextVad);
+      changed = true;
+    }
+  }
   const uint32_t incImgRev = doc["sleep_img_rev"] | 0u;
   if (incImgRev > 0 && incImgRev != sticky_prefs::getSleepImageRev()) {
     rtcState.sleepImgRev = incImgRev;
     pendingSleepImgSync = true;
   }
-  const uint32_t incPrefsRev = doc["prefs_rev"] | 0u;
-  if (incPrefsRev > rtcState.prefsRev) {
-    rtcState.prefsRev = incPrefsRev;
-  }
   if (changed) {
     syncOta0PrefsToSd();
   }
   return changed;
+}
+
+void applyEnvObject(JsonObjectConst doc) {
+  if (!doc["lat"].isNull() && !doc["lon"].isNull()) {
+    const float lat = doc["lat"] | static_cast<float>(STICKY_LAT);
+    const float lon = doc["lon"] | static_cast<float>(STICKY_LON);
+    if (lat >= -90.0f && lat <= 90.0f && lon >= -180.0f && lon <= 180.0f) {
+      rtcState.latDeg = lat;
+      rtcState.lonDeg = lon;
+      sticky_prefs::setGeoCoords(lat, lon);
+    }
+  }
+  const uint32_t holYm = doc["holiday_ym"] | 0u;
+  if (holYm >= 202401u) {
+    const uint32_t holMask = doc["holiday_mask"] | 0u;
+    const uint8_t holDay = static_cast<uint8_t>(doc["holiday_day"] | 0);
+    const char* holLbl = doc["holiday_label"] | "";
+    sticky_prefs::setHolidayCache(holYm, holMask, holDay, holLbl);
+  }
+  const uint32_t wTs = doc["weather_ts"] | 0u;
+  const int wCode = doc["weather_code"] | 255;
+  if (wTs > 0 && wCode >= 0 && wCode < 255) {
+    const int16_t tMin10 = static_cast<int16_t>(std::lround((doc["weather_tmin"] | 20.0f) * 10.0f));
+    const int16_t tMax10 = static_cast<int16_t>(std::lround((doc["weather_tmax"] | 26.0f) * 10.0f));
+    const uint8_t pop = static_cast<uint8_t>(std::max(0, std::min(100, doc["weather_pop"] | 0)));
+    sticky_prefs::setWeatherCache(wTs, static_cast<uint8_t>(wCode), tMin10, tMax10, pop);
+    if (currentPage == 0) dirtyScreen = true;
+  }
+}
+
+void applyAgendaArray(JsonArrayConst arr, bool persist = true) {
+  std::vector<AgendaEntry> next;
+  for (JsonObjectConst obj : arr) {
+    if (next.size() >= 5) break;
+    AgendaEntry e;
+    snprintf(e.time, sizeof(e.time), "%s", obj["t"] | (obj["time"] | ""));
+    snprintf(e.title, sizeof(e.title), "%s", obj["s"] | (obj["title"] | ""));
+    if (e.title[0] != '\0') next.push_back(e);
+  }
+  cachedAgenda.swap(next);
+  if (persist) {
+    JsonDocument doc;
+    JsonArray outArr = doc.to<JsonArray>();
+    for (const auto& e : cachedAgenda) {
+      JsonObject o = outArr.add<JsonObject>();
+      o["t"] = e.time;
+      o["s"] = e.title;
+    }
+    std::string raw;
+    serializeJson(doc, raw);
+    saveJsonString("agenda", raw);
+  }
+  if (currentPage == 0 && runMode == RunMode::BleDashboard) dirtyScreen = true;
 }
 
 void applyMemosArray(JsonArrayConst arr) {
@@ -674,9 +924,25 @@ void loadPersistedData() {
   rtcState.clockView =
       (sticky_prefs::getClockViewMode() == sticky_prefs::ClockViewMode::MemoView) ? 1 : 0;
   rtcState.dayIncludeClock = sticky_prefs::getDayIncludeClock();
+  rtcState.powerProfile = static_cast<uint8_t>(sticky_prefs::getPowerProfile());
+  rtcState.rotMode = static_cast<uint8_t>(sticky_prefs::getRotationMode());
+  rtcState.rotIdx = sticky_prefs::resolveInitialRotation(
+      static_cast<sticky_prefs::RotationMode>(rtcState.rotMode));
+  rtcState.flip180 = (rtcState.rotIdx == 2u);
+  rtcState.quietEnabled = sticky_prefs::getQuietEnabled();
+  rtcState.clockQuietPause = sticky_prefs::getClockQuietPause();
+  sticky_prefs::getQuietHours(rtcState.quietStartHour, rtcState.quietEndHour);
+  rtcState.prefsRev = sticky_prefs::getPrefsRev();
+  rtcState.buzzerEnabled = sticky_prefs::getBuzzerEnabled();
+  rtcState.fastSwitch = sticky_prefs::getFastSwitch();
+  rtcState.vadAutoStop = sticky_prefs::getVadAutoStop();
+  sticky_prefs::getGeoCoords(rtcState.latDeg, rtcState.lonDeg,
+                             static_cast<float>(STICKY_LAT), static_cast<float>(STICKY_LON));
+  canvas.setRotation(rtcState.rotIdx);
   rtcState.sleepImgRev = sticky_prefs::getSleepImageRev();
 
   if (!prefs.begin("sticky_ble", true)) return;
+  bool hasNvsStocks = false;
   for (int i = 1; i <= 3; ++i) {
     char key[8];
     snprintf(key, sizeof(key), "sp%d", i);
@@ -684,7 +950,18 @@ void loadPersistedData() {
     if (!raw.isEmpty()) {
       JsonDocument doc;
       if (deserializeJson(doc, raw) == DeserializationError::Ok) {
-        applyStockPageJson(doc.as<JsonObjectConst>());
+        if (applyStockPageJson(doc.as<JsonObjectConst>())) hasNvsStocks = true;
+      }
+    }
+  }
+  if (!hasNvsStocks) {
+    std::string sdStocks;
+    if (sticky_sd_bridge::readTextFile("/sticky/stocks_override.json", sdStocks, 8192)) {
+      JsonDocument sdoc;
+      if (deserializeJson(sdoc, sdStocks) == DeserializationError::Ok && sdoc["pages"].is<JsonArrayConst>()) {
+        for (JsonObjectConst pg : sdoc["pages"].as<JsonArrayConst>()) {
+          applyStockPageJson(pg);
+        }
       }
     }
   }
@@ -697,6 +974,13 @@ void loadPersistedData() {
       snprintf(noticeBody, sizeof(noticeBody), "%s", doc["body"] | "");
     }
   }
+  String agRaw = prefs.getString("agenda", "");
+  if (!agRaw.isEmpty()) {
+    JsonDocument doc;
+    if (deserializeJson(doc, agRaw) == DeserializationError::Ok && doc.is<JsonArray>()) {
+      applyAgendaArray(doc.as<JsonArrayConst>(), false);
+    }
+  }
   String savedTz = prefs.getString("tz", "");
   if (!savedTz.isEmpty() && !sticky_time::isPlaceholderOrEmpty(savedTz.c_str())) {
     sticky_time::applyTimeZone(savedTz.c_str(), rtcState.posixTz, sizeof(rtcState.posixTz), true);
@@ -705,21 +989,66 @@ void loadPersistedData() {
 }
 
 void loadSdCardSharedState() {
+  if (!sticky_board::isSdCardDetectLow()) {
+    rtcState.prefsLoaded = true;
+    return;
+  }
+  sticky_sd_bridge::ScopedSdMount sd;
+  if (!sd.ok()) {
+    rtcState.prefsLoaded = true;
+    return;
+  }
   if (!rtcState.prefsLoaded) {
+    const uint32_t nvsRev = sticky_prefs::getPrefsRev();
     sticky_sd_bridge::Ota0Preferences cfg;
-    if (sticky_sd_bridge::loadOta0Preferences(cfg)) {
+    const bool hasSdCfg = sticky_sd_bridge::loadOta0Preferences(cfg);
+    if (hasSdCfg && cfg.prefsRev > nvsRev) {
       rtcState.rotateSec = cfg.rotateSec;
       rtcState.imuTapWake = cfg.imuTapWake;
       rtcState.quietStartHour = cfg.quietStartHour;
       rtcState.quietEndHour = cfg.quietEndHour;
+      rtcState.clockQuietPause = cfg.clockQuietPause;
       rtcState.sleepMode = cfg.sleepMode;
       rtcState.clockView = cfg.clockView;
       rtcState.dayIncludeClock = cfg.dayIncludeClock;
+      rtcState.powerProfile = cfg.powerProfile;
+      rtcState.rotMode = cfg.rotMode;
+      rtcState.quietEnabled = cfg.quietEnabled;
+      rtcState.buzzerEnabled = cfg.buzzerEnabled;
+      rtcState.fastSwitch = cfg.fastSwitch;
+      if (cfg.rotMode >= 2 && cfg.rotMode <= 5) {
+        rtcState.rotIdx = static_cast<uint8_t>(cfg.rotMode - 2);
+      } else {
+        rtcState.rotIdx = static_cast<uint8_t>(cfg.activeRot & 3u);
+        if (cfg.rotMode == 1 && (rtcState.rotIdx & 1u) != 0) rtcState.rotIdx = 0u;
+      }
+      rtcState.flip180 = (rtcState.rotIdx == 2u);
+      rtcState.vadAutoStop = cfg.vadAutoStop;
+      rtcState.latDeg = cfg.latDeg;
+      rtcState.lonDeg = cfg.lonDeg;
+      sticky_prefs::setRotationMode(static_cast<sticky_prefs::RotationMode>(cfg.rotMode));
+      applyRotationIndex(rtcState.rotIdx);
       sticky_prefs::setSleepMode(cfg.sleepMode == 1 ? sticky_prefs::SleepMode::CustomImage
                                                     : sticky_prefs::SleepMode::Calendar);
       sticky_prefs::setClockViewMode(cfg.clockView == 1 ? sticky_prefs::ClockViewMode::MemoView
                                                         : sticky_prefs::ClockViewMode::PureClock);
       sticky_prefs::setDayIncludeClock(cfg.dayIncludeClock);
+      sticky_prefs::setPowerProfile(static_cast<sticky_prefs::PowerProfile>(cfg.powerProfile));
+      sticky_prefs::setQuietEnabled(cfg.quietEnabled);
+      sticky_prefs::setClockQuietPause(cfg.clockQuietPause);
+      sticky_prefs::setQuietHours(cfg.quietStartHour, cfg.quietEndHour);
+      sticky_prefs::setBuzzerEnabled(cfg.buzzerEnabled);
+      sticky_prefs::setFastSwitch(cfg.fastSwitch);
+      sticky_prefs::setVadAutoStop(cfg.vadAutoStop);
+      sticky_prefs::setGeoCoords(cfg.latDeg, cfg.lonDeg);
+      sticky_prefs::setApHidden(cfg.apHidden);
+      if (!sticky_time::isPlaceholderOrEmpty(cfg.apSsid)) sticky_prefs::setApSsid(cfg.apSsid);
+      if (!sticky_time::isPlaceholderOrEmpty(cfg.apPassword) && strlen(cfg.apPassword) >= 8) {
+        sticky_prefs::setApPassword(cfg.apPassword);
+      }
+      if (!sticky_time::isPlaceholderOrEmpty(cfg.noteUrl)) sticky_prefs::setNoteUrl(cfg.noteUrl);
+      if (!sticky_time::isPlaceholderOrEmpty(cfg.bleSyncUrl)) sticky_prefs::setSyncUrl(cfg.bleSyncUrl);
+      if (!sticky_time::isPlaceholderOrEmpty(cfg.noteToken)) sticky_prefs::setNoteToken(cfg.noteToken);
       currentPage = cfg.defaultPage;
       if (!sticky_time::isPlaceholderOrEmpty(cfg.timezone)) {
         sticky_time::applyTimeZone(cfg.timezone, rtcState.posixTz, sizeof(rtcState.posixTz), true);
@@ -729,6 +1058,14 @@ void loadSdCardSharedState() {
         sticky_i18n::setActiveLocale(sticky_i18n::parseLocale(cfg.locale), true);
         loadPersistedData();
       }
+      rtcState.prefsRev = cfg.prefsRev;
+      sticky_prefs::setPrefsRev(cfg.prefsRev);
+    } else if (!hasSdCfg || cfg.prefsRev < nvsRev || (nvsRev == 0u && cfg.prefsRev == 0u)) {
+      // NVS is authoritative (newer or legacy v2.5 SD file without revision) -> sync NVS out to SD
+      rtcState.prefsRev = (nvsRev == 0u) ? sticky_prefs::bumpPrefsRev() : nvsRev;
+      writeOta0PrefsSnapshotToSd(rtcState.prefsRev);
+    } else {
+      rtcState.prefsRev = nvsRev;
     }
     rtcState.prefsLoaded = true;
   }
@@ -818,6 +1155,21 @@ void stopBleIfActive() {
   }
 }
 
+void drawClockPage(bool nightSaverMode = false);
+
+sticky_sleep_calendar::CalendarFooterTelemetry buildOta0CalTelem() {
+  sticky_sleep_calendar::CalendarFooterTelemetry out{};
+  if (!isnan(rtcState.cachedTempC)) {
+    const bool comp = shouldApplyThermalComp();
+    out.tempC = comp ? (rtcState.cachedTempC + sticky_board::kUsbThermalCompC) : rtcState.cachedTempC;
+  }
+  if (!isnan(rtcState.cachedHumPct)) out.humPct = rtcState.cachedHumPct;
+  uint16_t pct = 0;
+  if (battery.readPercentageChecked(pct)) out.batPct = static_cast<int>(pct);
+  out.charging = battery.isCharging();
+  return out;
+}
+
 [[noreturn]] void enterBoardDeepSleep(bool manualPowerOff) {
   saveRtcState();
   stopBleIfActive();
@@ -825,6 +1177,7 @@ void stopBleIfActive() {
 
   uint64_t manualSleepUs = 0ULL;
   if (manualPowerOff && displayInited) {
+    rtcState.nightSaverShown = false;
     uint8_t* fb = display.getFrameBuffer();
     const bool useCalendarSleep = (sticky_prefs::getSleepMode() == sticky_prefs::SleepMode::Calendar);
     if (fb && useCalendarSleep) {
@@ -835,8 +1188,21 @@ void stopBleIfActive() {
 #else
       const bool hasTm = sticky_sleep_calendar::readCurrentLocalTm(Wire, loc, &nowEp);
 #endif
-      sticky_sleep_calendar::renderStyle2Calendar(fb, hasTm ? &loc : nullptr);
-      display.displayBuffer(freeink::FreeInkDisplay::FULL_REFRESH);
+      canvas.enableGray4();
+      uint8_t* lsb = const_cast<uint8_t*>(canvas.lsbBuffer());
+      const auto calTelem = buildOta0CalTelem();
+      sticky_sleep_calendar::renderStyle2CalendarGray4(fb, lsb, hasTm ? &loc : nullptr, &calTelem);
+      if (canvas.hasGray4()) {
+        display.displayGrayscaleBase(freeink::GrayscaleMode::Absolute,
+                                     freeink::FreeInkDisplay::HALF_REFRESH, false);
+        display.copyGrayscaleLsbBuffers(lsb);
+        display.copyGrayscaleMsbBuffers(fb);
+        display.displayGrayBuffer(false, nullptr, true);
+      } else {
+        display.displayBuffer(freeink::FreeInkDisplay::FULL_REFRESH);
+      }
+      sticky_prefs::setGlassOwner(0u);
+      sticky_frame_cache::saveLastFrame(fb, kFrame1BitSize);
       sticky_prefs::setSleepCalendarActive(true);
       manualSleepUs = sticky_sleep_calendar::computeSleepUsToNextMidnight(nowEp);
     } else if (fb) {
@@ -848,15 +1214,62 @@ void stopBleIfActive() {
       }
       if (renderedCustom) {
         display.displayBuffer(freeink::FreeInkDisplay::FULL_REFRESH);
+        sticky_prefs::setGlassOwner(0xFEu);  // Clear artwork cleanly on wake
       } else {
         const auto& tr = sticky_i18n::trBundle();
         sticky_menu::SystemMenu::drawTransitionBox(
             display, canvas, tr.msg_entering_sleep, tr.msg_release_wake_ok);
+        sticky_prefs::setGlassOwner(0u);
+        sticky_frame_cache::saveLastFrame(fb, kFrame1BitSize);
       }
     }
     sticky_multiboot::waitForWakeButtonsRelease(sticky_multiboot::kWakeMaskOkOnly);
   } else if (!manualPowerOff) {
     sticky_prefs::setSleepCalendarActive(false);
+  }
+
+  uint64_t sleepUs = manualSleepUs;
+  if (!manualPowerOff) {
+    struct tm loc{};
+    const uint32_t nowEp = rtcNowEpoch(&loc);
+    const auto pwrProf = static_cast<sticky_prefs::PowerProfile>(rtcState.powerProfile);
+    if (currentPage == 0) {
+      const bool clockPausedAtNight =
+          (nowEp > 0 && isInQuietWindow() && sticky_prefs::ota0QuietSkipClock(pwrProf));
+      if (clockPausedAtNight) {
+        sleepUs = kQuietClosedSleepUs;
+        // Draw anti-mislead Night Saver Moon Aperture once before pausing clock ticks
+        if (!rtcState.nightSaverShown && rtcState.clockView == 0) {
+          rtcState.nightSaverShown = true;
+          if (!displayInited) {
+            display.begin();
+            displayInited = true;
+            canvas.enableGray4();
+            seedRetainedFrameIfOwned();
+          }
+          setCpuFrequencyMhz(240);
+          canvas.clear(true);
+          drawClockPage(true);
+          canvas.present4G();
+          sticky_prefs::setGlassOwner(0u);
+          sticky_frame_cache::saveLastFrame(display.getFrameBuffer(), kFrame1BitSize);
+          setCpuFrequencyMhz(80);
+        }
+      } else if (nowEp > 0) {
+        rtcState.nightSaverShown = false;
+        const uint32_t stepSec = sticky_prefs::ota0ClockStepSec(pwrProf);
+        const int secOfHour = loc.tm_min * 60 + loc.tm_sec;
+        const int remSec = static_cast<int>(stepSec) - (secOfHour % static_cast<int>(stepSec)) + 1;
+        sleepUs = static_cast<uint64_t>(std::max(5, remSec)) * 1000000ULL;
+      } else {
+        rtcState.nightSaverShown = false;
+        sleepUs = static_cast<uint64_t>(sticky_prefs::ota0ClockStepSec(pwrProf)) * 1000000ULL;
+      }
+    } else if (nowEp > 0 && isNowQuiet() && !sticky_time::isTwMarketHoursUtc(static_cast<time_t>(nowEp))) {
+      sleepUs = kQuietClosedSleepUs;
+    } else {
+      sleepUs = kStockSleepUs;
+    }
   }
 
   uint64_t wakeMask = manualPowerOff ? sticky_multiboot::kWakeMaskOkOnly
@@ -891,24 +1304,6 @@ void stopBleIfActive() {
     display.deepSleep();
   }
   freeink::PowerManager::powerDownRailsForSleep();
-
-  uint64_t sleepUs = manualSleepUs;
-  if (!manualPowerOff) {
-    struct tm loc{};
-    const uint32_t nowEp = rtcNowEpoch(&loc);
-    if (currentPage == 0) {
-      if (nowEp > 0) {
-        const int remSec = std::max(5, std::min(65, 61 - loc.tm_sec));
-        sleepUs = static_cast<uint64_t>(remSec) * 1000000ULL;
-      } else {
-        sleepUs = kClockSleepUs;
-      }
-    } else if (nowEp > 0 && isNowQuiet() && !sticky_time::isTwMarketHoursUtc(static_cast<time_t>(nowEp))) {
-      sleepUs = kQuietClosedSleepUs;
-    } else {
-      sleepUs = kStockSleepUs;
-    }
-  }
   sticky_multiboot::enterSafeDeepSleep(wakeMask, sleepUs);
 }
 
@@ -991,8 +1386,13 @@ void setupBle() {
   NimBLEAdvertising* adv = NimBLEDevice::getAdvertising();
   adv->setAdvertisementData(advData);
   adv->setScanResponseData(scanResp);
-  adv->setMinInterval(320);
-  adv->setMaxInterval(480);
+  if (timerBleOnlyMode) {
+    adv->setMinInterval(320);
+    adv->setMaxInterval(480);
+  } else {
+    adv->setMinInterval(80);
+    adv->setMaxInterval(160);
+  }
   adv->start();
   bleActive = true;
 }
@@ -1054,6 +1454,10 @@ void processBlePacket(const std::string& line) {
     applyNoticeObject(doc.as<JsonObjectConst>(), line);
   } else if (strcmp(type, "prefs") == 0) {
     applyPrefsObject(doc.as<JsonObjectConst>());
+  } else if (strcmp(type, "env") == 0) {
+    applyEnvObject(doc.as<JsonObjectConst>());
+  } else if (strcmp(type, "agenda") == 0 && doc["items"].is<JsonArrayConst>()) {
+    applyAgendaArray(doc["items"].as<JsonArrayConst>());
   } else if (strcmp(type, "memos") == 0 && doc["items"].is<JsonArrayConst>()) {
     applyMemosArray(doc["items"].as<JsonArrayConst>());
   } else if (strcmp(type, "page") == 0) {
@@ -1074,10 +1478,32 @@ void processBlePacket(const std::string& line) {
 
 // ===== Away-From-Home Market-Hours Burst Wi-Fi Sync & Native Voice Memo =====
 
+std::string resolveNoteUrl() {
+  char nvsBuf[192] = "";
+  if (sticky_prefs::getNoteUrl(nvsBuf, sizeof(nvsBuf)) && !sticky_time::isPlaceholderOrEmpty(nvsBuf)) {
+    return std::string(nvsBuf);
+  }
+  if (!sticky_time::isPlaceholderOrEmpty(STICKY_NOTE_URL)) return std::string(STICKY_NOTE_URL);
+  return "";
+}
+
+std::string resolveNoteToken() {
+  char nvsBuf[128] = "";
+  if (sticky_prefs::getNoteToken(nvsBuf, sizeof(nvsBuf)) && !sticky_time::isPlaceholderOrEmpty(nvsBuf)) {
+    return std::string(nvsBuf);
+  }
+  if (!sticky_time::isPlaceholderOrEmpty(STICKY_NOTE_TOKEN)) return std::string(STICKY_NOTE_TOKEN);
+  return "";
+}
+
 std::string resolveBleSyncUrl() {
+  char nvsBuf[192] = "";
+  if (sticky_prefs::getSyncUrl(nvsBuf, sizeof(nvsBuf)) && !sticky_time::isPlaceholderOrEmpty(nvsBuf)) {
+    return std::string(nvsBuf);
+  }
   if (!sticky_time::isPlaceholderOrEmpty(STICKY_BLE_SYNC_URL)) return std::string(STICKY_BLE_SYNC_URL);
-  if (sticky_time::isPlaceholderOrEmpty(STICKY_NOTE_URL)) return "";
-  const std::string noteUrl = STICKY_NOTE_URL;
+  const std::string noteUrl = resolveNoteUrl();
+  if (noteUrl.empty()) return "";
   const size_t pos = noteUrl.rfind("/reading-note");
   if (pos != std::string::npos) return noteUrl.substr(0, pos) + "/sticky-ble-sync";
   return noteUrl + "/sticky-ble-sync";
@@ -1310,7 +1736,8 @@ void buildNoteEnvelope(const std::string& jsonMeta, MultipartNoteStream& stream)
 
 bool uploadNoteMultipart(MultipartNoteStream& stream, std::string& outTitle, std::string& outSummary,
                          std::string& outTranscript) {
-  if (sticky_time::isPlaceholderOrEmpty(STICKY_NOTE_URL)) return false;
+  const std::string noteUrl = resolveNoteUrl();
+  if (noteUrl.empty()) return false;
   WiFiClientSecure client;
   if (sticky_time::hasValidPemCert(STICKY_ROOT_CA)) client.setCACert(STICKY_ROOT_CA);
   else client.setInsecure();
@@ -1318,9 +1745,10 @@ bool uploadNoteMultipart(MultipartNoteStream& stream, std::string& outTitle, std
   HTTPClient http;
   http.setReuse(false);
   http.setTimeout(25000);
-  if (!http.begin(client, STICKY_NOTE_URL)) return false;
-  if (!sticky_time::isPlaceholderOrEmpty(STICKY_NOTE_TOKEN)) {
-    http.addHeader("Authorization", String("Bearer ") + STICKY_NOTE_TOKEN);
+  if (!http.begin(client, noteUrl.c_str())) return false;
+  const std::string tok = resolveNoteToken();
+  if (!tok.empty()) {
+    http.addHeader("Authorization", String("Bearer ") + tok.c_str());
   }
   http.addHeader("Content-Type", "multipart/form-data; boundary=----StickyOta0Memo9a4f2c");
   const int code = http.sendRequest("POST", &stream, stream.totalLength());
@@ -1339,10 +1767,11 @@ bool uploadNoteMultipart(MultipartNoteStream& stream, std::string& outTitle, std
 }
 
 int flushQueuedVoiceNotes(int* outRemaining = nullptr, int maxBatch = 5) {
+  sticky_sd_bridge::ScopedSdMount outerSd;
   std::vector<std::string> queued;
-  const int totalBefore = sticky_sd_bridge::countQueuedWavs(&queued);
+  const int totalBefore = outerSd.ok() ? sticky_sd_bridge::countQueuedWavs(&queued) : 0;
   if (outRemaining) *outRemaining = totalBefore;
-  if (totalBefore <= 0 || sticky_time::isPlaceholderOrEmpty(STICKY_NOTE_URL)) return 0;
+  if (totalBefore <= 0 || resolveNoteUrl().empty()) return 0;
 
   int flushed = 0;
   for (size_t i = 0; i < queued.size() && flushed < maxBatch; ++i) {
@@ -1415,8 +1844,9 @@ bool pullCustomSleepImageOverWifi() {
   http.setReuse(false);
   http.setTimeout(15000);
   if (!http.begin(client, binUrl.c_str())) return false;
-  if (!sticky_time::isPlaceholderOrEmpty(STICKY_NOTE_TOKEN)) {
-    http.addHeader("Authorization", String("Bearer ") + STICKY_NOTE_TOKEN);
+  const std::string sleepTok = resolveNoteToken();
+  if (!sleepTok.empty()) {
+    http.addHeader("Authorization", String("Bearer ") + sleepTok.c_str());
   }
   const int code = http.GET();
   bool ok = false;
@@ -1487,8 +1917,9 @@ bool performBurstWifiSync(bool forceManual, bool showFeedback) {
     http.setReuse(false);
     http.setTimeout(12000);
     if (http.begin(client, url.c_str())) {
-      if (!sticky_time::isPlaceholderOrEmpty(STICKY_NOTE_TOKEN)) {
-        http.addHeader("Authorization", String("Bearer ") + STICKY_NOTE_TOKEN);
+      const std::string syncTok = resolveNoteToken();
+      if (!syncTok.empty()) {
+        http.addHeader("Authorization", String("Bearer ") + syncTok.c_str());
       }
       const int code = http.GET();
       if (code >= 200 && code < 300) {
@@ -1496,6 +1927,8 @@ bool performBurstWifiSync(bool forceManual, bool showFeedback) {
         if (deserializeJson(doc, http.getString()) == DeserializationError::Ok && (doc["ok"] | false)) {
           if (doc["time"].is<JsonObjectConst>()) applyTimeObject(doc["time"].as<JsonObjectConst>());
           if (doc["prefs"].is<JsonObjectConst>()) applyPrefsObject(doc["prefs"].as<JsonObjectConst>());
+          if (doc["env"].is<JsonObjectConst>()) applyEnvObject(doc["env"].as<JsonObjectConst>());
+          if (doc["agenda"].is<JsonArrayConst>()) applyAgendaArray(doc["agenda"].as<JsonArrayConst>());
           if (doc["memos"].is<JsonArrayConst>()) applyMemosArray(doc["memos"].as<JsonArrayConst>());
           if (doc["pages"].is<JsonArrayConst>()) {
             for (JsonObjectConst pg : doc["pages"].as<JsonArrayConst>()) {
@@ -1553,18 +1986,25 @@ bool performBurstWifiSync(bool forceManual, bool showFeedback) {
 
 void drawMemoOverlayCard(const char* title, const char* msg, const char* btnLabel = nullptr) {
   canvas.clear(true);
-  canvas.drawRect(22, 160, 436, 360, 2, true);
-  canvas.fillRect(22, 160, 436, 56, true);
-  canvas.drawText(kFont26, 38, 174, title, false, true);
-  canvas.drawWrappedText(kFont20, 40, 252, 400, msg, 6, 10, true);
+  const int cw = canvas.width();
+  const int ch = canvas.height();
+  const int bw = std::min(cw - 44, 580);
+  const int bx = (cw - bw) / 2;
+  const int by = (ch - 320) / 2 - 20;
+  canvas.drawRect(bx, by, bw, 300, 2, true);
+  canvas.fillRect(bx, by, bw, 56, true);
+  canvas.drawText(kFont26, bx + 16, by + 14, title, false, true);
+  canvas.drawWrappedText(kFont20, bx + 18, by + 84, bw - 36, msg, 6, 10, true);
   if (btnLabel && btnLabel[0] != '\0') {
-    canvas.fillRect(42, 620, 396, 72, true);
-    canvas.drawCenteredText(kFont26, 240, 640, btnLabel, false, true);
+    canvas.fillRect(bx + 20, by + 320, bw - 40, 72, true);
+    canvas.drawCenteredText(kFont26, cw / 2, by + 340, btnLabel, false, true);
   }
   display.displayBuffer(freeink::FreeInkDisplay::FAST_REFRESH);
 }
 
-void recordAndSaveVoiceMemo() {
+void drawClockPage(bool nightSaverMode);
+
+void recordAndSaveVoiceMemo(bool startedFromPureClock = false) {
   const auto& tr = sticky_i18n::trBundle();
   stopBleIfActive();
   release_usb_jtag_pins();
@@ -1578,9 +2018,28 @@ void recordAndSaveVoiceMemo() {
     return;
   }
 
+  // Paint in-place recording state (buttons transform to [■ REC · Save] + [× Cancel])
+  // BEFORE starting PDM mic so SPI2 remains 100% idle during audio capture.
+  const uint8_t prevClockView = rtcState.clockView;
+  rtcState.clockView = 1;
+  memoRecordingActive = true;
+  beepShort(1800, 35);
+  canvas.clear(true);
+  drawClockPage();
+  display.displayBuffer(freeink::FreeInkDisplay::FAST_REFRESH);
+
+  pinMode(sticky_board::kPinPdmEn, OUTPUT);
+  digitalWrite(sticky_board::kPinPdmEn, LOW);
+  delay(80);
+  digitalWrite(sticky_board::kPinPdmEn, HIGH);
+  delay(20);
+
   freeink::Microphone gMic;
   if (!gMic.begin(sticky_voice_core::kSampleRate)) {
+    memoRecordingActive = false;
+    rtcState.clockView = prevClockView;
     wavBuf.clear();
+    digitalWrite(sticky_board::kPinPdmEn, LOW);
     drawMemoOverlayCard(tr.title_memo_rec, tr.msg_mic_fail);
     delay(1200);
     if (runMode == RunMode::BleDashboard) setupBle();
@@ -1588,17 +2047,17 @@ void recordAndSaveVoiceMemo() {
     return;
   }
 
-  beepShort(1800, 35);
-  drawMemoOverlayCard(tr.title_memo_rec, tr.msg_memo_rec_hint, tr.btn_memo_stop_save);
-
   int16_t rxBlock[512];
+  sticky_voice_core::SilenceAutoStopTracker vadTracker(rtcState.vadAutoStop);
   bool prevOkDown = (digitalRead(sticky_board::kPinBtnOk) == LOW);
   const unsigned long recStartMs = millis();
+  bool cancelled = false;
 
   while (wavBuf.pcmSamples() < sticky_voice_core::kMaxPcmSamples) {
     const int got = gMic.read(rxBlock, 512, 40);
     if (got > 0) {
       if (!wavBuf.appendSamples(rxBlock, static_cast<size_t>(got))) break;
+      if (vadTracker.feed(rxBlock, static_cast<size_t>(got))) break;
     }
 
     input.update();
@@ -1608,13 +2067,28 @@ void recordAndSaveVoiceMemo() {
 
     float tnx = 0, tny = 0;
     bool stopTap = false;
+    bool cancelTap = false;
     if (input.wasTouchTap(tnx, tny)) {
       int tx = 0, ty = 0;
-      sticky_gfx::panelNormToPortrait(tnx, tny, tx, ty);
-      if (ty >= 580 && tx >= 30 && tx <= 450) stopTap = true;
+      sticky_gfx::panelNormToLogical(tnx, tny, tx, ty, canvas.rotation());
+      if (canvas.isLandscape()) {
+        if (ty >= 390 && ty <= 478 && tx >= 20 && tx <= 780) {
+          if (tx <= 480) stopTap = true;
+          else cancelTap = true;
+        }
+      } else if (ty >= 712 && ty <= 798) {
+        if (tx >= 16 && tx <= 296) stopTap = true;
+        else if (tx >= 297 && tx <= 464) cancelTap = true;
+      }
     }
-    if (okPressedEdge || stopTap || input.wasPressed(InputManager::BTN_UP) ||
-        input.wasPressed(InputManager::BTN_DOWN)) {
+    const bool cancelBtn = (rtcState.rotIdx == 1 || rtcState.rotIdx == 2)
+                               ? input.wasPressed(InputManager::BTN_DOWN)
+                               : input.wasPressed(InputManager::BTN_UP);
+    if (cancelTap || cancelBtn) {
+      cancelled = true;
+      break;
+    }
+    if (okPressedEdge || stopTap) {
       break;
     }
   }
@@ -1622,10 +2096,25 @@ void recordAndSaveVoiceMemo() {
   gMic.end();
   pinMode(sticky_board::kPinPdmEn, OUTPUT);
   digitalWrite(sticky_board::kPinPdmEn, LOW);
+  memoRecordingActive = false;
+
+  if (cancelled) {
+    wavBuf.clear();
+    beepShort(900, 60);
+    if (startedFromPureClock) {
+      rtcState.clockView = 0;
+    }
+    snprintf(statusHeaderLine, sizeof(statusHeaderLine), "%s", tr.msg_memo_cancelled);
+    if (runMode == RunMode::BleDashboard) setupBle();
+    dirtyScreen = true;
+    return;
+  }
+
   beepShort(1400, 35);
 
   if (wavBuf.pcmSamples() < 2400) {
     wavBuf.clear();
+    if (startedFromPureClock) rtcState.clockView = 0;
     drawMemoOverlayCard(tr.title_memo_rec, tr.msg_rec_too_short);
     delay(900);
     if (runMode == RunMode::BleDashboard) setupBle();
@@ -1633,6 +2122,8 @@ void recordAndSaveVoiceMemo() {
     return;
   }
 
+  // Lightweight VAD silence trim (keeps 250ms padding before/after speech)
+  wavBuf.trimSilence();
   wavBuf.shrinkToFit();
 
   struct tm loc{};
@@ -1664,12 +2155,17 @@ void recordAndSaveVoiceMemo() {
   const std::string wavName = std::string(noteId) + ".wav";
   const std::string wavPath = std::string(sticky_sd_bridge::kNotesQueueDir) + "/" + wavName;
   const std::string jsonPath = std::string(sticky_sd_bridge::kNotesQueueDir) + "/" + noteId + ".json";
-  sticky_sd_bridge::writeChunkedWavToSd(wavPath.c_str(), wavBuf);
-  sticky_sd_bridge::writeTextFile(jsonPath.c_str(), metaJson.c_str(), metaJson.size());
+  {
+    sticky_sd_bridge::ScopedSdMount sdSave;
+    if (sdSave.ok()) {
+      sticky_sd_bridge::writeChunkedWavToSd(wavPath.c_str(), wavBuf);
+      sticky_sd_bridge::writeTextFile(jsonPath.c_str(), metaJson.c_str(), metaJson.size());
+    }
+  }
 
   bool uploaded = false;
   std::string aiTitle, aiSummary, aiTx;
-  if (!sticky_time::isPlaceholderOrEmpty(STICKY_NOTE_URL)) {
+  if (!resolveNoteUrl().empty()) {
     drawMemoOverlayCard(tr.title_memo_rec, tr.msg_memo_uploading);
     if (connectWifiForBurstSync()) {
       MultipartNoteStream stream;
@@ -1716,24 +2212,500 @@ void recordAndSaveVoiceMemo() {
 
 // ===== Dashboard Rendering =====
 
+// Clean 3-segment Mode A dithered bottom bar (pure 1-bit + G3 Pure Black labels)
 void drawBottomActionPills(const char* middleLabel) {
   const auto& tr = sticky_i18n::trBundle();
-  constexpr int py = 708;
-  constexpr int ph = 56;
-  // Left: OK Voice Memo
-  canvas.drawRect(20, py, 140, ph, 2, true);
-  canvas.drawCenteredText(kFont20, 90, py + 16, tr.pill_rec_memo, true, true);
-  // Middle: Toggle Memos / Back to Clock
-  canvas.fillRect(170, py, 140, ph, true);
-  canvas.drawCenteredText(kFont20, 240, py + 16, middleLabel, false, true);
-  // Right: Voice Assistant (ota_1)
-  canvas.drawRect(320, py, 140, ph, 2, true);
-  canvas.drawCenteredText(kFont20, 390, py + 16, tr.pill_voice_asst, true, true);
+  const bool land = canvas.isLandscape();
+  const int barX = land ? 388 : 16;
+  const int barY = land ? 388 : 716;
+  const int barW = land ? 394 : 448;
+  const int barH = land ? 78 : 76;
+  const int gap = 6;
+  const int segW = (barW - gap * 2) / 3;
+  const int x1 = barX + segW + gap;
+  const int x2 = x1 + segW + gap;
+  const int seg2W = (barX + barW) - x2;
+
+  auto drawSeg = [&](int sx, int sw, const char* lbl) {
+    canvas.fillRoundRectDither1Bit(sx, barY, sw, barH, 12, 12);
+    canvas.drawRoundRectColor(sx, barY, sw, barH, 12, 1, sticky_ui_theme::G3);
+    const std::string c = sticky_ui_theme::clipTextUtf8(
+        lbl, sw - 10, [&](const char* s) { return canvas.measureText(kFont20, s); });
+    canvas.drawCenteredTextColor(kFont20, sx + sw / 2, barY + (barH - 22) / 2,
+                                 c.c_str(), sticky_ui_theme::G3, true);
+  };
+  drawSeg(barX, segW, tr.pill_rec_memo);
+  drawSeg(x1, segW, middleLabel);
+  drawSeg(x2, seg2W, tr.pill_voice_asst);
 }
 
-void drawClockPage() {
+// ===== On-Device Local Settings Panel (Zero-Recompile Direct Toggles) =====
+constexpr int kLocalSettingsTotal = 16;
+constexpr int kLocalSettingsPage0Count = 8;
+
+int localSettingsCountOnPage(int page) {
+  return (page == 0) ? kLocalSettingsPage0Count : (kLocalSettingsTotal - kLocalSettingsPage0Count);
+}
+
+int localSettingsGlobalIdx(int page, int row) {
+  return (page == 0) ? row : (kLocalSettingsPage0Count + row);
+}
+
+void formatLocalSettingRow(int idx, bool en, char* lbl, size_t lblSz, char* val, size_t valSz) {
+  switch (idx) {
+    case 0:
+      snprintf(lbl, lblSz, "%s", en ? "Display Rotation" : "螢幕翻轉模式");
+      switch (rtcState.rotMode) {
+        case 0: snprintf(val, valSz, "%s", en ? "Auto 4-Way" : "自動四向"); break;
+        case 1: snprintf(val, valSz, "%s", en ? "Auto 0/180" : "自動直立"); break;
+        case 2: snprintf(val, valSz, "%s", en ? "Lock 0°" : "鎖定 0°"); break;
+        case 3: snprintf(val, valSz, "%s", en ? "Lock 90°" : "鎖定 90°"); break;
+        case 4: snprintf(val, valSz, "%s", en ? "Lock 180°" : "鎖定 180°"); break;
+        default: snprintf(val, valSz, "%s", en ? "Lock 270°" : "鎖定 270°"); break;
+      }
+      break;
+    case 1:
+      snprintf(lbl, lblSz, "%s", en ? "UI Language" : "介面語系");
+      snprintf(val, valSz, "%s", en ? "English" : "繁體中文");
+      break;
+    case 2:
+      snprintf(lbl, lblSz, "%s", en ? "Power Profile" : "省電模式");
+      if (rtcState.powerProfile == 0) snprintf(val, valSz, "%s", en ? "Eco" : "省電");
+      else if (rtcState.powerProfile == 2) snprintf(val, valSz, "%s", en ? "Active" : "高響應");
+      else snprintf(val, valSz, "%s", en ? "Balanced" : "標準");
+      break;
+    case 3:
+      snprintf(lbl, lblSz, "%s", en ? "Sleep Screen" : "待機休眠畫面");
+      snprintf(val, valSz, "%s", rtcState.sleepMode == 1 ? (en ? "Custom Img" : "自訂圖片")
+                                                         : (en ? "Calendar" : "萬年日曆"));
+      break;
+    case 4:
+      snprintf(lbl, lblSz, "%s", en ? "Clock Home View" : "時鐘頁預設");
+      snprintf(val, valSz, "%s", rtcState.clockView == 1 ? (en ? "Memos" : "備忘錄")
+                                                         : (en ? "Pure Clock" : "純時鐘"));
+      break;
+    case 5:
+      snprintf(lbl, lblSz, "%s", en ? "Day Rotate Clock" : "日間輪播含時鐘");
+      snprintf(val, valSz, "%s", rtcState.dayIncludeClock ? (en ? "ON" : "開") : (en ? "OFF" : "關"));
+      break;
+    case 6:
+      snprintf(lbl, lblSz, "%s", en ? "Rotate Interval" : "輪播間隔");
+      snprintf(val, valSz, "%us", static_cast<unsigned>(rtcState.rotateSec));
+      break;
+    case 7:
+      snprintf(lbl, lblSz, "%s", en ? "Buzzer Beep" : "按鍵提示音");
+      snprintf(val, valSz, "%s", rtcState.buzzerEnabled ? (en ? "ON" : "開") : (en ? "Mute" : "靜音"));
+      break;
+    case 8:
+      snprintf(lbl, lblSz, "%s", en ? "Quiet Audio Mute" : "夜間靜音");
+      snprintf(val, valSz, "%s", rtcState.quietEnabled ? (en ? "ON" : "開") : (en ? "OFF" : "關"));
+      break;
+    case 9:
+      snprintf(lbl, lblSz, "%s", en ? "Night Clock Sleep" : "夜間停鐘節電");
+      snprintf(val, valSz, "%s", rtcState.clockQuietPause ? (en ? "Pause" : "休眠停鐘") : (en ? "24h Tick" : "全時跳分"));
+      break;
+    case 10:
+      snprintf(lbl, lblSz, "%s", en ? "Quiet Window" : "夜間停鐘時段");
+      snprintf(val, valSz, "%02u:00-%02u:00", static_cast<unsigned>(rtcState.quietStartHour),
+               static_cast<unsigned>(rtcState.quietEndHour));
+      break;
+    case 11:
+      snprintf(lbl, lblSz, "%s", en ? "VAD Auto-Stop" : "靜音自動停錄");
+      snprintf(val, valSz, "%s", rtcState.vadAutoStop ? (en ? "ON" : "開") : (en ? "OFF" : "關"));
+      break;
+    case 12:
+      snprintf(lbl, lblSz, "%s", en ? "IMU Tap Wake" : "雙擊喚醒翻頁");
+      snprintf(val, valSz, "%s", rtcState.imuTapWake ? (en ? "ON" : "開") : (en ? "OFF" : "關"));
+      break;
+    case 13:
+      snprintf(lbl, lblSz, "%s", en ? "Fast Slot Switch" : "極速切槽");
+      snprintf(val, valSz, "%s", rtcState.fastSwitch ? (en ? "ON" : "開") : (en ? "OFF" : "關"));
+      break;
+    case 14:
+      snprintf(lbl, lblSz, "%s", en ? "Hide AP SSID" : "隱藏熱點名稱");
+      snprintf(val, valSz, "%s", sticky_prefs::getApHidden() ? (en ? "Hidden" : "隱藏")
+                                                             : (en ? "Visible" : "公開"));
+      break;
+    default: {
+      char pw[68] = "";
+      const bool hasCustomPw = sticky_prefs::getApPassword(pw, sizeof(pw)) && strlen(pw) >= 8;
+      snprintf(lbl, lblSz, "%s", en ? "AP Password" : "熱點密碼");
+      snprintf(val, valSz, "%s",
+               hasCustomPw ? (en ? "Custom(Reset)" : "自訂(點重設)") : (en ? "Random PIN" : "隨機8碼PIN"));
+      break;
+    }
+  }
+}
+
+void cycleLocalSetting(int idx) {
+  switch (idx) {
+    case 0:
+      rtcState.rotMode = static_cast<uint8_t>((rtcState.rotMode + 1) % 6);
+      sticky_prefs::setRotationMode(static_cast<sticky_prefs::RotationMode>(rtcState.rotMode));
+      if (rtcState.rotMode >= 2 && rtcState.rotMode <= 5) {
+        applyRotationIndex(static_cast<uint8_t>(rtcState.rotMode - 2));
+      } else {
+        if (rtcState.rotMode == 1 && (rtcState.rotIdx & 1u) != 0) {
+          applyRotationIndex(0u);
+        }
+        autoFlipCandidate = 0xFF;
+        autoFlipHits = 0;
+#if SOC_I2C_NUM > 1
+        imuOrientationReady = sticky_imu::beginOrientationMode(Wire1);
+#else
+        imuOrientationReady = sticky_imu::beginOrientationMode(Wire);
+#endif
+      }
+      break;
+    case 1: {
+      const auto nextLoc = sticky_i18n::isEn() ? sticky_i18n::Locale::ZhTw : sticky_i18n::Locale::EnUs;
+      sticky_i18n::setActiveLocale(nextLoc, true);
+      loadPersistedData();
+      updateRtcStrings();
+      break;
+    }
+    case 2:
+      rtcState.powerProfile = static_cast<uint8_t>((rtcState.powerProfile + 1) % 3);
+      sticky_prefs::setPowerProfile(static_cast<sticky_prefs::PowerProfile>(rtcState.powerProfile));
+      break;
+    case 3:
+      rtcState.sleepMode = (rtcState.sleepMode == 0) ? 1 : 0;
+      sticky_prefs::setSleepMode(rtcState.sleepMode == 1 ? sticky_prefs::SleepMode::CustomImage
+                                                         : sticky_prefs::SleepMode::Calendar);
+      break;
+    case 4:
+      rtcState.clockView = (rtcState.clockView == 0) ? 1 : 0;
+      sticky_prefs::setClockViewMode(rtcState.clockView == 1 ? sticky_prefs::ClockViewMode::MemoView
+                                                             : sticky_prefs::ClockViewMode::PureClock);
+      break;
+    case 5:
+      rtcState.dayIncludeClock = !rtcState.dayIncludeClock;
+      sticky_prefs::setDayIncludeClock(rtcState.dayIncludeClock);
+      break;
+    case 6: {
+      static constexpr uint16_t kSteps[4] = {10, 20, 30, 60};
+      int nextIdx = 0;
+      for (int i = 0; i < 4; ++i) {
+        if (rtcState.rotateSec == kSteps[i]) {
+          nextIdx = (i + 1) % 4;
+          break;
+        }
+      }
+      rtcState.rotateSec = kSteps[nextIdx];
+      break;
+    }
+    case 7:
+      rtcState.buzzerEnabled = !rtcState.buzzerEnabled;
+      sticky_prefs::setBuzzerEnabled(rtcState.buzzerEnabled);
+      break;
+    case 8:
+      rtcState.quietEnabled = !rtcState.quietEnabled;
+      sticky_prefs::setQuietEnabled(rtcState.quietEnabled);
+      break;
+    case 9:
+      rtcState.clockQuietPause = !rtcState.clockQuietPause;
+      sticky_prefs::setClockQuietPause(rtcState.clockQuietPause);
+      break;
+    case 10: {
+      static constexpr uint8_t kStarts[4] = {22, 23, 0, 21};
+      static constexpr uint8_t kEnds[4] = {7, 6, 7, 7};
+      int nextIdx = 0;
+      for (int i = 0; i < 4; ++i) {
+        if (rtcState.quietStartHour == kStarts[i] && rtcState.quietEndHour == kEnds[i]) {
+          nextIdx = (i + 1) % 4;
+          break;
+        }
+      }
+      rtcState.quietStartHour = kStarts[nextIdx];
+      rtcState.quietEndHour = kEnds[nextIdx];
+      sticky_prefs::setQuietHours(rtcState.quietStartHour, rtcState.quietEndHour);
+      break;
+    }
+    case 11:
+      rtcState.vadAutoStop = !rtcState.vadAutoStop;
+      sticky_prefs::setVadAutoStop(rtcState.vadAutoStop);
+      break;
+    case 12:
+      rtcState.imuTapWake = !rtcState.imuTapWake;
+      break;
+    case 13:
+      rtcState.fastSwitch = !rtcState.fastSwitch;
+      sticky_prefs::setFastSwitch(rtcState.fastSwitch);
+      break;
+    case 14:
+      sticky_prefs::setApHidden(!sticky_prefs::getApHidden());
+      break;
+    case 15:
+      sticky_prefs::setApPassword("");
+      break;
+    default:
+      break;
+  }
+  syncOta0PrefsToSd();
+  beepShort(1850, 25);
+  dirtyScreen = true;
+}
+
+void drawLocalSettingsPage() {
   const auto& tr = sticky_i18n::trBundle();
-  canvas.drawDotsMenuIcon(442, 32, true);
+  const bool en = sticky_i18n::isEn();
+  const int cw = canvas.width();
+  const bool land = canvas.isLandscape();
+  canvas.drawTextColor(kFont26, 24, 16, tr.title_local_settings, sticky_ui_theme::G3, true);
+  canvas.drawPageDots(cw - 28, 28, localSettingsPage, 2);
+  canvas.drawHLineColor(24, 58, cw - 48, 1, sticky_ui_theme::G3);
+
+  const int count = localSettingsCountOnPage(localSettingsPage);
+  if (!land) {
+    for (int i = 0; i < count; ++i) {
+      const int gIdx = localSettingsGlobalIdx(localSettingsPage, i);
+      const int ry = 70 + i * 78;
+      constexpr int rh = 68;
+      const bool sel = (localSettingsSel == i);
+      char lbl[40] = "";
+      char val[32] = "";
+      formatLocalSettingRow(gIdx, en, lbl, sizeof(lbl), val, sizeof(val));
+      if (sel) {
+        canvas.fillRoundRectColor(20, ry, 440, rh, 12, sticky_ui_theme::G3);
+        canvas.drawTextColor(kFont20, 36, ry + 22, lbl, sticky_ui_theme::G0, true, 240);
+        canvas.drawRightTextColor(kFont20, 444, ry + 22, val, sticky_ui_theme::G0, true);
+      } else {
+        canvas.fillRoundRectDither1Bit(20, ry, 440, rh, 12, 12);
+        canvas.drawRoundRectColor(20, ry, 440, rh, 12, 1, sticky_ui_theme::G3);
+        canvas.drawTextColor(kFont20, 36, ry + 22, lbl, sticky_ui_theme::G3, false, 240);
+        canvas.drawRightTextColor(kFont20, 444, ry + 22, val, sticky_ui_theme::G3, true);
+      }
+    }
+    constexpr int py = 716;
+    constexpr int ph = 72;
+    canvas.fillRoundRectDither1Bit(16, py, 218, ph, 12, 12);
+    canvas.drawRoundRectColor(16, py, 218, ph, 12, 1, sticky_ui_theme::G3);
+    canvas.fillRoundRectColor(246, py, 218, ph, 12, sticky_ui_theme::G3);
+    canvas.drawCenteredTextColor(kFont20, 125, py + 24,
+                                 localSettingsPage == 0 ? tr.btn_next_page : tr.btn_prev_page,
+                                 sticky_ui_theme::G3, true);
+    canvas.drawCenteredTextColor(kFont20, 355, py + 24, tr.btn_settings_done,
+                                 sticky_ui_theme::G0, true);
+  } else {
+    // Landscape 2-column grid (4 left + 4 right)
+    for (int i = 0; i < count; ++i) {
+      const int gIdx = localSettingsGlobalIdx(localSettingsPage, i);
+      const int col = (i < 4) ? 0 : 1;
+      const int row = (i < 4) ? i : (i - 4);
+      const int rx = col == 0 ? 20 : 408;
+      const int rw = 372;
+      const int ry = 72 + row * 78;
+      constexpr int rh = 68;
+      const bool sel = (localSettingsSel == i);
+      char lbl[40] = "";
+      char val[32] = "";
+      formatLocalSettingRow(gIdx, en, lbl, sizeof(lbl), val, sizeof(val));
+      if (sel) {
+        canvas.fillRoundRectColor(rx, ry, rw, rh, 12, sticky_ui_theme::G3);
+        canvas.drawTextColor(kFont20, rx + 14, ry + 22, lbl, sticky_ui_theme::G0, true, 196);
+        canvas.drawRightTextColor(kFont20, rx + rw - 14, ry + 22, val, sticky_ui_theme::G0, true);
+      } else {
+        canvas.fillRoundRectDither1Bit(rx, ry, rw, rh, 12, 12);
+        canvas.drawRoundRectColor(rx, ry, rw, rh, 12, 1, sticky_ui_theme::G3);
+        canvas.drawTextColor(kFont20, rx + 14, ry + 22, lbl, sticky_ui_theme::G3, false, 196);
+        canvas.drawRightTextColor(kFont20, rx + rw - 14, ry + 22, val, sticky_ui_theme::G3, true);
+      }
+    }
+    constexpr int py = 398;
+    constexpr int ph = 68;
+    canvas.fillRoundRectDither1Bit(20, py, 372, ph, 12, 12);
+    canvas.drawRoundRectColor(20, py, 372, ph, 12, 1, sticky_ui_theme::G3);
+    canvas.fillRoundRectColor(408, py, 372, ph, 12, sticky_ui_theme::G3);
+    canvas.drawCenteredTextColor(kFont20, 206, py + 22,
+                                 localSettingsPage == 0 ? tr.btn_next_page : tr.btn_prev_page,
+                                 sticky_ui_theme::G3, true);
+    canvas.drawCenteredTextColor(kFont20, 594, py + 22, tr.btn_settings_done,
+                                 sticky_ui_theme::G0, true);
+  }
+}
+
+bool handleLocalSettingsInput(bool okShort, bool upPressed, bool downPressed,
+                              bool hasTap, int tapX, int tapY) {
+  const int count = localSettingsCountOnPage(localSettingsPage);
+  const bool land = canvas.isLandscape();
+  if (upPressed) {
+    localSettingsSel = (localSettingsSel + count - 1) % count;
+    dirtyScreen = true;
+    return true;
+  }
+  if (downPressed) {
+    localSettingsSel = (localSettingsSel + 1) % count;
+    dirtyScreen = true;
+    return true;
+  }
+  if (okShort) {
+    cycleLocalSetting(localSettingsGlobalIdx(localSettingsPage, localSettingsSel));
+    return true;
+  }
+  if (hasTap) {
+    if (!land) {
+      if (tapY >= 712) {
+        if (tapX <= 240) {
+          localSettingsPage = (localSettingsPage + 1) % 2;
+          localSettingsSel = 0;
+          beepShort(1700, 20);
+          dirtyScreen = true;
+        } else {
+          localSettingsOpen = false;
+          beepShort(1600, 25);
+          dirtyScreen = true;
+        }
+        return true;
+      }
+      if (tapY >= 68 && tapY < 70 + count * 78 && tapX >= 16 && tapX <= 464) {
+        const int row = (tapY - 70) / 78;
+        if (row >= 0 && row < count) {
+          localSettingsSel = row;
+          cycleLocalSetting(localSettingsGlobalIdx(localSettingsPage, row));
+          return true;
+        }
+      }
+    } else {
+      if (tapY >= 394) {
+        if (tapX <= 400) {
+          localSettingsPage = (localSettingsPage + 1) % 2;
+          localSettingsSel = 0;
+          beepShort(1700, 20);
+          dirtyScreen = true;
+        } else {
+          localSettingsOpen = false;
+          beepShort(1600, 25);
+          dirtyScreen = true;
+        }
+        return true;
+      }
+      if (tapY >= 74 && tapY < 76 + 4 * 78) {
+        const int col = (tapX < 400) ? 0 : 1;
+        const int row = (tapY - 76) / 78;
+        const int idx = (col == 0) ? row : (4 + row);
+        if (idx >= 0 && idx < count) {
+          localSettingsSel = idx;
+          cycleLocalSetting(localSettingsGlobalIdx(localSettingsPage, idx));
+          return true;
+        }
+      }
+    }
+  }
+  return false;
+}
+
+// Horology-inspired mechanical watch Day/Night & True Moon Phase aperture.
+// Supports Mode A (1-bit ordered dither, daytime zero-flash) and Mode B (4G Night Saver).
+void drawMechanicalWatchWindow(const sticky_astro::AstroSnapshot& astro, bool isEn,
+                               int cx = 240, int hy = 186, int outerR = 76, bool modeA = true) {
+  const auto& tr = sticky_i18n::trBundle();
+  const int innerR = outerR - 4;
+
+  // Semi-circular dome (G0 airy daytime dial; Mode A dither or Mode B G2 night sky)
+  for (int dy = -innerR; dy <= 0; ++dy) {
+    const int span = static_cast<int>(std::sqrt(static_cast<float>(innerR * innerR - dy * dy)));
+    if (!astro.isDay) {
+      if (modeA) {
+        const int py = hy + dy;
+        for (int px = cx - span; px <= cx + span; ++px) {
+          canvas.setPixelColor(px, py, sticky_ui_theme::isOrderedDitherDot(px, py, 50)
+                                           ? sticky_ui_theme::G3
+                                           : sticky_ui_theme::G0);
+        }
+      } else {
+        canvas.drawHLineColor(cx - span, hy + dy, span * 2 + 1, 1, sticky_ui_theme::G2);
+      }
+    }
+  }
+  // Crisp outer horology arc bezel (G3)
+  for (int r = innerR + 1; r <= outerR; ++r) {
+    for (int deg = 0; deg <= 180; ++deg) {
+      const float rad = static_cast<float>(deg) * 0.0174532925f;
+      const int px = cx - static_cast<int>(std::lround(std::cos(rad) * static_cast<float>(r)));
+      const int py = hy - static_cast<int>(std::lround(std::sin(rad) * static_cast<float>(r)));
+      canvas.setPixelColor(px, py, sticky_ui_theme::G3);
+    }
+  }
+  canvas.drawHLineColor(cx - outerR - 14, hy, (outerR + 14) * 2, 1, sticky_ui_theme::G3);
+  canvas.drawVLineColor(cx, hy - outerR - 6, 6, 1, sticky_ui_theme::G3);
+
+  const float arcDeg = 22.0f + std::max(0.0f, std::min(1.0f, astro.arcPos)) * 136.0f;
+  const float arcRad = arcDeg * 0.0174532925f;
+  const float orbitR = static_cast<float>(outerR) * 0.605f;
+  const int bx = cx - static_cast<int>(std::lround(std::cos(arcRad) * orbitR));
+  const int by = hy - static_cast<int>(std::lround(std::sin(arcRad) * orbitR));
+
+  if (astro.isDay) {
+    canvas.fillCircleColor(bx, by, 10, sticky_ui_theme::G3);
+    for (int k = 0; k < 8; ++k) {
+      const float a = static_cast<float>(k) * 0.78539816f;
+      const int x0 = bx + static_cast<int>(std::lround(std::cos(a) * 13.0f));
+      const int y0 = by + static_cast<int>(std::lround(std::sin(a) * 13.0f));
+      const int x1 = bx + static_cast<int>(std::lround(std::cos(a) * 17.0f));
+      const int y1 = by + static_cast<int>(std::lround(std::sin(a) * 17.0f));
+      canvas.drawLineColor(x0, y0, x1, y1, sticky_ui_theme::G3);
+    }
+  } else {
+    static constexpr int8_t kStars[][2] = {
+        {-46, -24}, {-28, -50}, {-10, -58}, {14, -56}, {36, -42}, {50, -20}, {-54, -10}, {26, -26}};
+    for (const auto& st : kStars) {
+      const int sx = cx + st[0];
+      const int sy = hy + st[1];
+      if ((sx - bx) * (sx - bx) + (sy - by) * (sy - by) > 260) {
+        canvas.setPixelColor(sx, sy, sticky_ui_theme::G0);
+        canvas.setPixelColor(sx + 1, sy, sticky_ui_theme::G0);
+      }
+    }
+    const int mr = (outerR >= 90) ? 17 : 13;
+    const float ph = astro.moonPhase;
+    const float cosTerm = std::cos(2.0f * 3.14159265f * ph);
+    const bool waxing = (ph < 0.5f);
+    for (int dy = -mr; dy <= mr; ++dy) {
+      const float halfW = std::sqrt(std::max(0.0f, static_cast<float>(mr * mr - dy * dy)));
+      const int xLim = static_cast<int>(std::floor(halfW));
+      const float termX = halfW * cosTerm;
+      for (int dx = -xLim; dx <= xLim; ++dx) {
+        const bool lit = waxing ? (static_cast<float>(dx) >= termX) : (static_cast<float>(dx) <= -termX);
+        const uint8_t unlitClr = modeA ? sticky_ui_theme::G3 : sticky_ui_theme::G1;
+        canvas.setPixelColor(bx + dx, by + dy, lit ? sticky_ui_theme::G0 : unlitClr);
+      }
+    }
+    canvas.drawCircleColor(bx, by, mr, sticky_ui_theme::G3);
+  }
+
+  char cap[56];
+  if (astro.isDay) {
+    snprintf(cap, sizeof(cap), tr.lbl_sun_fmt,
+             astro.sunriseMin / 60, astro.sunriseMin % 60,
+             astro.sunsetMin / 60, astro.sunsetMin % 60);
+  } else {
+    snprintf(cap, sizeof(cap), "%s (%d%%) · %02d:%02d",
+             sticky_astro::moonPhaseLabel(astro.moonPhaseIdx, isEn),
+             astro.moonIllumPct, astro.sunriseMin / 60, astro.sunriseMin % 60);
+  }
+  canvas.drawCenteredTextColor(kFont20, cx, hy + 10, cap, sticky_ui_theme::G3);
+}
+
+void drawCompactBatteryHeader(int x, int y, uint16_t pct, bool hasPct, bool chg) {
+  // Minimalist horizontal battery icon + % (G3 Pure Black high contrast)
+  canvas.drawRectColor(x, y + 3, 26, 14, 1, sticky_ui_theme::G3);
+  canvas.fillRectColor(x + 26, y + 7, 3, 6, sticky_ui_theme::G3);
+  if (hasPct) {
+    const int fillW = std::max(0, std::min(22, (static_cast<int>(pct) * 22) / 100));
+    if (fillW > 0) canvas.fillRectColor(x + 2, y + 5, fillW, 10, sticky_ui_theme::G3);
+    char bStr[20];
+    snprintf(bStr, sizeof(bStr), "%u%%%s", pct, chg ? "+" : "");
+    canvas.drawTextColor(kFont20, x + 34, y, bStr, sticky_ui_theme::G3, false);
+  }
+}
+
+void drawClockPage(bool nightSaverMode) {
+  const auto& tr = sticky_i18n::trBundle();
+  const bool isEn = (sticky_i18n::activeLocale() == sticky_i18n::Locale::EnUs);
+  const bool land = canvas.isLandscape();
+  const int cw = canvas.width();
+  canvas.drawPageDots(cw - 74, 28, 0, 4);
+  canvas.drawDotsMenuIcon(cw - 32, 28, true);
 
   uint16_t pct = 100;
   const bool hasPct = battery.readPercentageChecked(pct);
@@ -1741,11 +2713,13 @@ void drawClockPage() {
   if (hasPct && pct < sticky_board::kLowBatteryPct && !chg && !cachedUsbAttached) {
     char batWarn[24];
     snprintf(batWarn, sizeof(batWarn), tr.lbl_low_bat_warn_fmt, pct);
-    canvas.drawText(kFont20, 24, 22, batWarn, true, true);
-  } else if (rtcState.clockView == 0 && cachedQueuedCount > 0) {
+    canvas.drawTextColor(kFont20, 20, 18, batWarn, sticky_ui_theme::G3, true);
+  } else if (!nightSaverMode && rtcState.clockView == 0 && cachedQueuedCount > 0) {
     char qTag[24];
-    snprintf(qTag, sizeof(qTag), "%s(%d)", tr.pill_memos, cachedQueuedCount);
-    canvas.drawText(kFont20, 24, 22, qTag, true, true);
+    snprintf(qTag, sizeof(qTag), tr.lbl_queued_short_fmt, static_cast<unsigned>(cachedQueuedCount));
+    canvas.drawTextColor(kFont20, 20, 18, qTag, sticky_ui_theme::G3, true);
+  } else if (rtcState.clockView == 0) {
+    drawCompactBatteryHeader(20, 18, pct, hasPct, chg);
   }
 
   if (interactiveInited) {
@@ -1758,22 +2732,60 @@ void drawClockPage() {
     }
   }
 
-  char dateLine[48];
-  snprintf(dateLine, sizeof(dateLine), "%s   %s", rtcDateStr, rtcWeekdayStr);
+  struct tm loc{};
+  const uint32_t nowEp = rtcNowEpoch(&loc);
+
+  char dateLine[64];
+  if (nowEp > 0) {
+    const auto lunar = sticky_lunar::gregorianToLunar(loc.tm_year + 1900, loc.tm_mon + 1, loc.tm_mday);
+    char lbuf[28] = "";
+    if (isEn) sticky_lunar::formatLunarEn(lunar, lbuf, sizeof(lbuf));
+    else sticky_lunar::formatLunarZh(lunar, lbuf, sizeof(lbuf));
+    if (lbuf[0] != '\0') {
+      snprintf(dateLine, sizeof(dateLine), "%s %s · %s", rtcDateStr, rtcWeekdayStr, lbuf);
+    } else {
+      snprintf(dateLine, sizeof(dateLine), "%s   %s", rtcDateStr, rtcWeekdayStr);
+    }
+  } else {
+    snprintf(dateLine, sizeof(dateLine), "%s   %s", rtcDateStr, rtcWeekdayStr);
+  }
 
   if (rtcState.clockView == 0) {
-    // Pure Design Clock
-    canvas.drawCenteredText(kFont120, 240, 178, rtcHmStr, true, false);
-    canvas.drawCenteredText(kFont26, 240, 328, dateLine, true, true);
-    canvas.drawHLine(140, 384, 200, 1, true);
-    if (!isnan(rtcState.cachedTempC) && !isnan(rtcState.cachedHumPct)) {
+    const auto astro = (nowEp > 0)
+                           ? sticky_astro::computeAstro(static_cast<time_t>(nowEp), loc,
+                                                        rtcState.latDeg, rtcState.lonDeg)
+                           : sticky_astro::AstroSnapshot{};
+    const bool isEco = (rtcState.powerProfile == static_cast<uint8_t>(sticky_prefs::PowerProfile::Eco));
+
+    bool hasEnv = (!isnan(rtcState.cachedTempC) && !isnan(rtcState.cachedHumPct));
+    char envLine[64] = "";
+    if (hasEnv) {
       const bool comp = shouldApplyThermalComp();
       const float shownTempC = comp ? (rtcState.cachedTempC + sticky_board::kUsbThermalCompC) : rtcState.cachedTempC;
-      char envLine[64];
       snprintf(envLine, sizeof(envLine), tr.lbl_indoor_env_fmt,
                shownTempC, comp ? " ⚡" : "", rtcState.cachedHumPct);
-      canvas.drawCenteredText(kFont20, 240, 410, envLine, true);
     }
+    sticky_prefs::WeatherCache wth{};
+    bool hasWeather = (nowEp > 0 && sticky_prefs::getWeatherCache(wth) &&
+                       nowEp >= wth.ts && (nowEp - wth.ts) <= sticky_sleep_calendar::kWeatherMaxAgeSec);
+    char wLine[64] = "";
+    if (hasWeather) {
+      const int tMin = (wth.tMin10 + (wth.tMin10 >= 0 ? 5 : -5)) / 10;
+      const int tMax = (wth.tMax10 + (wth.tMax10 >= 0 ? 5 : -5)) / 10;
+      const char* wLbl = sticky_sleep_calendar::detail::wmoLabel(wth.wmoCode, isEn);
+      if (wth.pop >= 20) snprintf(wLine, sizeof(wLine), tr.lbl_weather_outdoor_pop_fmt, wLbl, tMin, tMax, static_cast<unsigned>(wth.pop));
+      else snprintf(wLine, sizeof(wLine), tr.lbl_weather_outdoor_fmt, wLbl, tMin, tMax);
+    }
+
+    const bool modeA = !nightSaverMode;
+    auto drawInfoSurface = [&](int x, int y, int w, int h, int r) {
+      if (modeA) {
+        canvas.fillRoundRectDither1Bit(x, y, w, h, r, 12);
+        canvas.drawRoundRectColor(x, y, w, h, r, 1, sticky_ui_theme::G3);
+      } else {
+        canvas.fillRoundRectColor(x, y, w, h, r, sticky_ui_theme::G1);
+      }
+    };
 
     char memoBtn[24];
     if (!cachedMemos.empty()) {
@@ -1781,115 +2793,480 @@ void drawClockPage() {
     } else {
       snprintf(memoBtn, sizeof(memoBtn), "%s", tr.pill_memos);
     }
+
+    auto formatMemoDigest = [&](size_t idx, char* out, size_t outSz) {
+      const auto& m = cachedMemos[idx];
+      const char* t = m.title;
+      const char* b = m.body;
+      if (b[0] != '\0' && strcmp(b, t) != 0) {
+        snprintf(out, outSz, "■ %s · %s", t, b);
+      } else {
+        snprintf(out, outSz, "■ %s", t);
+      }
+    };
+
+    if (!land) {
+      if (nightSaverMode) {
+        if (astro.valid) {
+          sticky_astro::AstroSnapshot nightAstro = astro;
+          nightAstro.isDay = false;
+          drawMechanicalWatchWindow(nightAstro, isEn, 240, 260, 108, false);
+        }
+        drawInfoSurface(56, 318, 368, 52, 12);
+        canvas.drawCenteredTextColor(kFont20, 240, 333, tr.lbl_night_saver, sticky_ui_theme::G3, true);
+        canvas.drawCenteredTextColor(kFont26, 240, 392, dateLine, sticky_ui_theme::G3, true);
+        canvas.drawHLineColor(80, 438, 320, 1, sticky_ui_theme::G3);
+        int infoY = 458;
+        if (hasEnv) {
+          drawInfoSurface(36, infoY, 408, 46, 10);
+          canvas.drawCenteredTextColor(kFont20, 240, infoY + 12, envLine, sticky_ui_theme::G3);
+          infoY += 56;
+        }
+        if (hasWeather) {
+          drawInfoSurface(36, infoY, 408, 46, 10);
+          canvas.drawCenteredTextColor(kFont20, 240, infoY + 12, wLine, sticky_ui_theme::G3);
+        }
+        drawBottomActionPills(memoBtn);
+        return;
+      }
+
+      if (astro.valid) {
+        drawMechanicalWatchWindow(astro, isEn, 240, 174, 72, true);
+        canvas.drawCenteredTextColor(kFont120, 240, 218, rtcHmStr, sticky_ui_theme::G3, false);
+        int curY = 374;
+        if (isEco) {
+          drawInfoSurface(140, curY, 200, 32, 10);
+          canvas.drawCenteredTextColor(kFont20, 240, curY + 5, tr.lbl_eco_approx, sticky_ui_theme::G3, true);
+          curY += 42;
+        }
+        canvas.drawCenteredTextColor(kFont20, 240, curY, dateLine, sticky_ui_theme::G3, true);
+        canvas.drawHLineColor(110, curY + 32, 260, 1, sticky_ui_theme::G3);
+      } else {
+        canvas.drawCenteredTextColor(kFont120, 240, 162, rtcHmStr, sticky_ui_theme::G3, false);
+        int curY = 320;
+        if (isEco) {
+          drawInfoSurface(140, curY, 200, 32, 10);
+          canvas.drawCenteredTextColor(kFont20, 240, curY + 5, tr.lbl_eco_approx, sticky_ui_theme::G3, true);
+          curY += 42;
+        }
+        canvas.drawCenteredTextColor(kFont26, 240, curY, dateLine, sticky_ui_theme::G3, true);
+        canvas.drawHLineColor(110, curY + 40, 260, 1, sticky_ui_theme::G3);
+      }
+
+      int infoY = astro.valid ? (isEco ? 464 : 426) : (isEco ? 426 : 388);
+      if (hasEnv || hasWeather) {
+        const int cardH = (hasEnv && hasWeather) ? 84 : 46;
+        drawInfoSurface(28, infoY, 424, cardH, 12);
+        int ty = infoY + 12;
+        if (hasEnv) {
+          canvas.drawCenteredTextColor(kFont20, 240, ty, envLine, sticky_ui_theme::G3);
+          ty += 34;
+        }
+        if (hasWeather) {
+          const auto& wIco = sticky_ui_theme::weatherIcon16(wth.wmoCode);
+          const int ww = canvas.measureText(kFont20, wLine);
+          const int wx0 = 240 - (24 + ww) / 2;
+          canvas.drawIcon16(wIco, wx0, ty + 2, sticky_ui_theme::G3);
+          canvas.drawTextColor(kFont20, wx0 + 24, ty, wLine, sticky_ui_theme::G3);
+        }
+        infoY += cardH + 12;
+      }
+
+      // Fill lower blank space neatly with 1-2 recent memo summaries and/or agenda items
+      if (!cachedMemos.empty() && infoY + 54 <= 704) {
+        const int maxLines = (cachedMemos.size() >= 2 && infoY + 96 <= 704) ? 2 : 1;
+        const int cardH = (maxLines == 2) ? 94 : 62;
+        drawInfoSurface(28, infoY, 424, cardH, 12);
+        int ly = infoY + 10;
+        canvas.drawTextColor(kFont20, 44, ly, tr.pill_memos, sticky_ui_theme::G3, true);
+        ly += 24;
+        for (int m = 0; m < maxLines && m < static_cast<int>(cachedMemos.size()); ++m) {
+          char mLine[96];
+          formatMemoDigest(static_cast<size_t>(m), mLine, sizeof(mLine));
+          const std::string c = sticky_ui_theme::clipTextUtf8(
+              mLine, 392, [&](const char* s) { return canvas.measureText(kFont20, s); });
+          canvas.drawTextColor(kFont20, 44, ly, c.c_str(), sticky_ui_theme::G3, false);
+          ly += 26;
+        }
+        infoY += cardH + 10;
+      }
+      if (!cachedAgenda.empty() && infoY + 46 <= 704) {
+        const auto& a = cachedAgenda[0];
+        char agLine[96];
+        if (a.time[0] != '\0') snprintf(agLine, sizeof(agLine), "● %s  %s", a.time, a.title);
+        else snprintf(agLine, sizeof(agLine), "● %s", a.title);
+        drawInfoSurface(28, infoY, 424, 46, 12);
+        const std::string c = sticky_ui_theme::clipTextUtf8(
+            agLine, 392, [&](const char* s) { return canvas.measureText(kFont20, s); });
+        canvas.drawTextColor(kFont20, 44, infoY + 12, c.c_str(), sticky_ui_theme::G3, false);
+      }
+      drawBottomActionPills(memoBtn);
+      return;
+    }
+
+    // Landscape 2-Column Design Clock (800x480)
+    canvas.drawVLineColor(372, 48, 408, 1, sticky_ui_theme::G3);
+    if (nightSaverMode) {
+      if (astro.valid) {
+        sticky_astro::AstroSnapshot nightAstro = astro;
+        nightAstro.isDay = false;
+        drawMechanicalWatchWindow(nightAstro, isEn, 192, 236, 98, false);
+      }
+      drawInfoSurface(26, 294, 332, 50, 12);
+      canvas.drawCenteredTextColor(kFont20, 192, 308, tr.lbl_night_saver, sticky_ui_theme::G3, true);
+      canvas.drawCenteredTextColor(kFont20, 192, 366, dateLine, sticky_ui_theme::G3, true);
+    } else {
+      if (astro.valid) {
+        drawMechanicalWatchWindow(astro, isEn, 192, 134, 62, true);
+        canvas.drawCenteredTextColor(kFont120, 192, 168, rtcHmStr, sticky_ui_theme::G3, false);
+        canvas.drawCenteredTextColor(kFont20, 192, 326, dateLine, sticky_ui_theme::G3, true);
+        if (isEco) {
+          drawInfoSurface(92, 366, 200, 34, 10);
+          canvas.drawCenteredTextColor(kFont20, 192, 372, tr.lbl_eco_approx, sticky_ui_theme::G3, true);
+        }
+      } else {
+        canvas.drawCenteredTextColor(kFont120, 192, 106, rtcHmStr, sticky_ui_theme::G3, false);
+        canvas.drawCenteredTextColor(kFont26, 192, 276, dateLine, sticky_ui_theme::G3, true);
+        if (isEco) {
+          drawInfoSurface(92, 336, 200, 34, 10);
+          canvas.drawCenteredTextColor(kFont20, 192, 342, tr.lbl_eco_approx, sticky_ui_theme::G3, true);
+        }
+      }
+    }
+
+    int rY = 72;
+    if (hasEnv) {
+      drawInfoSurface(388, rY, 394, 48, 12);
+      canvas.drawTextColor(kFont20, 404, rY + 13, envLine, sticky_ui_theme::G3, false, 362);
+      rY += 56;
+    }
+    if (hasWeather) {
+      drawInfoSurface(388, rY, 394, 48, 12);
+      const auto& wIco16 = sticky_ui_theme::weatherIcon16(wth.wmoCode);
+      canvas.drawIcon16(wIco16, 404, rY + 16, sticky_ui_theme::G3);
+      canvas.drawTextColor(kFont20, 428, rY + 13, wLine, sticky_ui_theme::G3, false, 338);
+      rY += 56;
+    }
+    if ((!cachedMemos.empty() || !cachedAgenda.empty()) && rY + 56 <= 378) {
+      const int boxH = 376 - rY;
+      drawInfoSurface(388, rY, 394, boxH, 12);
+      canvas.drawTextColor(kFont20, 404, rY + 10,
+                           !cachedMemos.empty() ? tr.pill_memos : tr.title_agenda,
+                           sticky_ui_theme::G3, true);
+      int lineY = rY + 38;
+      for (size_t i = 0; i < cachedMemos.size() && i < 2 && lineY + 24 < rY + boxH; ++i) {
+        char mLine[96];
+        formatMemoDigest(i, mLine, sizeof(mLine));
+        const std::string c = sticky_ui_theme::clipTextUtf8(
+            mLine, 362, [&](const char* s) { return canvas.measureText(kFont20, s); });
+        canvas.drawTextColor(kFont20, 404, lineY, c.c_str(), sticky_ui_theme::G3, false);
+        lineY += 26;
+      }
+      for (size_t i = 0; i < cachedAgenda.size() && lineY + 24 < rY + boxH; ++i) {
+        char agLine[96];
+        if (cachedAgenda[i].time[0] != '\0') {
+          snprintf(agLine, sizeof(agLine), "● %s  %s", cachedAgenda[i].time, cachedAgenda[i].title);
+        } else {
+          snprintf(agLine, sizeof(agLine), "● %s", cachedAgenda[i].title);
+        }
+        const std::string c = sticky_ui_theme::clipTextUtf8(
+            agLine, 362, [&](const char* s) { return canvas.measureText(kFont20, s); });
+        canvas.drawTextColor(kFont20, 404, lineY, c.c_str(), sticky_ui_theme::G3, false);
+        lineY += 26;
+      }
+    }
     drawBottomActionPills(memoBtn);
     return;
   }
 
-  // Memo View
-  canvas.drawText(kFont26, 24, 16, rtcHmStr, true, true);
-  canvas.drawText(kFont20, 24, 54, dateLine, true);
-
-  const int totalCards = static_cast<int>(cachedMemos.size()) + 1;
-  if (cachedMemoIdx < 0 || cachedMemoIdx >= totalCards) cachedMemoIdx = 0;
-
-  const char* cardTitle = noticeTitle;
-  const char* cardTime = noticeTime;
-  const char* cardBody = noticeBody;
-  bool cardPending = false;
-  if (cachedMemoIdx < static_cast<int>(cachedMemos.size())) {
-    const auto& m = cachedMemos[static_cast<size_t>(cachedMemoIdx)];
-    cardTitle = m.title;
-    cardTime = m.ts;
-    cardBody = m.body;
-    cardPending = !m.uploaded;
+  // Memo & Agenda View (Mode A 1-bit crisp white card + dithered chrome)
+  canvas.drawTextColor(kFont26, 24, 16, rtcHmStr, sticky_ui_theme::G3, true);
+  canvas.drawTextColor(kFont20, 24, 50, dateLine, sticky_ui_theme::G3, false, land ? 420 : 340);
+  if (!memoRecordingActive) {
+    const int vx = land ? (cw - 246) : 216;
+    canvas.drawRoundRectColor(vx, 12, 126, 40, 10, 2, sticky_ui_theme::G3);
+    canvas.drawCenteredTextColor(kFont20, vx + 63, 21, tr.pill_voice_asst, sticky_ui_theme::G3, true);
   }
 
-  constexpr int boxX = 20;
-  constexpr int boxY = 104;
-  constexpr int boxW = 440;
-  constexpr int boxH = 582;
-  canvas.drawRect(boxX, boxY, boxW, boxH, 2, true);
-  canvas.fillRect(boxX, boxY, boxW, 46, true);
-  canvas.drawText(kFont26, boxX + 16, boxY + 8, cardTitle, false, true, 300);
+  const bool hasAgendaCard = !cachedAgenda.empty();
+  const int totalCards = static_cast<int>(cachedMemos.size()) + 1 + (hasAgendaCard ? 1 : 0);
+  if (cachedMemoIdx < 0 || cachedMemoIdx >= totalCards) cachedMemoIdx = 0;
 
-  char idxTag[20];
-  snprintf(idxTag, sizeof(idxTag), "[%d/%d]", cachedMemoIdx + 1, totalCards);
-  canvas.drawRightText(kFont20, boxX + boxW - 14, boxY + 12, idxTag, false);
+  std::string agendaBodyBuf;
+  const char* cardTitle = memoRecordingActive ? tr.title_memo_rec : noticeTitle;
+  const char* cardTime = memoRecordingActive ? rtcHmStr : noticeTime;
+  const char* cardBody = memoRecordingActive ? tr.msg_memo_rec_hint : noticeBody;
+  bool cardPending = false;
+  if (!memoRecordingActive) {
+    if (cachedMemoIdx < static_cast<int>(cachedMemos.size())) {
+      const auto& m = cachedMemos[static_cast<size_t>(cachedMemoIdx)];
+      cardTitle = m.title;
+      cardTime = m.ts;
+      cardBody = m.body;
+      cardPending = !m.uploaded;
+    } else if (hasAgendaCard && cachedMemoIdx == static_cast<int>(cachedMemos.size())) {
+      cardTitle = tr.title_agenda;
+      cardTime = rtcDateStr;
+      for (const auto& a : cachedAgenda) {
+        if (!agendaBodyBuf.empty()) agendaBodyBuf += "\n";
+        agendaBodyBuf += "● ";
+        if (a.time[0] != '\0') {
+          agendaBodyBuf += a.time;
+          agendaBodyBuf += "  ";
+        }
+        agendaBodyBuf += a.title;
+      }
+      cardBody = agendaBodyBuf.c_str();
+    }
+  }
 
-  const bool isEn = (sticky_i18n::activeLocale() == sticky_i18n::Locale::EnUs);
+  const int boxX = 20;
+  const int boxY = land ? 84 : 100;
+  const int boxW = cw - 40;
+  const int boxH = land ? 298 : 604;
+  canvas.fillRoundRectColor(boxX, boxY, boxW, boxH, 12, sticky_ui_theme::G0);
+  canvas.drawRoundRectColor(boxX, boxY, boxW, boxH, 12, 2, sticky_ui_theme::G3);
+  canvas.drawTextColor(kFont26, boxX + 18, boxY + 14, cardTitle, sticky_ui_theme::G3, true, boxW - 120);
+
+  if (!memoRecordingActive) {
+    char idxTag[20];
+    snprintf(idxTag, sizeof(idxTag), "%d / %d", cachedMemoIdx + 1, totalCards);
+    canvas.drawRightTextColor(kFont20, boxX + boxW - 18, boxY + 18, idxTag, sticky_ui_theme::G3);
+  }
+
   char subLine[48];
   snprintf(subLine, sizeof(subLine), "%s%s", cardTime, cardPending ? (isEn ? " · Pending" : " · 待補傳") : "");
-  canvas.drawText(kFont20, boxX + 16, boxY + 56, subLine, true);
-  canvas.drawHLine(boxX + 16, boxY + 86, boxW - 32, 1, true);
-  canvas.drawWrappedText(kFont26, boxX + 16, boxY + 98, boxW - 32, cardBody, 11, 8, true);
+  canvas.drawTextColor(kFont20, boxX + 18, boxY + 52, subLine, sticky_ui_theme::G3);
+  canvas.drawHLineColor(boxX + 16, boxY + 82, boxW - 32, 1, sticky_ui_theme::G3);
+  canvas.drawWrappedTextColor(kFont26, boxX + 18, boxY + 92, boxW - 36, cardBody,
+                              land ? 4 : 11, 8, sticky_ui_theme::G3);
 
-  constexpr int ctlY = 626;
-  constexpr int ctlH = 48;
-  canvas.drawRect(32, ctlY, 122, ctlH, 1, true);
-  canvas.drawCenteredText(kFont20, 93, ctlY + 12, isEn ? "< Prev" : "< 上一筆", true);
+  const bool isDeletableMemo = !memoRecordingActive && (cachedMemoIdx < static_cast<int>(cachedMemos.size()));
+  if (!memoRecordingActive) {
+    const int ctlY = land ? 316 : 640;
+    const int ctlH = 56;
+    const int ctlW = boxW - 24;
+    const int ctlX = boxX + 12;
+    char syncLbl[24];
+    if (cachedQueuedCount > 0) snprintf(syncLbl, sizeof(syncLbl), isEn ? "Sync(%d)" : "補傳(%d)", cachedQueuedCount);
+    else snprintf(syncLbl, sizeof(syncLbl), isEn ? "Sync" : "同步");
 
-  char syncLbl[24];
-  if (cachedQueuedCount > 0) snprintf(syncLbl, sizeof(syncLbl), isEn ? "Sync(%d)" : "補傳(%d)", cachedQueuedCount);
-  else snprintf(syncLbl, sizeof(syncLbl), isEn ? "Sync Now" : "立即同步");
-  canvas.drawRect(166, ctlY, 148, ctlH, 1, true);
-  canvas.drawCenteredText(kFont20, 240, ctlY + 12, syncLbl, true, true);
+    const int nSeg = isDeletableMemo ? 4 : 3;
+    const int segW = ctlW / nSeg;
+    canvas.fillRoundRectDither1Bit(ctlX, ctlY, ctlW, ctlH, 10, 12);
+    canvas.drawRoundRectColor(ctlX, ctlY, ctlW, ctlH, 10, 1, sticky_ui_theme::G3);
+    for (int s = 1; s < nSeg; ++s) {
+      canvas.drawVLineColor(ctlX + s * segW, ctlY + 6, ctlH - 12, 1, sticky_ui_theme::G3);
+    }
+    const int ty = ctlY + 17;
+    if (isDeletableMemo) {
+      canvas.drawCenteredTextColor(kFont20, ctlX + segW / 2, ty, isEn ? "< Prev" : "< 上筆", sticky_ui_theme::G3);
+      canvas.drawCenteredTextColor(kFont20, ctlX + segW + segW / 2, ty, syncLbl, sticky_ui_theme::G3, true);
+      canvas.drawCenteredTextColor(kFont20, ctlX + 2 * segW + segW / 2, ty, tr.btn_delete_short, sticky_ui_theme::G3, true);
+      canvas.drawCenteredTextColor(kFont20, ctlX + 3 * segW + (ctlW - 3 * segW) / 2, ty, isEn ? "Next >" : "下筆 >", sticky_ui_theme::G3);
+    } else {
+      canvas.drawCenteredTextColor(kFont20, ctlX + segW / 2, ty, isEn ? "< Prev" : "< 上一筆", sticky_ui_theme::G3);
+      canvas.drawCenteredTextColor(kFont20, ctlX + segW + segW / 2, ty,
+                                   cachedQueuedCount > 0 ? syncLbl : (isEn ? "Sync Now" : "立即同步"),
+                                   sticky_ui_theme::G3, true);
+      canvas.drawCenteredTextColor(kFont20, ctlX + 2 * segW + (ctlW - 2 * segW) / 2, ty, isEn ? "Next >" : "下一筆 >", sticky_ui_theme::G3);
+    }
+  }
 
-  canvas.drawRect(326, ctlY, 122, ctlH, 1, true);
-  canvas.drawCenteredText(kFont20, 387, ctlY + 12, isEn ? "Next >" : "下一筆 >", true);
+  const int py = land ? 394 : 716;
+  const int ph = land ? 72 : 76;
+  const int bw = cw - 32;
+  if (memoRecordingActive) {
+    const int splitX = 16 + (land ? (bw * 6) / 10 : 280);
+    canvas.fillRoundRectColor(16, py, splitX - 20, ph, 12, sticky_ui_theme::G3);
+    canvas.fillRoundRectDither1Bit(splitX + 4, py, cw - 20 - splitX, ph, 12, 12);
+    canvas.drawRoundRectColor(splitX + 4, py, cw - 20 - splitX, ph, 12, 1, sticky_ui_theme::G3);
+    canvas.drawCenteredTextColor(kFont20, (16 + splitX) / 2, py + (ph - 22) / 2, tr.btn_memo_stop_save, sticky_ui_theme::G0, true);
+    canvas.drawCenteredTextColor(kFont20, (splitX + cw - 16) / 2, py + (ph - 22) / 2, tr.btn_memo_cancel, sticky_ui_theme::G3, true);
+  } else {
+    const int splitX = cw / 2;
+    canvas.fillRoundRectColor(16, py, splitX - 20, ph, 12, sticky_ui_theme::G3);
+    canvas.fillRoundRectDither1Bit(splitX + 4, py, cw - 20 - splitX, ph, 12, 12);
+    canvas.drawRoundRectColor(splitX + 4, py, cw - 20 - splitX, ph, 12, 1, sticky_ui_theme::G3);
+    canvas.drawCenteredTextColor(kFont20, (16 + splitX) / 2, py + (ph - 22) / 2, tr.pill_rec_memo, sticky_ui_theme::G0, true);
+    canvas.drawCenteredTextColor(kFont20, (splitX + cw - 16) / 2, py + (ph - 22) / 2, tr.btn_back_clock, sticky_ui_theme::G3, true);
+  }
 
-  drawBottomActionPills(tr.btn_back_clock);
+  if (memoDeleteConfirmOpen && isDeletableMemo) {
+    const int dx = (cw - 392) / 2;
+    const int dy = land ? 120 : 270;
+    canvas.drawBackdropScrim1Bit();
+    canvas.fillRoundRectColor(dx - 6, dy - 6, 404, 236, 16, sticky_ui_theme::G0);
+    canvas.fillRoundRectDither1Bit(dx + 4, dy + 4, 392, 224, 14, 25);
+    canvas.fillRoundRectColor(dx, dy, 392, 224, 14, sticky_ui_theme::G0);
+    canvas.drawRoundRectColor(dx, dy, 392, 224, 14, 2, sticky_ui_theme::G3);
+    canvas.drawCenteredTextColor(kFont26, cw / 2, dy + 28, tr.title_del_confirm, sticky_ui_theme::G3, true);
+    canvas.drawCenteredTextColor(kFont20, cw / 2, dy + 80, tr.msg_del_confirm, sticky_ui_theme::G3);
+    canvas.fillRoundRectColor(dx + 20, dy + 142, 166, 56, 10, sticky_ui_theme::G3);
+    canvas.drawCenteredTextColor(kFont20, dx + 103, dy + 158, tr.btn_confirm_del, sticky_ui_theme::G0, true);
+    canvas.fillRoundRectDither1Bit(dx + 206, dy + 142, 166, 56, 10, 12);
+    canvas.drawRoundRectColor(dx + 206, dy + 142, 166, 56, 10, 1, sticky_ui_theme::G3);
+    canvas.drawCenteredTextColor(kFont20, dx + 289, dy + 158, tr.btn_memo_cancel, sticky_ui_theme::G3, true);
+  }
+}
+
+int lastRenderedPage = -1;
+bool wasSysMenuOpen = false;
+bool wasPageModeB = false;
+
+void formatStockDisplayPrice(const StockEntry& s, char* out, size_t outSz) {
+  if (strcmp(s.price, "--") == 0 || s.price[0] == '\0') {
+    snprintf(out, outSz, "--");
+    return;
+  }
+  const bool isFx = (strchr(s.code, '/') != nullptr);
+  const bool isIdx = (strcmp(s.code, "TWII") == 0 || strcmp(s.code, "SPX") == 0 ||
+                      strcmp(s.code, "NDX") == 0 || strcmp(s.code, "SOX") == 0);
+  if (isFx || isIdx || s.price[0] == '$') {
+    snprintf(out, outSz, "%s", s.price);
+  } else if (s.code[0] >= '0' && s.code[0] <= '9') {
+    snprintf(out, outSz, "NT$%s", s.price);
+  } else {
+    snprintf(out, outSz, "$%s", s.price);
+  }
+}
+
+static void formatStockSecondaryMetric(const StockEntry& s, bool isEn, char* out, size_t outSz) {
+  out[0] = '\0';
+  // Strip commas to parse numeric price & percentage delta
+  char cleanP[24];
+  size_t pi = 0;
+  for (size_t i = 0; s.price[i] && pi + 1 < sizeof(cleanP); ++i) {
+    if ((s.price[i] >= '0' && s.price[i] <= '9') || s.price[i] == '.') cleanP[pi++] = s.price[i];
+  }
+  cleanP[pi] = '\0';
+  const char* cp = s.change;
+  while (*cp == ' ' || *cp == '+') ++cp;
+  char* endP = nullptr;
+  char* endC = nullptr;
+  const double px = (pi > 0) ? strtod(cleanP, &endP) : 0.0;
+  const double pct = strtod(cp, &endC);
+  if (px > 0.0 && endC != cp && std::isfinite(pct) && (1.0 + pct / 100.0) > 0.1) {
+    const double prev = px / (1.0 + pct / 100.0);
+    const double diff = px - prev;
+    const int dec = (px >= 1000.0) ? 0 : ((px >= 100.0) ? 1 : 2);
+    snprintf(out, outSz, isEn ? "Prev %.*f (%+.*f)" : "昨收 %.*f (%+.*f)", dec, prev, dec, diff);
+  } else {
+    snprintf(out, outSz, "%s", s.code);
+  }
 }
 
 void drawStockPage(int pageIdx) {
+  const bool isEn = sticky_i18n::isEn();
   const StockPageData& pg = stockPages[pageIdx];
-  canvas.drawText(kFont26, 24, 18, pg.title, true, true);
-  char pageTag[48];
-  snprintf(pageTag, sizeof(pageTag), "↻ [%d/3] %s", pageIdx + 1, pg.updatedAt);
-  canvas.drawRightText(kFont20, 404, 22, pageTag, true);
-  canvas.drawDotsMenuIcon(442, 32, true);
+  const int cw = canvas.width();
+  const bool land = canvas.isLandscape();
 
-  canvas.drawText(kFont20, 24, 58, pg.subtitle, true);
-  canvas.drawHLine(24, 92, 432, 2, true);
+  // Compact icon-only Refresh button (44x40) leaving wide title room
+  const int refW = 44;
+  const int refH = 40;
+  const int refX = cw - 122 - refW;
+  canvas.drawTextColor(kFont26, 24, 14, pg.title, sticky_ui_theme::G3, true, refX - 32);
+  canvas.drawRoundRectColor(refX, 10, refW, refH, 8, 2, sticky_ui_theme::G3);
+  canvas.drawIcon16(sticky_ui_theme::kIconRefresh16, refX + 14, 22, sticky_ui_theme::G3);
+  canvas.drawPageDots(cw - 74, 30, pageIdx + 1, 4);
+  canvas.drawDotsMenuIcon(cw - 32, 30, true);
+
+  char subBuf[96];
+  if (pg.subtitle[0] != '\0') snprintf(subBuf, sizeof(subBuf), "%s · %s", pg.updatedAt, pg.subtitle);
+  else snprintf(subBuf, sizeof(subBuf), "%s", pg.updatedAt);
+  canvas.drawTextColor(kFont20, 24, 52, subBuf, sticky_ui_theme::G3, false, cw - 48);
+  canvas.drawHLineColor(24, 84, cw - 48, 1, sticky_ui_theme::G3);
 
   for (int i = 0; i < 4; ++i) {
     const StockEntry& s = pg.items[i];
-    const int cy = 108 + i * 168;
-    constexpr int ch = 152;
-    canvas.drawRect(22, cy, 436, ch, 2, true);
+    const int cx = land ? ((i % 2 == 0) ? 20 : 408) : 20;
+    const int cardW = land ? 372 : 440;
+    const int cy = land ? (94 + (i / 2) * 172) : (96 + i * 156);
+    const int ch = land ? 160 : 144;
+    canvas.fillRoundRectColor(cx, cy, cardW, ch, 12, sticky_ui_theme::G1);
 
-    canvas.drawText(kFont20, 40, cy + 16, s.code, true, true);
-    canvas.drawText(kFont26, 40, cy + 56, s.name, true, true, 220);
-    canvas.drawRightText(kFont26, 438, cy + 20, s.price, true, true);
+    char priceTxt[32];
+    formatStockDisplayPrice(s, priceTxt, sizeof(priceTxt));
+    const int priceW = canvas.measureText(kFont26, priceTxt);
+    const int priceRightX = cx + cardW - 16;
+    canvas.drawRightTextColor(kFont26, priceRightX, cy + 14, priceTxt, sticky_ui_theme::G3, true);
+
+    const int codeX = cx + 16;
+    const int codeW = canvas.measureText(kFont20, s.code);
+    canvas.drawTextColor(kFont20, codeX, cy + 16, s.code, sticky_ui_theme::G3, true);
+    char dispName[48];
+    snprintf(dispName, sizeof(dispName), "%s", s.name);
+    const size_t nlen = strlen(dispName);
+    if (nlen >= 2 && strcmp(dispName + nlen - 2, "xT") == 0) dispName[nlen - 2] = '\0';
+    const int nameX = codeX + codeW + 10;
+    const int nameMaxW = std::max(40, priceRightX - priceW - nameX - 10);
+    canvas.drawTextColor(kFont20, nameX, cy + 16, dispName, sticky_ui_theme::G3, false, nameMaxW);
 
     const bool isUp = (s.change[0] == '+');
     const bool isDown = (s.change[0] == '-');
     char badgeTxt[40];
-    if (isUp) snprintf(badgeTxt, sizeof(badgeTxt), "▲ %s", s.change);
-    else if (isDown) snprintf(badgeTxt, sizeof(badgeTxt), "▼ %s", s.change);
-    else snprintf(badgeTxt, sizeof(badgeTxt), "%s", s.change);
-
-    constexpr int bw = 186;
-    constexpr int bh = 42;
-    const int bx = 438 - bw;
-    const int by = cy + 88;
     if (isUp) {
-      canvas.fillRect(bx, by, bw, bh, true);
-      canvas.drawCenteredText(kFont20, bx + bw / 2, by + 8, badgeTxt, false, true);
+      snprintf(badgeTxt, sizeof(badgeTxt), "▲ %s", s.change);
     } else if (isDown) {
-      canvas.drawRect(bx, by, bw, bh, 2, true);
-      canvas.drawCenteredText(kFont20, bx + bw / 2, by + 8, badgeTxt, true, true);
+      const char* mag = (s.change[0] == '-') ? (s.change + 1) : s.change;
+      snprintf(badgeTxt, sizeof(badgeTxt), "▼ -%s", mag);
     } else {
-      canvas.drawRect(bx, by, bw, bh, 1, true);
-      canvas.drawCenteredText(kFont20, bx + bw / 2, by + 8, badgeTxt, true, false);
+      snprintf(badgeTxt, sizeof(badgeTxt), "%s", s.change);
+    }
+
+    const int bw = land ? 142 : 154;
+    constexpr int bh = 38;
+    const int bx = cx + cardW - 16 - bw;
+    const int by = cy + ch - 52;
+
+    const int spX = cx + 16;
+    const int spY = cy + ch - 54;
+    const int spW = std::max(72, bx - spX - 12);
+    constexpr int spH = 40;
+    if (s.sparkCount >= 2) {
+      // 4G Sparkline plot inset only when intraday spark points are available
+      canvas.fillRoundRectColor(spX, spY, spW, spH, 8, sticky_ui_theme::G0);
+      canvas.drawSparkline4G(spX + 4, spY + 4, spW - 8, spH - 8, s.spark, s.sparkCount);
+    } else {
+      // No blank placeholder box: display prev close & net delta in G3 Pure Black
+      char secLine[48];
+      formatStockSecondaryMetric(s, isEn, secLine, sizeof(secLine));
+      const std::string cSec = sticky_ui_theme::clipTextUtf8(
+          secLine, spW, [&](const char* t) { return canvas.measureText(kFont20, t); });
+      canvas.drawTextColor(kFont20, spX, by + 9, cSec.c_str(), sticky_ui_theme::G3, false);
+    }
+
+    if (isUp) {
+      canvas.fillRoundRectColor(bx, by, bw, bh, 8, sticky_ui_theme::G3);
+      canvas.drawCenteredTextColor(kFont20, bx + bw / 2, by + 8, badgeTxt, sticky_ui_theme::G0, true);
+    } else if (isDown) {
+      canvas.fillRoundRectColor(bx, by, bw, bh, 8, sticky_ui_theme::G0);
+      canvas.drawRoundRectColor(bx, by, bw, bh, 8, 2, sticky_ui_theme::G3);
+      canvas.drawCenteredTextColor(kFont20, bx + bw / 2, by + 8, badgeTxt, sticky_ui_theme::G3, true);
+    } else {
+      canvas.fillRoundRectColor(bx, by, bw, bh, 8, sticky_ui_theme::G0);
+      canvas.drawRoundRectColor(bx, by, bw, bh, 8, 1, sticky_ui_theme::G3);
+      canvas.drawCenteredTextColor(kFont20, bx + bw / 2, by + 8, badgeTxt, sticky_ui_theme::G3, false);
     }
   }
+
+  const int footY = land ? 444 : 740;
+  if (!land) canvas.drawHLineColor(24, 726, cw - 48, 1, sticky_ui_theme::G3);
+  char foot[64];
+  snprintf(foot, sizeof(foot), isEn ? "%s Updated  ·  UP/DOWN Page" : "%s 已更新  ·  UP/DOWN 換頁",
+           pg.updatedAt[0] ? pg.updatedAt : rtcHmStr);
+  canvas.drawCenteredTextColor(kFont20, cw / 2, footY, foot, sticky_ui_theme::G3, false);
 }
 
 void renderDashboardFrame() {
   setCpuFrequencyMhz(240);
+  if (!canvas.hasGray4()) canvas.enableGray4();
   canvas.clear(true);
-  if (currentPage == 0) {
-    drawClockPage();
+  if (localSettingsOpen) {
+    drawLocalSettingsPage();
+  } else if (currentPage == 0) {
+    drawClockPage(false);
   } else {
     drawStockPage(currentPage - 1);
   }
@@ -1898,16 +3275,39 @@ void renderDashboardFrame() {
     sysMenu.drawOverlay(canvas, battery, cfg);
   }
   ++refreshCounter;
-  freeink::FreeInkDisplay::RefreshMode mode = freeink::FreeInkDisplay::FAST_REFRESH;
-  if (forceFullRefreshOnce) {
-    mode = freeink::FreeInkDisplay::FULL_REFRESH;
+
+  struct tm locNow{};
+  const uint32_t epNow = rtcNowEpoch(&locNow);
+  const bool dueHourlyFull = (epNow > 0 && locNow.tm_min == 0 &&
+                              rtcState.lastFullRefreshHour != static_cast<uint8_t>(locNow.tm_hour));
+  const bool menuJustClosed = (wasSysMenuOpen && !sysMenu.open);
+  const bool curPageModeB = (!localSettingsOpen && currentPage >= 1);
+  const bool drawAsModeB = (!sysMenu.open && curPageModeB);
+  const bool scrubDue = (rtcState.refreshCounter >= 15) || (canvas.partialCount() >= 15);
+  const bool leftModeB = (!sysMenu.open && wasPageModeB && !curPageModeB);
+
+  if (drawAsModeB && (forceFullRefreshOnce || !wasPageModeB || menuJustClosed ||
+                      lastRenderedPage != currentPage || useHalfRefresh)) {
+    canvas.present4G();
     forceFullRefreshOnce = false;
     useHalfRefresh = false;
-  } else if (useHalfRefresh || (refreshCounter % 20 == 0)) {
-    mode = freeink::FreeInkDisplay::HALF_REFRESH;
+    rtcState.refreshCounter = 0;
+  } else if (!sysMenu.open && !memoRecordingActive && !curPageModeB &&
+             (forceFullRefreshOnce || dueHourlyFull || leftModeB || scrubDue || useHalfRefresh)) {
+    canvas.presentFullBW();
+    forceFullRefreshOnce = false;
     useHalfRefresh = false;
+    rtcState.refreshCounter = 0;
+    if (epNow > 0 && dueHourlyFull) rtcState.lastFullRefreshHour = static_cast<uint8_t>(locNow.tm_hour);
+  } else {
+    canvas.presentFast();
+    ++rtcState.refreshCounter;
   }
-  display.displayBuffer(mode);
+  if (!sysMenu.open) wasPageModeB = curPageModeB;
+  lastRenderedPage = currentPage;
+  wasSysMenuOpen = sysMenu.open;
+  sticky_prefs::setGlassOwner(0u);
+  sticky_frame_cache::saveLastFrame(display.getFrameBuffer(), kFrame1BitSize);
   dirtyScreen = false;
   setCpuFrequencyMhz(80);
 }
@@ -2261,6 +3661,7 @@ void initInteractivePeripherals() {
   if (!displayInited) {
     display.begin();
     displayInited = true;
+    seedRetainedFrameIfOwned();
   }
   if (!interactiveInited) {
     input.begin();
@@ -2270,6 +3671,13 @@ void initInteractivePeripherals() {
     }
     refreshEnvCacheIfDue(true);
     buzzer.begin();
+    if (shouldPollImuRotation()) {
+#if SOC_I2C_NUM > 1
+      imuOrientationReady = sticky_imu::beginOrientationMode(Wire1);
+#else
+      imuOrientationReady = sticky_imu::beginOrientationMode(Wire);
+#endif
+    }
     pinMode(sticky_board::kPinBtnOk, INPUT_PULLUP);
     okTracker.reset(digitalRead(sticky_board::kPinBtnOk) == LOW, millis());
     interactiveInited = true;
@@ -2316,9 +3724,10 @@ void promoteTimerModeFromButton() {
       delay(10);
     }
     if (!longTriggered) {
+      // Contract: waking from sleep via OK only lights screen; next short OK records
       dirtyScreen = true;
       renderDashboardFrame();
-      recordAndSaveVoiceMemo();
+      saveRtcState();
       return;
     }
     okTracker.reset(true, millis());
@@ -2339,7 +3748,7 @@ void setup() {
 
   Serial.setRxBufferSize(65536);
   Serial.begin(kUartBaud);
-  setCpuFrequencyMhz(80);
+  setCpuFrequencyMhz(240);
   analogReadResolution(12);
 #if SOC_I2C_NUM > 1
   Wire1.begin(sticky_board::kPinSensorSda, sticky_board::kPinSensorScl, 400000);
@@ -2358,12 +3767,17 @@ void setup() {
   sticky_i18n::bootInitLocale(STICKY_LOCALE);
   snprintf(statusHeaderLine, sizeof(statusHeaderLine), "%s", sticky_i18n::trBundle().msg_ble_waiting);
   if (rtcState.magic != kRtcMagic) {
-    rtcState = {kRtcMagic, 0, -1, 0, 0, 0, 0, 0, 0, 0, 0, 20, 22, 7, false, false, NAN, NAN, 0, "", 0, 0, false, 0, 0};
+    rtcState = {kRtcMagic, 0, -1, 0, 0, 0, 0, 0, 0, 0, 0, 20, 22, 7, false, false, false, NAN, NAN, 0, "",
+                0, 0, false, 1, 0, 0, false, (STICKY_VAD_AUTO_STOP != 0),
+                static_cast<float>(STICKY_LAT), static_cast<float>(STICKY_LON),
+                0, 0, true, true, false, 255, false};
     sticky_time::bootInitTimezone(STICKY_TIMEZONE, rtcState.posixTz, sizeof(rtcState.posixTz));
   } else {
     sticky_time::bootInitTimezone(rtcState.posixTz[0] ? rtcState.posixTz : STICKY_TIMEZONE,
                                   rtcState.posixTz, sizeof(rtcState.posixTz));
   }
+  canvas.setRotation(rtcState.rotIdx);
+  const auto bootIntent = sticky_multiboot::consumeBootIntent();
 #if SOC_I2C_NUM > 1
   sticky_time::syncSystemClockFromPcf8563(Wire1);
 #else
@@ -2387,10 +3801,22 @@ void setup() {
     }
     display.begin();
     displayInited = true;
+    canvas.enableGray4();
     uint8_t* fb = display.getFrameBuffer();
     if (fb) {
-      sticky_sleep_calendar::renderStyle2Calendar(fb, hasTm ? &loc : nullptr);
-      display.displayBuffer(freeink::FreeInkDisplay::FULL_REFRESH);
+      uint8_t* lsb = const_cast<uint8_t*>(canvas.lsbBuffer());
+      sticky_sleep_calendar::renderStyle2CalendarGray4(fb, lsb, hasTm ? &loc : nullptr);
+      if (canvas.hasGray4()) {
+        display.displayGrayscaleBase(freeink::GrayscaleMode::Absolute,
+                                     freeink::FreeInkDisplay::HALF_REFRESH, false);
+        display.copyGrayscaleLsbBuffers(lsb);
+        display.copyGrayscaleMsbBuffers(fb);
+        display.displayGrayBuffer(false, nullptr, true);
+      } else {
+        display.displayBuffer(freeink::FreeInkDisplay::FULL_REFRESH);
+      }
+      sticky_prefs::setGlassOwner(0u);
+      sticky_frame_cache::saveLastFrame(fb, kFrame1BitSize);
     }
     display.deepSleep();
     freeink::PowerManager::powerDownRailsForSleep();
@@ -2426,7 +3852,9 @@ void setup() {
       refreshEnvCacheIfDue(false);
       display.begin();
       displayInited = true;
+      seedRetainedFrameIfOwned();
       useHalfRefresh = false;
+      rtcState.nightSaverShown = false;
       renderDashboardFrame();
       enterBoardDeepSleep(false);
     }
@@ -2438,6 +3866,17 @@ void setup() {
     lastActivityMs = millis();
     setupBle();
     return;
+  }
+
+  // Fast idle-return sleep path from ota_1: paint dashboard once and sleep immediately
+  if (!cachedUsbAttached && bootIntent == sticky_multiboot::BootIntent::IdleReturnSleep) {
+    loadPersistedData();
+    updateRtcStrings();
+    display.begin();
+    displayInited = true;
+    useHalfRefresh = false;
+    renderDashboardFrame();
+    enterBoardDeepSleep(false);
   }
 
   // Interactive boot (cold boot, slot switch, EXT1 button/IMU wake, or USB Dock Mode)
@@ -2467,20 +3906,29 @@ void setup() {
   // Keep OK wake safe: show current board immediately; a subsequent short OK triggers zero-refresh Fast-PTT.
   (void)wokeByOkShortCandidate;
 
-  setupBle();
-  if (cachedUsbAttached) {
-    ensureUsbBuffers();
+  if (bootIntent == sticky_multiboot::BootIntent::OpenWebStudio) {
+    pendingWebStudioStart = true;
   }
 
+  // Paint first frame BEFORE starting NimBLE so Time-to-First-Frame is minimized!
   const unsigned long now = millis();
   lastActivityMs = now;
   lastUsbPollMs = now;
   lastMarketCheckMs = now;
   lastCarouselMs = now;
+  lastImuPollMs = now;
   dirtyScreen = true;
   renderDashboardFrame();
+  const unsigned long firstFrameMs = millis();
+
+  setupBle();
+  if (cachedUsbAttached) {
+    ensureUsbBuffers();
+  }
   publishTelemetry();
-  Serial.printf("[OTA0] ready ms=%lu usb=%d\n", millis(), cachedUsbAttached ? 1 : 0);
+  Serial.printf("[OTA0] ready ms=%lu frame_ms=%lu usb=%d rot=%u flip=%d\n", millis(), firstFrameMs,
+                cachedUsbAttached ? 1 : 0, static_cast<unsigned>(rtcState.rotMode),
+                rtcState.flip180 ? 1 : 0);
 }
 
 void loop() {
@@ -2524,8 +3972,10 @@ void loop() {
         if (!displayInited) {
           display.begin();
           displayInited = true;
+          seedRetainedFrameIfOwned();
         }
         useHalfRefresh = false;
+        rtcState.nightSaverShown = false;
         renderDashboardFrame();
       }
       enterBoardDeepSleep(false);
@@ -2537,8 +3987,11 @@ void loop() {
   input.update();
   const unsigned long nowMs = millis();
 
-  const bool upPressed = input.wasPressed(InputManager::BTN_UP);
-  const bool downPressed = input.wasPressed(InputManager::BTN_DOWN);
+  const bool rawUp = input.wasPressed(InputManager::BTN_UP);
+  const bool rawDown = input.wasPressed(InputManager::BTN_DOWN);
+  const bool swapButtons = (rtcState.rotIdx == 1 || rtcState.rotIdx == 2);
+  const bool upPressed = swapButtons ? rawDown : rawUp;
+  const bool downPressed = swapButtons ? rawUp : rawDown;
   const auto okEvt = okTracker.update(digitalRead(sticky_board::kPinBtnOk) == LOW, nowMs);
 
   // Unified 2-stage GPIO4 auditory & sleep handling
@@ -2548,7 +4001,7 @@ void loop() {
   } else if (okEvt == sticky_multiboot::OkHoldEvent::SleepWarn3000) {
     lastActivityMs = nowMs;
     for (int i = 0; i < 3; ++i) {
-      if (buzzer.present()) buzzer.tone(2400, 35);
+      beepShort(2400, 35);
       delay(65);
     }
   } else if (okEvt == sticky_multiboot::OkHoldEvent::SleepCommit3500) {
@@ -2567,8 +4020,8 @@ void loop() {
   float nx0 = 0, ny0 = 0, nx1 = 0, ny1 = 0;
   if (runMode == RunMode::BleDashboard && input.wasSwipe(nx0, ny0, nx1, ny1)) {
     int px0 = 0, py0 = 0, px1 = 0, py1 = 0;
-    sticky_gfx::panelNormToPortrait(nx0, ny0, px0, py0);
-    sticky_gfx::panelNormToPortrait(nx1, ny1, px1, py1);
+    sticky_gfx::panelNormToLogical(nx0, ny0, px0, py0, canvas.rotation());
+    sticky_gfx::panelNormToLogical(nx1, ny1, px1, py1, canvas.rotation());
     const int dx = px1 - px0;
     const int dy = py1 - py0;
     if (abs(dx) > 55 && abs(dx) > abs(dy)) {
@@ -2581,11 +4034,12 @@ void loop() {
   int tapX = 0, tapY = 0;
   const bool hasTap = input.wasTouchTap(tnx, tny);
   if (hasTap) {
-    sticky_gfx::panelNormToPortrait(tnx, tny, tapX, tapY);
+    sticky_gfx::panelNormToLogical(tnx, tny, tapX, tapY, canvas.rotation());
   }
 
   if (upPressed || downPressed || okShort || okMenuToggle || hasSwipeLeft || hasSwipeRight || hasTap) {
     lastActivityMs = nowMs;
+    rtcState.nightSaverShown = false;
     if (runMode == RunMode::UsbDisplay) wakeUsbFullSpeed();
   }
 
@@ -2599,7 +4053,7 @@ void loop() {
       if (sysMenu.handleInput(input, display, canvas, cfg, okShort, upPressed, downPressed, hasTap, tapX, tapY)) {
         repaintMenuOverUsbFrame();
       }
-    } else if (hasTap && (!hasHostFrame ? (tapX >= 375 && tapY <= 95) : checkTripleCornerTap(tapX, tapY))) {
+    } else if (hasTap && (!hasHostFrame ? (tapX >= canvas.width() - 105 && tapY <= 95) : checkTripleCornerTap(tapX, tapY))) {
       sysMenu.toggle(0);
       repaintMenuOverUsbFrame();
     } else {
@@ -2671,26 +4125,106 @@ void loop() {
     sticky_sd_bridge::Ota0Preferences curCfg;
     sticky_sd_bridge::loadOta0Preferences(curCfg);
     curCfg.rotateSec = rtcState.rotateSec;
+    curCfg.quietStartHour = rtcState.quietStartHour;
+    curCfg.quietEndHour = rtcState.quietEndHour;
+    curCfg.clockQuietPause = rtcState.clockQuietPause;
+    curCfg.prefsRev = rtcState.prefsRev;
     curCfg.sleepMode = rtcState.sleepMode;
     curCfg.clockView = rtcState.clockView;
     curCfg.dayIncludeClock = rtcState.dayIncludeClock;
+    curCfg.powerProfile = rtcState.powerProfile;
+    curCfg.flip180 = rtcState.flip180;
+    curCfg.rotMode = rtcState.rotMode;
+    curCfg.activeRot = rtcState.rotIdx;
+    curCfg.quietEnabled = rtcState.quietEnabled;
+    curCfg.buzzerEnabled = rtcState.buzzerEnabled;
+    curCfg.fastSwitch = rtcState.fastSwitch;
+    curCfg.vadAutoStop = rtcState.vadAutoStop;
+    curCfg.latDeg = rtcState.latDeg;
+    curCfg.lonDeg = rtcState.lonDeg;
     curCfg.imuTapWake = rtcState.imuTapWake;
+    curCfg.apHidden = sticky_prefs::getApHidden();
+    sticky_prefs::getApSsid(curCfg.apSsid, sizeof(curCfg.apSsid));
+    sticky_prefs::getApPassword(curCfg.apPassword, sizeof(curCfg.apPassword));
+    sticky_prefs::getNoteUrl(curCfg.noteUrl, sizeof(curCfg.noteUrl));
+    sticky_prefs::getSyncUrl(curCfg.bleSyncUrl, sizeof(curCfg.bleSyncUrl));
+    sticky_prefs::getNoteToken(curCfg.noteToken, sizeof(curCfg.noteToken));
     sticky_web_studio::Callbacks studioCb{
         &connectWifiForBurstSync,
         &shutdownWifi,
         [](int* rem) { return flushQueuedVoiceNotes(rem, 10); },
         [](const sticky_sd_bridge::Ota0Preferences& cfg) {
           rtcState.rotateSec = cfg.rotateSec;
+          rtcState.quietStartHour = cfg.quietStartHour;
+          rtcState.quietEndHour = cfg.quietEndHour;
+          rtcState.clockQuietPause = cfg.clockQuietPause;
+          rtcState.prefsRev = cfg.prefsRev;
           rtcState.imuTapWake = cfg.imuTapWake;
           rtcState.sleepMode = cfg.sleepMode;
           rtcState.clockView = cfg.clockView;
           rtcState.dayIncludeClock = cfg.dayIncludeClock;
+          rtcState.powerProfile = cfg.powerProfile;
+          rtcState.rotMode = cfg.rotMode;
+          rtcState.quietEnabled = cfg.quietEnabled;
+          rtcState.buzzerEnabled = cfg.buzzerEnabled;
+          rtcState.fastSwitch = cfg.fastSwitch;
+          rtcState.vadAutoStop = cfg.vadAutoStop;
+          if (cfg.rotMode >= 2 && cfg.rotMode <= 5) {
+            applyRotationIndex(static_cast<uint8_t>(cfg.rotMode - 2));
+          } else if (cfg.rotMode == 1 && (rtcState.rotIdx & 1u) != 0) {
+            applyRotationIndex(0u);
+          }
+          if (shouldPollImuRotation() && !imuOrientationReady) {
+#if SOC_I2C_NUM > 1
+            imuOrientationReady = sticky_imu::beginOrientationMode(Wire1);
+#else
+            imuOrientationReady = sticky_imu::beginOrientationMode(Wire);
+#endif
+          }
           if (!sticky_time::isPlaceholderOrEmpty(cfg.locale)) {
             sticky_i18n::setActiveLocale(sticky_i18n::parseLocale(cfg.locale), true);
           }
           saveRtcState();
         },
         &beepShort,
+        [](std::string& outJson) {
+          JsonDocument doc;
+          JsonArray arr = doc["pages"].to<JsonArray>();
+          for (int p = 0; p < 3; ++p) {
+            JsonObject pg = arr.add<JsonObject>();
+            pg["p"] = p + 1;
+            pg["title"] = stockPages[p].title;
+            pg["note"] = stockPages[p].subtitle;
+            JsonArray items = pg["items"].to<JsonArray>();
+            for (int i = 0; i < 4; ++i) {
+              JsonObject it = items.add<JsonObject>();
+              it["c"] = stockPages[p].items[i].code;
+              it["n"] = stockPages[p].items[i].name;
+            }
+          }
+          serializeJson(doc, outJson);
+        },
+        [](const std::string& inJson) -> bool {
+          JsonDocument doc;
+          if (deserializeJson(doc, inJson) != DeserializationError::Ok || !doc["pages"].is<JsonArrayConst>()) {
+            return false;
+          }
+          for (JsonObjectConst pg : doc["pages"].as<JsonArrayConst>()) {
+            if (applyStockPageJson(pg)) {
+              const int p = pg["p"] | 0;
+              if (p >= 1 && p <= 3) {
+                char key[8];
+                snprintf(key, sizeof(key), "sp%d", p);
+                std::string pgStr;
+                serializeJson(pg, pgStr);
+                saveJsonString(key, pgStr);
+              }
+            }
+          }
+          sticky_sd_bridge::writeTextFile("/sticky/stocks_override.json", inJson.c_str(), inJson.size());
+          dirtyScreen = true;
+          return true;
+        },
     };
     webStudio.start(display, canvas, curCfg, studioCb);
     return;
@@ -2708,7 +4242,11 @@ void loop() {
   }
 
   // ===== BLE Dashboard Mode Input & Lifecycle =====
+  const int cw = canvas.width();
+  const bool land = canvas.isLandscape();
   if (okMenuToggle) {
+    localSettingsOpen = false;
+    memoDeleteConfirmOpen = false;
     sysMenu.toggle(0);
     dirtyScreen = true;
   } else if (sysMenu.open) {
@@ -2716,63 +4254,148 @@ void loop() {
     if (sysMenu.handleInput(input, display, canvas, cfg, okShort, upPressed, downPressed, hasTap, tapX, tapY)) {
       dirtyScreen = true;
     }
-  } else {
-    if (okShort) {
-      recordAndSaveVoiceMemo();
-      renderDashboardFrame();
-      publishTelemetry();
-      saveRtcState();
-      return;
-    } else if (hasTap && (tapX >= 375 && tapY <= 95)) {
-      sysMenu.toggle(0);
+  } else if (localSettingsOpen) {
+    handleLocalSettingsInput(okShort, upPressed, downPressed, hasTap, tapX, tapY);
+  } else if (memoDeleteConfirmOpen) {
+    const int dx = (cw - 392) / 2;
+    const int dy = land ? 120 : 270;
+    const bool confirmDel = okShort || (hasTap && tapX >= dx + 16 && tapX <= dx + 190 &&
+                                        tapY >= dy + 136 && tapY <= dy + 206);
+    const bool cancelDel = upPressed || downPressed || (hasTap && !confirmDel);
+    if (confirmDel && cachedMemoIdx < static_cast<int>(cachedMemos.size())) {
+      const std::string targetId = cachedMemos[static_cast<size_t>(cachedMemoIdx)].id;
+      const bool wasPending = !cachedMemos[static_cast<size_t>(cachedMemoIdx)].uploaded;
+      sticky_sd_bridge::ScopedSdMount sdDel;
+      if (sdDel.ok()) {
+        sticky_sd_bridge::deleteMemoOnSd(targetId.c_str());
+        if (wasPending) cachedQueuedCount = sticky_sd_bridge::countQueuedWavs();
+      }
+      cachedMemos.erase(cachedMemos.begin() + cachedMemoIdx);
+      if (cachedMemoIdx >= static_cast<int>(cachedMemos.size()) && cachedMemoIdx > 0) {
+        cachedMemoIdx = static_cast<int>(cachedMemos.size()) - 1;
+      }
+      snprintf(statusHeaderLine, sizeof(statusHeaderLine), "%s", sticky_i18n::trBundle().msg_memo_deleted);
+      beepShort(1500, 40);
+      memoDeleteConfirmOpen = false;
       dirtyScreen = true;
-    } else if (hasTap && currentPage == 0 && tapY >= 700 && tapY <= 776) {
-      if (tapX <= 165) {
-        recordAndSaveVoiceMemo();
+    } else if (cancelDel) {
+      memoDeleteConfirmOpen = false;
+      beepShort(1200, 20);
+      dirtyScreen = true;
+    }
+  } else {
+    const int bottomYMin = land ? 384 : 712;
+    const int bottomXMin = (land && rtcState.clockView == 0) ? 388 : 16;
+    const int bottomXMax = cw - 16;
+    if (okShort) {
+      if (currentPage == 0) {
+        recordAndSaveVoiceMemo(rtcState.clockView == 0);
         renderDashboardFrame();
         publishTelemetry();
         saveRtcState();
         return;
-      } else if (tapX <= 315) {
-        beepShort(1800, 25);
-        rtcState.clockView = (rtcState.clockView == 0) ? 1 : 0;
-        sticky_prefs::setClockViewMode(rtcState.clockView == 1 ? sticky_prefs::ClockViewMode::MemoView
-                                                               : sticky_prefs::ClockViewMode::PureClock);
-        syncOta0PrefsToSd();
-        cachedMemoIdx = 0;
-        dirtyScreen = true;
       } else {
-        triggerFastPttToOta1();
-        return;
+        beepShort(1700, 20);
+        currentPage = 0;
+        lastCarouselMs = nowMs;
+        dirtyScreen = true;
       }
-    } else if (hasTap && currentPage == 0 && rtcState.clockView == 1 && tapY >= 620 && tapY <= 682) {
-      const int totalCards = static_cast<int>(cachedMemos.size()) + 1;
-      if (tapX <= 160) {
-        beepShort(1700, 20);
-        cachedMemoIdx = (cachedMemoIdx + totalCards - 1) % totalCards;
-        dirtyScreen = true;
-      } else if (tapX >= 320) {
-        beepShort(1700, 20);
-        cachedMemoIdx = (cachedMemoIdx + 1) % totalCards;
-        dirtyScreen = true;
+    } else if (hasTap && (tapX >= cw - 80 && tapY <= 84)) {
+      sysMenu.toggle(0);
+      dirtyScreen = true;
+    } else if (hasTap && currentPage == 0 && rtcState.clockView == 1 &&
+               tapX >= (land ? (cw - 252) : 210) && tapX <= (land ? (cw - 110) : 352) && tapY <= 72) {
+      triggerFastPttToOta1();
+      return;
+    } else if (hasTap && currentPage == 0 && tapY >= bottomYMin && tapX >= bottomXMin && tapX <= bottomXMax) {
+      const int relX = tapX - bottomXMin;
+      const int totalW = bottomXMax - bottomXMin;
+      if (rtcState.clockView == 0) {
+        const int seg = (relX * 3) / totalW;
+        if (seg == 0) {
+          recordAndSaveVoiceMemo(true);
+          renderDashboardFrame();
+          publishTelemetry();
+          saveRtcState();
+          return;
+        } else if (seg == 1) {
+          beepShort(1800, 25);
+          rtcState.clockView = 1;
+          sticky_prefs::setClockViewMode(sticky_prefs::ClockViewMode::MemoView);
+          syncOta0PrefsToSd();
+          cachedMemoIdx = 0;
+          dirtyScreen = true;
+        } else {
+          triggerFastPttToOta1();
+          return;
+        }
       } else {
-        beepShort(2000, 35);
-        performBurstWifiSync(true, true);
+        if (tapX <= cw / 2) {
+          recordAndSaveVoiceMemo(false);
+          renderDashboardFrame();
+          publishTelemetry();
+          saveRtcState();
+          return;
+        } else {
+          beepShort(1800, 25);
+          rtcState.clockView = 0;
+          sticky_prefs::setClockViewMode(sticky_prefs::ClockViewMode::PureClock);
+          syncOta0PrefsToSd();
+          dirtyScreen = true;
+        }
       }
-    } else if (hasTap && ((currentPage >= 1 && tapX >= 220 && tapX < 375 && tapY <= 92) ||
-                          (currentPage == 0 && rtcState.clockView == 1 && tapX >= 260 && tapX <= 456 &&
-                           tapY >= 104 && tapY <= 154))) {
+    } else if (hasTap && currentPage == 0 && rtcState.clockView == 1 &&
+               tapY >= (land ? 310 : 634) && tapY <= (land ? 378 : 704) &&
+               tapX >= 32 && tapX <= cw - 32) {
+      const int totalCards = static_cast<int>(cachedMemos.size()) + 1 + (cachedAgenda.empty() ? 0 : 1);
+      const bool isDeletableMemo = (cachedMemoIdx < static_cast<int>(cachedMemos.size()));
+      const int ctlX = 32;
+      const int ctlW = cw - 64;
+      const int nSeg = isDeletableMemo ? 4 : 3;
+      const int seg = std::max(0, std::min(nSeg - 1, ((tapX - ctlX) * nSeg) / ctlW));
+      if (isDeletableMemo) {
+        if (seg == 0) {
+          beepShort(1700, 20);
+          cachedMemoIdx = (cachedMemoIdx + totalCards - 1) % totalCards;
+          dirtyScreen = true;
+        } else if (seg == 1) {
+          beepShort(2000, 35);
+          performBurstWifiSync(true, true);
+        } else if (seg == 2) {
+          beepShort(1300, 30);
+          memoDeleteConfirmOpen = true;
+          dirtyScreen = true;
+        } else {
+          beepShort(1700, 20);
+          cachedMemoIdx = (cachedMemoIdx + 1) % totalCards;
+          dirtyScreen = true;
+        }
+      } else {
+        if (seg == 0) {
+          beepShort(1700, 20);
+          cachedMemoIdx = (cachedMemoIdx + totalCards - 1) % totalCards;
+          dirtyScreen = true;
+        } else if (seg == nSeg - 1) {
+          beepShort(1700, 20);
+          cachedMemoIdx = (cachedMemoIdx + 1) % totalCards;
+          dirtyScreen = true;
+        } else {
+          beepShort(2000, 35);
+          performBurstWifiSync(true, true);
+        }
+      }
+    } else if (hasTap && currentPage >= 1 && tapX >= cw - 178 && tapX < cw - 110 && tapY <= 84) {
       beepShort(2000, 35);
       performBurstWifiSync(true, true);
-    } else if (hasSwipeLeft || downPressed || (hasTap && tapX > 395 && tapY > 100)) {
+    } else if (hasSwipeLeft || downPressed || (hasTap && tapX > cw - 92 && tapY > 92)) {
       currentPage = (currentPage + 1) % 4;
       lastCarouselMs = nowMs;
       dirtyScreen = true;
-    } else if (hasSwipeRight || upPressed || (hasTap && tapX < 85 && tapY > 100)) {
+    } else if (hasSwipeRight || upPressed || (hasTap && tapX < 92 && tapY > 92)) {
       currentPage = (currentPage + 3) % 4;
       lastCarouselMs = nowMs;
       dirtyScreen = true;
-    } else if (hasTap && tapX >= 100 && tapX <= 380 && tapY > 100) {
+    } else if (hasTap && tapX >= 92 && tapX <= cw - 92 && tapY > 92) {
       if (cachedUsbAttached && currentPage >= 1) {
         carouselPaused = !carouselPaused;
         beepShort(carouselPaused ? 1400 : 1900, 30);
@@ -2780,10 +4403,44 @@ void loop() {
     }
   }
 
+  // Auto IMU orientation polling (2-sample debounce; flat desk resting never jitters)
+  if (shouldPollImuRotation() && imuOrientationReady && !memoRecordingActive &&
+      (nowMs - lastImuPollMs) >= 600UL) {
+    lastImuPollMs = nowMs;
+#if SOC_I2C_NUM > 1
+    const uint8_t ori = sticky_imu::readOrientationCode(Wire1);
+#else
+    const uint8_t ori = sticky_imu::readOrientationCode(Wire);
+#endif
+    const bool allowOri = (rtcState.rotMode == static_cast<uint8_t>(sticky_prefs::RotationMode::Auto4Way))
+                              ? (ori <= 3)
+                              : (ori == 0 || ori == 2);
+    if (allowOri) {
+      if (ori != rtcState.rotIdx) {
+        if (autoFlipCandidate == ori) {
+          if (++autoFlipHits >= 2) {
+            applyRotationIndex(ori);
+            autoFlipHits = 0;
+            autoFlipCandidate = 0xFF;
+            lastActivityMs = nowMs;
+            dirtyScreen = true;
+          }
+        } else {
+          autoFlipCandidate = ori;
+          autoFlipHits = 1;
+        }
+      } else {
+        autoFlipCandidate = 0xFF;
+        autoFlipHits = 0;
+      }
+    }
+  }
+
   updateRtcStrings();
 
   // Dock Mode auto-carousel during physical TW market hours (08:55..13:37 Asia/Taipei)
-  if (cachedUsbAttached && !carouselPaused && !sysMenu.open && rtcState.rotateSec >= 10) {
+  if (cachedUsbAttached && !carouselPaused && !sysMenu.open && !localSettingsOpen &&
+      !memoDeleteConfirmOpen && rtcState.rotateSec >= 10) {
     const uint32_t nowEp = rtcNowEpoch();
     if (nowEp > 0 &&
         sticky_time::isTwMarketHoursUtc(static_cast<time_t>(nowEp)) &&
@@ -2819,7 +4476,9 @@ void loop() {
     cachedUsbAttached = isUsbAttached();
   }
 
-  const unsigned long idleLimit = sysMenu.open ? kMenuIdleMs : kInteractiveIdleMs;
+  const unsigned long baseIdle = sticky_prefs::ota0IdleMs(
+      static_cast<sticky_prefs::PowerProfile>(rtcState.powerProfile));
+  const unsigned long idleLimit = sysMenu.open ? std::max(kMenuIdleMs, baseIdle) : baseIdle;
   if (!cachedUsbAttached && (nowMs - lastActivityMs) >= idleLimit) {
     if (sysMenu.open) {
       sysMenu.open = false;

@@ -67,6 +67,54 @@ wants_slot() {
   [[ "$SLOTS" == "all" || ",$SLOTS," == *",$target,"* ]]
 }
 
+load_env_build_flags() {
+  local env_file="$ROOT/pi_services/.env"
+  [[ -f "$env_file" ]] || return 0
+  local flags="${PLATFORMIO_BUILD_FLAGS:-}"
+  local line key val
+  while IFS= read -r line || [[ -n "$line" ]]; do
+    line="${line%$'\r'}"
+    [[ -z "$line" || "$line" =~ ^[[:space:]]*# || "$line" != *=* ]] && continue
+    key="${line%%=*}"
+    val="${line#*=}"
+    key="${key//[[:space:]]/}"
+    val="${val#\"}"
+    val="${val%\"}"
+    val="${val#\'}"
+    val="${val%\'}"
+    [[ -z "$val" || "$val" == *'${'* ]] && continue
+    case "$key" in
+      STICKY_POWER_PROFILE|STICKY_AP_SSID|STICKY_AP_PASSWORD)
+        val="${val//\\/\\\\}"
+        val="${val//\"/\\\"}"
+        flags="$flags -D${key}=\\\"${val}\\\""
+        ;;
+      STICKY_AP_HIDDEN)
+        if [[ "$val" == "1" || "$val" == "true" ]]; then
+          flags="$flags -DSTICKY_AP_HIDDEN=1"
+        else
+          flags="$flags -DSTICKY_AP_HIDDEN=0"
+        fi
+        ;;
+      STICKY_VAD_AUTO_STOP)
+        if [[ "$val" == "1" || "$val" == "true" ]]; then
+          flags="$flags -DSTICKY_VAD_AUTO_STOP=1"
+        else
+          flags="$flags -DSTICKY_VAD_AUTO_STOP=0"
+        fi
+        ;;
+      STICKY_LAT|STICKY_LON)
+        if [[ "$val" =~ ^-?[0-9]+(\.[0-9]+)?$ ]]; then
+          flags="$flags -D${key}=${val}f"
+        fi
+        ;;
+    esac
+  done < "$env_file"
+  export PLATFORMIO_BUILD_FLAGS="$flags"
+}
+
+load_env_build_flags
+
 setup_ota0_pio_dir() {
   local pio_main="${PLATFORMIO_CORE_DIR:-$HOME/.platformio}"
   local pio_ota0="${STICKY_OTA0_PIO_DIR:-$HOME/.platformio-ota0}"

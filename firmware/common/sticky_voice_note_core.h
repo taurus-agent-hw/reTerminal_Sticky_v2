@@ -146,6 +146,68 @@ class ChunkedWavBuffer {
     }
   }
 
+  // Lightweight zero-heap RMS/mean-abs VAD: trims leading & trailing dead air while keeping
+  // natural speech padding (default 250ms = 4000 samples). Safe floor preserves quiet voices.
+  size_t trimSilence(size_t padSamples = 4000, int32_t minFrameMeanAbs = 260,
+                     size_t minKeepSamples = 4800) {
+    if (pcmSamples_ <= minKeepSamples || chunkBytes_ == 0) return 0;
+    const size_t chunkCapSamples = chunkBytes_ / sizeof(int16_t);
+    auto sampleAt = [&](size_t idx) -> int16_t {
+      return reinterpret_cast<const int16_t*>(chunks_[idx / chunkCapSamples])[idx % chunkCapSamples];
+    };
+    auto setSampleAt = [&](size_t idx, int16_t v) {
+      reinterpret_cast<int16_t*>(chunks_[idx / chunkCapSamples])[idx % chunkCapSamples] = v;
+    };
+
+    constexpr size_t kFrame = 320;  // 20ms @ 16kHz
+    const size_t nFrames = pcmSamples_ / kFrame;
+    if (nFrames < 6) return 0;
+
+    int32_t peakMean = 0;
+    for (size_t f = 0; f < nFrames; ++f) {
+      uint32_t sum = 0;
+      const size_t base = f * kFrame;
+      for (size_t i = 0; i < kFrame; ++i) {
+        const int32_t s = sampleAt(base + i);
+        sum += static_cast<uint32_t>(s < 0 ? -s : s);
+      }
+      const int32_t mean = static_cast<int32_t>(sum / kFrame);
+      if (mean > peakMean) peakMean = mean;
+    }
+
+    const int32_t thresh = std::max<int32_t>(minFrameMeanAbs, peakMean / 9);
+    size_t firstActive = nFrames;
+    size_t lastActive = 0;
+    for (size_t f = 0; f < nFrames; ++f) {
+      uint32_t sum = 0;
+      const size_t base = f * kFrame;
+      for (size_t i = 0; i < kFrame; ++i) {
+        const int32_t s = sampleAt(base + i);
+        sum += static_cast<uint32_t>(s < 0 ? -s : s);
+      }
+      if (static_cast<int32_t>(sum / kFrame) >= thresh) {
+        if (firstActive == nFrames) firstActive = f;
+        lastActive = f;
+      }
+    }
+    if (firstActive >= nFrames) return 0;  // Very quiet speech -> keep untouched
+
+    const size_t startSample = (firstActive * kFrame > padSamples) ? (firstActive * kFrame - padSamples) : 0;
+    const size_t endSample = std::min(pcmSamples_, (lastActive + 1) * kFrame + padSamples);
+    if (endSample <= startSample || (endSample - startSample) < minKeepSamples) return 0;
+    if (startSample == 0 && endSample == pcmSamples_) return 0;
+
+    const size_t newLen = endSample - startSample;
+    if (startSample > 0) {
+      for (size_t i = 0; i < newLen; ++i) {
+        setSampleAt(i, sampleAt(startSample + i));
+      }
+    }
+    const size_t trimmed = pcmSamples_ - newLen;
+    pcmSamples_ = newLen;
+    return trimmed;
+  }
+
   void buildHeader(uint8_t* hdr44) const {
     encodeWavHeader(hdr44, static_cast<uint32_t>(pcmBytes()));
   }
@@ -196,6 +258,43 @@ class ChunkedWavBuffer {
   size_t pcmSamples_ = 0;
   size_t maxSamples_ = 0;
   bool usedFallbackDram_ = false;
+};
+
+// Optional streaming trailing-silence auto-stop detector (disabled by default via sticky_prefs::getVadAutoStop()).
+// Triggers ONLY after >= 200ms confirmed speech + >= 1.5s total capture + >= 2.2s continuous silence.
+class SilenceAutoStopTracker {
+ public:
+  explicit SilenceAutoStopTracker(bool enabled = false, int32_t meanAbsThresh = 360)
+      : enabled_(enabled), thresh_(meanAbsThresh) {}
+
+  bool feed(const int16_t* samples, size_t count) {
+    if (!enabled_ || !samples || count == 0) return false;
+    uint32_t sum = 0;
+    for (size_t i = 0; i < count; ++i) {
+      const int32_t s = samples[i];
+      sum += static_cast<uint32_t>(s < 0 ? -s : s);
+    }
+    const int32_t mean = static_cast<int32_t>(sum / count);
+    totalSamples_ += count;
+    if (mean >= thresh_) {
+      speechSamples_ += count;
+      trailingSilentSamples_ = 0;
+    } else if (speechSamples_ >= kMinSpeechSamples) {
+      trailingSilentSamples_ += count;
+    }
+    return (speechSamples_ >= kMinSpeechSamples) && (totalSamples_ >= kMinTotalSamples) &&
+           (trailingSilentSamples_ >= kAutoStopSilenceSamples);
+  }
+
+ private:
+  static constexpr size_t kMinSpeechSamples = kSampleRate / 5;          // 200 ms speech
+  static constexpr size_t kMinTotalSamples = (kSampleRate * 3) / 2;     // 1.5 s minimum
+  static constexpr size_t kAutoStopSilenceSamples = (kSampleRate * 22) / 10;  // 2.2 s silence
+  bool enabled_ = false;
+  int32_t thresh_ = 360;
+  size_t totalSamples_ = 0;
+  size_t speechSamples_ = 0;
+  size_t trailingSilentSamples_ = 0;
 };
 
 }  // namespace sticky_voice_core

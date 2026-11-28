@@ -16,8 +16,10 @@ from bleak import BleakClient, BleakScanner
 from sticky_stock_feed import (
     SYNC_CACHE_FILE,
     _as_taipei,
+    build_env_packet,
     build_time_packet,
     fetch_all_stock_pages,
+    fetch_ha_agenda,
     is_tw_close_freeze_window,
     is_tw_market_hours,
     is_us_market_or_tw_premarket,
@@ -25,6 +27,7 @@ from sticky_stock_feed import (
     now_local,
     read_control_state,
     read_sync_cache,
+    resolve_scheduled_page,
     write_sync_cache,
 )
 
@@ -141,6 +144,10 @@ async def daemon_loop(
     last_push_mono = 0.0
     last_seen_mono = 0.0
     last_scan_restart_mono = time.monotonic()
+    last_env_refresh_mono = 0.0
+    last_sched_slot = ""
+    cached_env_pkt: dict[str, Any] = await build_env_packet(now_local())
+    cached_agenda: list[dict[str, str]] = await fetch_ha_agenda(now_local(), limit=5)
 
     found_dev = None
     found_evt = asyncio.Event()
@@ -209,13 +216,23 @@ async def daemon_loop(
             woke_from_sleep = adv_gap >= 10.0
             content_changed = state["payload_digest"] != last_pushed_digest
             due_by_interval = (now_mono - last_push_mono) >= max(30, args.interval)
-            if not (woke_from_sleep or content_changed or page_changed or prefs_changed or due_by_interval):
+            sched_match = resolve_scheduled_page(now_local(), ctrl)
+            sched_changed = (sched_match is not None and sched_match[0] != last_sched_slot)
+            if not (woke_from_sleep or content_changed or page_changed or prefs_changed or sched_changed or due_by_interval):
                 if scanner_running and (now_mono - last_scan_restart_mono) >= 15.0:
                     await scanner.stop()
                     await scanner.start()
                     last_scan_restart_mono = now_mono
                 await asyncio.sleep(0.5)
                 continue
+
+            if (now_mono - last_env_refresh_mono) >= 900.0 or prefs_changed or content_changed:
+                try:
+                    cached_env_pkt = await build_env_packet(now_local())
+                    cached_agenda = await fetch_ha_agenda(now_local(), limit=5)
+                    last_env_refresh_mono = now_mono
+                except Exception:
+                    pass
 
             send_freeze = bool(state.get("close_freeze_pending", False)) or is_tw_close_freeze_window()
             batch: list[dict[str, Any]] = [
@@ -225,16 +242,26 @@ async def daemon_loop(
                     "sleep_mode": str(ctrl.get("sleep_mode") or "calendar"),
                     "clock_view": int(ctrl.get("clock_view", 0)),
                     "day_include_clock": bool(ctrl.get("day_include_clock", False)),
+                    "power_profile": str(ctrl.get("power_profile") or "balanced"),
+                    "flip_180": bool(ctrl.get("flip_180", False)),
+                    "rot_mode": int(ctrl.get("rot_mode", 4 if ctrl.get("flip_180", False) else 0)),
+                    "buzzer_enabled": bool(ctrl.get("buzzer_enabled", True)),
+                    "vad_auto_stop": bool(ctrl.get("vad_auto_stop", False)),
                     "rotate_sec": int(ctrl.get("rotate_sec", 20)),
                     "prefs_rev": cur_prefs_rev,
                     "sleep_img_rev": int(ctrl.get("sleep_img_rev", 0)),
                 },
             ]
             if content_changed or prefs_changed or woke_from_sleep or last_push_mono == 0 or send_freeze:
+                if cached_env_pkt:
+                    batch.append(cached_env_pkt)
+                batch.append({"t": "agenda", "items": cached_agenda})
                 batch.extend(state["pages"])
                 batch.append(cur_notice)
             if page_changed:
                 batch.append({"t": "page", "p": int(ctrl.get("target_page", 0))})
+            elif sched_changed and sched_match is not None:
+                batch.append({"t": "page", "p": int(sched_match[1])})
             if send_freeze:
                 batch.append({"t": "close_freeze"})
             done_pkt: dict[str, Any] = {"t": "sync_done"}
@@ -251,6 +278,8 @@ async def daemon_loop(
                 last_seen_mono = last_push_mono
                 if page_changed:
                     last_page_seq = cur_page_seq
+                if sched_changed and sched_match is not None:
+                    last_sched_slot = sched_match[0]
                 if prefs_changed:
                     last_prefs_rev = cur_prefs_rev
                 if state.get("close_freeze_pending"):

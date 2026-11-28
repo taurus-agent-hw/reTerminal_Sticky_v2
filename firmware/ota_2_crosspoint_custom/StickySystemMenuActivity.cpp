@@ -9,7 +9,9 @@
 #include <esp_partition.h>
 #include <sticky_i18n.h>
 #include <sticky_multiboot.h>
+#include <sticky_preferences.h>
 
+#include <algorithm>
 #include <cstdio>
 
 #include "CrossPointState.h"
@@ -20,19 +22,11 @@
 
 void enterDeepSleep(bool fromTimeout = false);
 
-namespace {
-constexpr int kItemCount = 4;
-}  // namespace
-
 StickySystemMenuActivity::StickySystemMenuActivity(GfxRenderer& renderer, MappedInputManager& mappedInput)
     : Activity("StickySystemMenu", renderer, mappedInput) {}
 
 void StickySystemMenuActivity::onEnter() {
   Activity::onEnter();
-  prevOrientation = renderer.getOrientation();
-  if (prevOrientation != GfxRenderer::Portrait) {
-    renderer.setOrientation(GfxRenderer::Portrait);
-  }
   selectedIndex = 2;
   queuedNotesCount = sticky_note::voiceNoteManager().countQueuedNotes();
   statusMsg.clear();
@@ -42,26 +36,55 @@ void StickySystemMenuActivity::onEnter() {
 }
 
 void StickySystemMenuActivity::onExit() {
-  if (renderer.getOrientation() != prevOrientation) {
-    renderer.setOrientation(prevOrientation);
-  }
   Activity::onExit();
+}
+
+void StickySystemMenuActivity::openWebStudio() {
+  const auto& tr = sticky_i18n::trBundle();
+  constexpr esp_partition_subtype_t target = ESP_PARTITION_SUBTYPE_APP_OTA_0;
+  if (!sticky_multiboot::isSlotBootable(target)) {
+    char errBuf[64];
+    snprintf(errBuf, sizeof(errBuf), tr.msg_not_installed_fmt, sticky_multiboot::slotDisplayName(target));
+    statusMsg = errBuf;
+    requestUpdate();
+    return;
+  }
+  if (!sticky_prefs::getFastSwitch()) {
+    char swBuf[64];
+    snprintf(swBuf, sizeof(swBuf), tr.msg_switching_fmt, sticky_multiboot::slotDisplayName(target));
+    statusMsg = swBuf;
+    requestUpdateAndWait();
+  }
+  APP_STATE.saveToFile();
+  Storage.prepareForDeepSleep();
+  sticky_multiboot::switchToSlot(target, sticky_multiboot::BootIntent::OpenWebStudio);
 }
 
 void StickySystemMenuActivity::triggerQueueFlush() {
   const auto& tr = sticky_i18n::trBundle();
   statusMsg = tr.msg_flushing_notes;
   requestUpdateAndWait();
-  const int sent = sticky_note::voiceNoteManager().flushOfflineQueue(renderer);
-  queuedNotesCount = sticky_note::voiceNoteManager().countQueuedNotes();
-  if (sent > 0 && queuedNotesCount == 0) {
+  const auto rep = sticky_note::voiceNoteManager().flushOfflineQueueDetailed(renderer);
+  queuedNotesCount = rep.remaining;
+  if (selectedIndex >= 4) {
+    selectedIndex = 2;
+  }
+  if (rep.status == sticky_note::FlushStatus::Ok && rep.remaining == 0) {
     statusMsg = tr.msg_flush_done;
-  } else if (sent > 0) {
+  } else if (rep.sent > 0) {
     char buf[64];
-    snprintf(buf, sizeof(buf), tr.msg_flush_partial_fmt, sent, queuedNotesCount);
+    snprintf(buf, sizeof(buf), tr.msg_flush_partial_fmt, rep.sent, rep.remaining);
     statusMsg = buf;
-  } else if (queuedNotesCount == 0) {
+  } else if (rep.status == sticky_note::FlushStatus::Empty) {
     statusMsg = tr.msg_flush_empty;
+  } else if (rep.status == sticky_note::FlushStatus::NoUrl) {
+    statusMsg = tr.msg_flush_no_url;
+  } else if (rep.status == sticky_note::FlushStatus::WifiFailed) {
+    statusMsg = tr.msg_flush_wifi_fail;
+  } else if (rep.lastHttpCode > 0) {
+    char buf[64];
+    snprintf(buf, sizeof(buf), tr.msg_flush_http_fail_fmt, rep.lastHttpCode);
+    statusMsg = buf;
   } else {
     statusMsg = tr.msg_flush_failed;
   }
@@ -70,6 +93,10 @@ void StickySystemMenuActivity::triggerQueueFlush() {
 
 void StickySystemMenuActivity::executeSelection(const int idx) {
   const auto& tr = sticky_i18n::trBundle();
+  if (idx == 4 && queuedNotesCount > 0) {
+    triggerQueueFlush();
+    return;
+  }
   if (idx == 2) {
     finish();
     return;
@@ -94,10 +121,12 @@ void StickySystemMenuActivity::executeSelection(const int idx) {
     return;
   }
 
-  char swBuf[64];
-  snprintf(swBuf, sizeof(swBuf), tr.msg_switching_fmt, sticky_multiboot::slotDisplayName(target));
-  statusMsg = swBuf;
-  requestUpdateAndWait();
+  if (!sticky_prefs::getFastSwitch()) {
+    char swBuf[64];
+    snprintf(swBuf, sizeof(swBuf), tr.msg_switching_fmt, sticky_multiboot::slotDisplayName(target));
+    statusMsg = swBuf;
+    requestUpdateAndWait();
+  }
 
   APP_STATE.saveToFile();
   Storage.prepareForDeepSleep();
@@ -105,8 +134,8 @@ void StickySystemMenuActivity::executeSelection(const int idx) {
 }
 
 void StickySystemMenuActivity::loop() {
-  // Ignore the release of the gesture that opened the menu during the first 250ms
   const bool acceptTap = menuLayoutReady && (millis() - openedAtMs > 250);
+  constexpr int kItemCount = 4;
 
   if (mappedInput.wasPressed(MappedInputManager::Button::Up)) {
     selectedIndex = (selectedIndex + kItemCount - 1) % kItemCount;
@@ -134,11 +163,29 @@ void StickySystemMenuActivity::loop() {
     int tx = 0;
     int ty = 0;
     if (mappedInput.wasScreenTapped(tx, ty)) {
-      const int footerTop = cardY + cardH - 72;
-      if (tx >= cardX && tx <= cardX + cardW && ty >= footerTop && ty <= cardY + cardH && queuedNotesCount > 0) {
+      const bool land = renderer.getScreenWidth() > renderer.getScreenHeight();
+      const int footerTop = cardY + cardH - (land ? 48 : 54);
+      const int closeX = cardX + cardW - 54;
+      const int webW = land ? 92 : 84;
+      const int webX = closeX - 8 - webW;
+      if (tx >= closeX - 4 && tx <= cardX + cardW && ty >= cardY && ty <= listTop) {
         haptic_feedback::touchAction();
-        triggerQueueFlush();
+        finish();
         return;
+      }
+      if (tx >= webX - 4 && tx < closeX && ty >= cardY && ty <= listTop) {
+        haptic_feedback::touchAction();
+        openWebStudio();
+        return;
+      }
+      if (queuedNotesCount > 0) {
+        const int qW = 92;
+        const int qX = webX - 8 - qW;
+        if (tx >= qX - 4 && tx <= qX + qW + 4 && ty >= cardY && ty <= listTop) {
+          haptic_feedback::touchAction();
+          triggerQueueFlush();
+          return;
+        }
       }
       if (tx < cardX || tx > cardX + cardW || ty < cardY || ty > cardY + cardH || ty >= footerTop) {
         haptic_feedback::touchAction();
@@ -162,42 +209,92 @@ void StickySystemMenuActivity::render(RenderLock&&) {
   const auto& tr = sticky_i18n::trBundle();
   const int screenW = renderer.getScreenWidth();
   const int screenH = renderer.getScreenHeight();
+  const bool land = screenW > screenH;
 
   const bool isTransition = !statusMsg.empty() &&
-                            (statusMsg == tr.msg_entering_sleep || statusMsg == tr.msg_flushing_notes ||
+                            (statusMsg == tr.msg_entering_sleep ||
                              statusMsg.rfind("正在切換", 0) == 0 || statusMsg.rfind("Switching", 0) == 0);
-  if (isTransition && statusMsg != tr.msg_flushing_notes) {
+  if (isTransition) {
     renderer.clearScreen();
-    renderer.drawRect(30, screenH / 2 - 80, screenW - 60, 160, 2, true);
-    renderer.drawCenteredText(UI_12_FONT_ID, screenH / 2 - 28, statusMsg.c_str(), true);
+    const int tbw = std::min(420, screenW - 60);
+    const int tbx = (screenW - tbw) / 2;
+    const int tby = (screenH - 160) / 2;
+    renderer.fillRoundedRect(tbx + 4, tby + 4, tbw, 160, 12, Color::LightGray);
+    renderer.fillRoundedRect(tbx, tby, tbw, 160, 12, Color::White);
+    renderer.drawRoundedRect(tbx, tby, tbw, 160, 2, 12, true);
+    renderer.drawCenteredText(UI_12_FONT_ID, tby + 52, statusMsg.c_str(), true);
     const char* sub = (statusMsg == tr.msg_entering_sleep) ? tr.msg_release_wake_ok : tr.msg_wait_2_4s;
-    renderer.drawCenteredText(UI_10_FONT_ID, screenH / 2 + 16, sub, true);
+    renderer.drawCenteredText(UI_10_FONT_ID, tby + 96, sub, true);
     renderer.displayBuffer(HalDisplay::FAST_REFRESH);
     return;
   }
 
-  cardW = std::min(408, screenW - 48);
+  constexpr int kItemCount = 4;
+  rowStep = land ? 70 : 76;
+  rowH = land ? 58 : 62;
+  cardW = land ? std::min(548, screenW - 80) : std::min(432, screenW - 48);
   cardX = (screenW - cardW) / 2;
-  cardH = 500;
-  cardY = std::max(40, (screenH - cardH) / 2);
-  listTop = cardY + 99;
+  cardH = land ? std::min(428, screenH - 36) : 492;
+  cardY = std::max(18, (screenH - cardH) / 2);
+  listTop = cardY + (land ? 76 : 92);
+  const int footerTop = cardY + cardH - (land ? 48 : 54);
   menuLayoutReady = true;
 
-  renderer.fillRect(cardX, cardY, cardW, cardH, false);
-  renderer.drawRect(cardX, cardY, cardW, cardH, 2, true);
+  // Mode A: 25% 1-bit scrim + 6px white halo + 4px shadow + crisp card border
+  renderer.fillRectDither(0, 0, screenW, screenH, Color::LightGray, GfxRenderer::DitherMode::PreserveInk);
+  renderer.fillRoundedRect(cardX - 6, cardY - 6, cardW + 12, cardH + 12, 16, Color::White);
+  renderer.fillRoundedRect(cardX + 4, cardY + 4, cardW, cardH, 12, Color::LightGray);
+  renderer.fillRoundedRect(cardX, cardY, cardW, cardH, 12, Color::White);
+  renderer.drawRoundedRect(cardX, cardY, cardW, cardH, 2, 12, true);
 
   uint16_t pct = 0;
   const bool hasPct = powerManager.readBatteryPercentage(pct);
   const bool usb = gpio.isUsbConnected();
   const bool wifiOn = (WiFi.status() == WL_CONNECTED);
 
+  const int closeSize = 44;
+  const int closeX = cardX + cardW - 10 - closeSize;
+  const int closeY = cardY + 10;
+  const int btnH = 38;
+  const int btnY = cardY + 12;
+  const int webW = land ? 92 : 84;
+  const int webX = closeX - 8 - webW;
+  int leftLimit = webX;
+
+  if (queuedNotesCount > 0) {
+    const int qW = 92;
+    const int qX = webX - 8 - qW;
+    leftLimit = qX;
+    char qLbl[24];
+    snprintf(qLbl, sizeof(qLbl), tr.lbl_queued_short_fmt, static_cast<unsigned>(queuedNotesCount));
+    renderer.drawRoundedRect(qX, btnY, qW, btnH, 2, 8, true);
+    const std::string qClip = renderer.truncatedText(UI_10_FONT_ID, qLbl, qW - 12);
+    const int qTxtW = renderer.getTextWidth(UI_10_FONT_ID, qClip.c_str());
+    renderer.drawText(UI_10_FONT_ID, qX + std::max(4, (qW - qTxtW) / 2), btnY + 9, qClip.c_str(), true);
+  }
+
+  renderer.drawRoundedRect(webX, btnY, webW, btnH, 2, 8, true);
+  const std::string wClip = renderer.truncatedText(UI_10_FONT_ID, tr.pill_web_short, webW - 8);
+  const int wTxtW = renderer.getTextWidth(UI_10_FONT_ID, wClip.c_str());
+  renderer.drawText(UI_10_FONT_ID, webX + std::max(4, (webW - wTxtW) / 2), btnY + 9, wClip.c_str(), true);
+
+  // Explicit X close button (36x36 pill inside 44x44 touch area, unified hairline border)
+  renderer.fillRoundedRect(closeX + 4, closeY + 4, 36, 36, 8, Color::LightGray);
+  renderer.drawRoundedRect(closeX + 4, closeY + 4, 36, 36, 1, 8, true);
+  const int xcx = closeX + 22;
+  const int xcy = closeY + 22;
+  renderer.drawLine(xcx - 6, xcy - 6, xcx + 6, xcy + 6, 2, true);
+  renderer.drawLine(xcx + 6, xcy - 6, xcx - 6, xcy + 6, 2, true);
+
+  const int hdrMaxW = std::max(80, leftLimit - (cardX + 18) - 8);
   char hdr1[64];
   if (hasPct) {
     snprintf(hdr1, sizeof(hdr1), tr.lbl_bat_fmt, pct, usb ? tr.tag_usb_pwr : "");
   } else {
     snprintf(hdr1, sizeof(hdr1), tr.lbl_bat_na_fmt, usb ? tr.tag_usb_pwr : "");
   }
-  renderer.drawText(UI_10_FONT_ID, cardX + 18, cardY + 14, hdr1, true);
+  renderer.drawText(UI_10_FONT_ID, cardX + 18, cardY + 12,
+                    renderer.truncatedText(UI_10_FONT_ID, hdr1, hdrMaxW).c_str(), true);
 
   char hdr2[80];
   if (wifiOn) {
@@ -207,39 +304,38 @@ void StickySystemMenuActivity::render(RenderLock&&) {
   } else {
     snprintf(hdr2, sizeof(hdr2), "%s", tr.msg_wifi_off_reading);
   }
-  renderer.drawText(UI_10_FONT_ID, cardX + 18, cardY + 42, hdr2, true);
-  renderer.drawLine(cardX + 14, cardY + 76, cardX + cardW - 14, cardY + 76, true);
+  renderer.drawText(UI_10_FONT_ID, cardX + 18, cardY + (land ? 38 : 40),
+                    renderer.truncatedText(UI_10_FONT_ID, hdr2, hdrMaxW).c_str(), true);
+
+  renderer.fillRect(cardX + 14, listTop - 10, cardW - 28, 1, true);
 
   const char* titles[3] = {tr.title_ota0, tr.title_ota1, tr.title_ota2};
   for (int i = 0; i < kItemCount; i++) {
     const int by = listTop + i * rowStep;
     const bool sel = (selectedIndex == i);
-    char rowLbl[56];
+    char rowLbl[64];
     if (i < 3) {
       if (i == 2) snprintf(rowLbl, sizeof(rowLbl), tr.lbl_current_fmt, titles[i]);
-      else snprintf(rowLbl, sizeof(rowLbl), "%s (ota_%d)", titles[i], i);
+      else snprintf(rowLbl, sizeof(rowLbl), "%s", titles[i]);
     } else {
       snprintf(rowLbl, sizeof(rowLbl), "%s", tr.btn_deep_sleep);
     }
+    const std::string rClip = renderer.truncatedText(UI_12_FONT_ID, rowLbl, cardW - 72);
+    const int textOffY = (rowH > 60) ? 16 : 14;
     if (sel) {
-      renderer.fillRect(cardX + 18, by, cardW - 36, rowH, true);
-      renderer.drawText(UI_12_FONT_ID, cardX + 36, by + 18, rowLbl, false);
+      renderer.fillRoundedRect(cardX + 18, by, cardW - 36, rowH, 10, Color::Black);
+      renderer.drawText(UI_12_FONT_ID, cardX + 36, by + textOffY, rClip.c_str(), false);
     } else {
-      renderer.drawRect(cardX + 18, by, cardW - 36, rowH, true);
-      renderer.drawText(UI_12_FONT_ID, cardX + 36, by + 18, rowLbl, true);
+      renderer.fillRoundedRect(cardX + 18, by, cardW - 36, rowH, 10, Color::LightGray);
+      renderer.drawRoundedRect(cardX + 18, by, cardW - 36, rowH, 1, 10, true);
+      renderer.drawText(UI_12_FONT_ID, cardX + 36, by + textOffY, rClip.c_str(), true);
     }
   }
 
-  renderer.drawLine(cardX + 14, cardY + cardH - 72, cardX + cardW - 14, cardY + cardH - 72, true);
-  if (!statusMsg.empty()) {
-    renderer.drawCenteredText(UI_10_FONT_ID, cardY + cardH - 50, statusMsg.c_str(), true);
-  } else if (queuedNotesCount > 0) {
-    char foot[64];
-    snprintf(foot, sizeof(foot), tr.btn_flush_queue_fmt, queuedNotesCount);
-    renderer.drawCenteredText(UI_10_FONT_ID, cardY + cardH - 50, foot, true);
-  } else {
-    renderer.drawCenteredText(UI_10_FONT_ID, cardY + cardH - 50, tr.btn_close_menu_back, true);
-  }
+  renderer.fillRect(cardX + 14, footerTop, cardW - 28, 1, true);
+  const char* footTxt = !statusMsg.empty() ? statusMsg.c_str() : tr.btn_close_menu_back;
+  const std::string fClip = renderer.truncatedText(UI_10_FONT_ID, footTxt, cardW - 24);
+  renderer.drawCenteredText(UI_10_FONT_ID, footerTop + 14, fClip.c_str(), true);
 
   renderer.displayBuffer(HalDisplay::FAST_REFRESH);
 }

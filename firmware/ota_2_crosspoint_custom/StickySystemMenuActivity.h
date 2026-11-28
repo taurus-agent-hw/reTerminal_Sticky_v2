@@ -33,4 +33,5 @@ class StickySystemMenuActivity final : public Activity {
 
   void executeSelection(int idx);
   void triggerQueueFlush();
+  void openWebStudio();
 };

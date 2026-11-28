@@ -59,7 +59,7 @@ index d471a73..b78183c 100644
    virtual ScreenshotInfo getScreenshotInfo() const { return {}; }
  
 diff --git a/src/activities/ActivityManager.cpp b/src/activities/ActivityManager.cpp
-index f8388c9..8f55f43 100644
+index f8388c9..9cc310a 100644
 --- a/src/activities/ActivityManager.cpp
 +++ b/src/activities/ActivityManager.cpp
 @@ -35,6 +35,7 @@
@@ -96,9 +96,9 @@ index f8388c9..8f55f43 100644
        int ty = 0;
        // The header back button shares this band; its taps stay Back.
 -      statusBarTap = mappedInput.wasScreenTapped(tx, ty) && ty < 44 && !HeaderBackTapTarget::contains(tx, ty);
-+      const int maxY = (currentActivity->name == "Home") ? 95 : 44;
++      const int maxY = (currentActivity->name == "Home") ? 52 : 44;
 +      if (mappedInput.wasScreenTapped(tx, ty)) {
-+        const bool cornerHit = (currentActivity->name == "Home" && tx >= renderer.getScreenWidth() - 105 && ty < 95);
++        const bool cornerHit = (currentActivity->name == "Home" && tx >= renderer.getScreenWidth() - 105 && ty < 52);
 +        statusBarTap = cornerHit || (ty < maxY && currentActivity->name != "Home" && !HeaderBackTapTarget::contains(tx, ty));
 +        if (currentActivity->name == "Home" && ty < 44) statusBarTap = true;
 +      }
@@ -139,10 +139,145 @@ index 401fa57..2368b45 100644
    // a page or chapter turn from a remote. False when no book in front took the turn.
    bool isForegroundReader() const;
 diff --git a/src/activities/home/HomeActivity.cpp b/src/activities/home/HomeActivity.cpp
-index 6e7290d..41ba672 100644
+index 6e7290d..3318bd2 100644
 --- a/src/activities/home/HomeActivity.cpp
 +++ b/src/activities/home/HomeActivity.cpp
-@@ -519,6 +519,11 @@ void HomeActivity::render(RenderLock&&) {
+@@ -12,6 +12,7 @@
+ #include <Memory.h>
+ #include <Utf8.h>
+ #include <Xtc.h>
++#include <sticky_i18n.h>
+ 
+ #include <algorithm>
+ #include <cstring>
+@@ -24,9 +25,84 @@
+ #include "OpdsServerStore.h"
+ #include "RecentBooksStore.h"
+ #include "components/UITheme.h"
++#include "components/icons/blocks.h"
++#include "components/icons/book.h"
++#include "components/icons/cover.h"
++#include "components/icons/folder.h"
++#include "components/icons/library.h"
++#include "components/icons/settings2.h"
++#include "components/icons/transfer.h"
+ #include "fontIds.h"
+ #include "util/BookProgress.h"
+ 
++#if defined(STICKY_MULTIBOOT) && STICKY_MULTIBOOT
++namespace {
++struct StickyHomeLayout {
++  bool land = false;
++  int pageW = 480;
++  int pageH = 800;
++  int cardX = 16;
++  int cardY = 56;
++  int cardW = 448;
++  int cardH = 304;
++  int covX = 32;
++  int covY = 82;
++  int covW = 168;
++  int covH = 248;
++  int infoX = 218;
++  int infoW = 230;
++  int ctaY = 296;
++  int ctaH = 48;
++  int gridX = 16;
++  int gridY = 378;
++  int gridW = 448;
++  int cellW = 218;
++  int cellH = 192;
++  int gap = 12;
++  int gridCount = 4;
++};
++
++StickyHomeLayout computeStickyHomeLayout(const GfxRenderer& renderer, int menuCount) {
++  StickyHomeLayout L{};
++  L.pageW = renderer.getScreenWidth();
++  L.pageH = renderer.getScreenHeight();
++  L.land = (L.pageW > L.pageH);
++  L.cardX = 16;
++  L.cardY = 54;
++  L.cardW = L.pageW - 32;
++  L.cardH = L.land ? 186 : 300;
++  L.covW = L.land ? 108 : 164;
++  L.covH = L.land ? 160 : 244;
++  L.covX = L.cardX + 16;
++  L.covY = L.cardY + (L.cardH - L.covH) / 2;
++  L.infoX = L.covX + L.covW + 18;
++  L.infoW = std::max(100, (L.cardX + L.cardW - 16) - L.infoX);
++  L.ctaH = L.land ? 44 : 48;
++  L.ctaY = L.cardY + L.cardH - 14 - L.ctaH;
++  L.gridX = 16;
++  L.gridY = L.cardY + L.cardH + 14;
++  L.gridW = L.pageW - 32;
++  L.gap = 12;
++  L.gridCount = std::max(1, menuCount);
++  const int rows = (L.gridCount + 1) / 2;
++  const int availH = std::max(120, L.pageH - L.gridY - 16);
++  L.cellW = (L.gridW - L.gap) / 2;
++  L.cellH = (availH - (rows - 1) * L.gap) / rows;
++  return L;
++}
++
++void stickyGridCellRect(const StickyHomeLayout& L, int idx, int& outX, int& outY, int& outW, int& outH) {
++  const int col = idx % 2;
++  const int row = idx / 2;
++  const bool spanFull = (L.gridCount % 2 == 1) && (idx == L.gridCount - 1);
++  outX = L.gridX + (spanFull ? 0 : col * (L.cellW + L.gap));
++  outY = L.gridY + row * (L.cellH + L.gap);
++  outW = spanFull ? L.gridW : L.cellW;
++  outH = L.cellH;
++}
++}  // namespace
++#endif
++
+ int HomeActivity::getMenuItemCount() const {
+   int count = 4;  // File Browser, Library, File transfer, Settings
+   if (!recentBooks.empty()) {
+@@ -423,6 +499,33 @@ void HomeActivity::loop() {
+     return;
+   }
+ 
++#if defined(STICKY_MULTIBOOT) && STICKY_MULTIBOOT
++  const int renderedMenuCount = menuCount - static_cast<int>(recentBooks.size());
++  const StickyHomeLayout L = computeStickyHomeLayout(renderer, renderedMenuCount);
++  int tapX = 0, tapY = 0;
++  if (mappedInput.wasScreenTapped(tapX, tapY)) {
++    if (tapX >= L.cardX && tapX <= L.cardX + L.cardW && tapY >= L.cardY && tapY <= L.cardY + L.cardH) {
++      haptic_feedback::touchAction();
++      if (hasContinueReading && !recentBooks.empty()) {
++        selectorIndex = 0;
++        activateSelection();
++      } else {
++        onLibraryOpen();
++      }
++      return;
++    }
++    for (int m = 0; m < renderedMenuCount; ++m) {
++      int cx = 0, cy = 0, cw_c = 0, ch_c = 0;
++      stickyGridCellRect(L, m, cx, cy, cw_c, ch_c);
++      if (tapX >= cx && tapX <= cx + cw_c && tapY >= cy && tapY <= cy + ch_c) {
++        selectorIndex = m + static_cast<int>(recentBooks.size());
++        haptic_feedback::touchAction();
++        activateSelection();
++        return;
++      }
++    }
++  }
++#else
+   // Match the rendered cover grid, which lays tiles inside getContentArea()
+   // (origin content.x + contentSidePadding, span content.width). Using
+   // screen-relative getScreenWidth()/contentSidePadding here offset the touch
+@@ -473,6 +576,7 @@ void HomeActivity::loop() {
+     }
+     return;
+   }
++#endif
+ 
+   if (mappedInput.wasReleased(MappedInputManager::Button::Confirm)) {
+     activateSelection();
+@@ -519,30 +623,181 @@ void HomeActivity::render(RenderLock&&) {
          requestUpdate();
        }
      }
@@ -154,20 +289,214 @@ index 6e7290d..41ba672 100644
      renderer.displayBuffer(cleanInitialRefresh && !firstRenderDone ? HalDisplay::HALF_REFRESH
                                                                     : HalDisplay::FAST_REFRESH);
      firstRenderDone = true;
-@@ -582,6 +587,11 @@ void HomeActivity::render(RenderLock&&) {
-                                             tr(STR_DIR_DOWN));
-   GUI.drawButtonHints(renderer, labels.btn1, labels.btn2, labels.btn3, labels.btn4);
- 
-+#if defined(STICKY_MULTIBOOT) && STICKY_MULTIBOOT
-+  for (int dx : {-54, -40, -26}) {
-+    renderer.fillRoundedRect(pageWidth + dx - 3, 33, 6, 6, 3, Color::Black);
+     return;
+   }
+-  // A cover snapshot from the other output polarity holds the other byte form (night mode keeps images pre-inverted so
+-  // they stay positive): pasting it back after a theme switch showed the cover as a negative. Redraw it instead.
++  // Build menu items dynamically
++  std::vector<const char*> menuItems = {tr(STR_BROWSE_FILES), tr(STR_LIBRARY), tr(STR_FILE_TRANSFER),
++                                        tr(STR_SETTINGS_TITLE)};
++  std::vector<const uint8_t*> menuBitmaps = {FolderIcon, LibraryIcon, TransferIcon, Settings2Icon};
++  std::vector<const char*> menuSubs;
++  const bool isEn = sticky_i18n::isEn();
++  menuSubs = {isEn ? "SD Folders & Books" : "瀏覽 SD 資料夾",
++              isEn ? "Indexed Books" : "全部藏書書庫",
++              isEn ? "Wi-Fi Transfer" : "無線傳書伺服器",
++              isEn ? "Font & System" : "字體排版與休眠"};
++
++  if (slotItem() != HomeMenuItem::NONE) {
++    menuItems.insert(menuItems.begin() + 2, hasPlugins ? tr(STR_PLUGINS) : tr(STR_OPDS_BROWSER));
++    menuBitmaps.insert(menuBitmaps.begin() + 2, hasPlugins ? BlocksIcon : BookIcon);
++    menuSubs.insert(menuSubs.begin() + 2, hasPlugins ? (isEn ? "Extensions" : "擴充套件")
++                                                     : (isEn ? "Online Catalog" : "線上 OPDS 書庫"));
 +  }
-+#endif
-   renderer.displayBuffer(cleanInitialRefresh && !firstRenderDone ? HalDisplay::HALF_REFRESH : HalDisplay::FAST_REFRESH);
++
++#if defined(STICKY_MULTIBOOT) && STICKY_MULTIBOOT
++  const StickyHomeLayout L = computeStickyHomeLayout(renderer, static_cast<int>(menuItems.size()));
++
++  // Unified top status bar (Clock/Battery left of top-right ••• trigger) + G1 rule
++  GUI.drawHeader(renderer, Rect{0, metrics.topPadding, pageWidth - 68, 44}, nullptr, nullptr, false);
++  for (int dx : {-48, -36, -24}) {
++    renderer.fillRoundedRect(pageWidth + dx - 3, 21, 6, 6, 3, Color::Black);
++  }
++  renderer.fillRectDither(16, 48, pageWidth - 32, 1, Color::LightGray);
++
++  // Hero Continue Reading Card (G1 frameless card, cover separated from metadata + G3 sole CTA)
++  renderer.fillRoundedRect(L.cardX, L.cardY, L.cardW, L.cardH, 14, Color::LightGray);
++
++  if (hasContinueReading && !recentBooks.empty()) {
++    const RecentBook& bk = recentBooks[0];
++    if (coverBufferStored && (coverBufferInverted != display.isInverted() || coverRectW != L.covW || coverRectH != L.covH)) {
++      freeCoverBuffer();
++      coverRendered = false;
++    }
++    coverRectX = L.covX;
++    coverRectY = L.covY;
++    coverRectW = L.covW;
++    coverRectH = L.covH;
++    const bool bufferRestored = coverRendered && coverBufferStored && restoreCoverBuffer();
++
++    // Hard 4px paper drop shadow behind cover (visible on G1 card via DarkGray/Black offset)
++    renderer.fillRoundedRect(L.covX + 4, L.covY + 4, L.covW, L.covH, 6, Color::DarkGray);
++    renderer.fillRoundedRect(L.covX, L.covY, L.covW, L.covH, 6, Color::White);
++
++    if (!bufferRestored) {
++      bool drewBmp = false;
++      if (!bk.coverBmpPath.empty()) {
++        std::string bmpPath = UITheme::getCoverThumbPath(bk.coverBmpPath, L.covH);
++        HalFile f;
++        if (!Storage.openFileForRead("HOME", bmpPath, f)) {
++          bmpPath = UITheme::getCoverThumbPath(bk.coverBmpPath, metrics.homeCoverHeight);
++        }
++        if (f || Storage.openFileForRead("HOME", bmpPath, f)) {
++          Bitmap bitmap(f);
++          if (bitmap.parseHeaders() == BmpReaderError::Ok) {
++            const auto prevClip = renderer.getClipRect();
++            renderer.setClipRect(L.covX, L.covY, L.covW, L.covH);
++            const int drawX = L.covX + (L.covW - bitmap.getWidth()) / 2;
++            const int drawY = L.covY + (L.covH - bitmap.getHeight()) / 2;
++            renderer.drawBitmap(bitmap, drawX, drawY, bitmap.getWidth(), bitmap.getHeight());
++            renderer.setClipRect(prevClip[0], prevClip[1], prevClip[2], prevClip[3]);
++            drewBmp = true;
++          }
++          f.close();
++        }
++      }
++      if (!drewBmp) {
++        renderer.fillRect(L.covX, L.covY + L.covH / 3, L.covW, L.covH - L.covH / 3, true);
++        renderer.drawIcon(CoverIcon, L.covX + std::max(8, (L.covW - 32) / 2), L.covY + 18, 32);
++      }
++      renderer.maskRoundedRectOutsideCorners(L.covX, L.covY, L.covW, L.covH, 6, Color::LightGray);
++      renderer.drawRoundedRect(L.covX, L.covY, L.covW, L.covH, 1, 6, true);
++      coverBufferStored = storeCoverBuffer();
++      coverRendered = coverBufferStored;
++    }
++
++    // Right metadata column: Title + Author + Progress Bar + Sole G3 Primary CTA
++    const auto titleLines = renderer.wrappedText(UI_12_FONT_ID, bk.title.c_str(), L.infoW, 2, EpdFontFamily::BOLD);
++    const int titleStep = renderer.getLineHeight(UI_12_FONT_ID) + 2;
++    int ty = L.cardY + (L.land ? 16 : 24);
++    for (const auto& tl : titleLines) {
++      renderer.drawText(UI_12_FONT_ID, L.infoX, ty, tl.c_str(), true, EpdFontFamily::BOLD);
++      ty += titleStep;
++    }
++    if (!bk.author.empty() && ty + 24 < L.ctaY - 32) {
++      const std::string authClip = renderer.truncatedText(UI_10_FONT_ID, bk.author.c_str(), L.infoW);
++      renderer.drawText(UI_10_FONT_ID, L.infoX, ty + 2, authClip.c_str(), true);
++    }
++
++    const int pct = (continueReadingProgress >= 0) ? std::max(0, std::min(100, continueReadingProgress)) : 0;
++    const int barY = L.ctaY - 22;
++    const int barW = std::max(40, L.infoW - 46);
++    renderer.fillRoundedRect(L.infoX, barY, barW, 8, 4, Color::White);
++    const int fillW = (barW * pct) / 100;
++    if (fillW > 0) {
++      renderer.fillRoundedRect(L.infoX, barY, std::max(6, fillW), 8, 4, Color::Black);
++    }
++    char pctBuf[8];
++    snprintf(pctBuf, sizeof(pctBuf), "%d%%", pct);
++    const int pctW = renderer.getTextWidth(UI_10_FONT_ID, pctBuf);
++    renderer.drawText(UI_10_FONT_ID, L.infoX + L.infoW - pctW, barY - 6, pctBuf, true);
++
++    renderer.fillRoundedRect(L.infoX, L.ctaY, L.infoW, L.ctaH, 10, Color::Black);
++    if (selectorIndex == 0) {
++      renderer.drawRoundedRect(L.infoX - 2, L.ctaY - 2, L.infoW + 4, L.ctaH + 4, 2, 12, true);
++    }
++    const std::string ctaClip = renderer.truncatedText(UI_10_FONT_ID, tr(STR_CONTINUE_READING), L.infoW - 16);
++    const int ctaTW = renderer.getTextWidth(UI_10_FONT_ID, ctaClip.c_str());
++    const int ctaTH = renderer.getTextHeight(UI_10_FONT_ID);
++    renderer.drawText(UI_10_FONT_ID, L.infoX + (L.infoW - ctaTW) / 2, L.ctaY + (L.ctaH - ctaTH) / 2,
++                      ctaClip.c_str(), false, EpdFontFamily::BOLD);
++  } else {
++    renderer.drawCenteredText(UI_12_FONT_ID, L.cardY + L.cardH / 2 - 42, tr(STR_NO_OPEN_BOOK), true,
++                              EpdFontFamily::BOLD);
++    renderer.drawCenteredText(UI_10_FONT_ID, L.cardY + L.cardH / 2 - 12, tr(STR_START_READING), true);
++    const int eW = 190, eX = (pageWidth - eW) / 2, eY = L.cardY + L.cardH - 58;
++    renderer.fillRoundedRect(eX, eY, eW, 44, 10, Color::Black);
++    const int libW = renderer.getTextWidth(UI_10_FONT_ID, tr(STR_LIBRARY));
++    renderer.drawText(UI_10_FONT_ID, eX + (eW - libW) / 2, eY + 12, tr(STR_LIBRARY), false, EpdFontFamily::BOLD);
++  }
++
++  // Bottom 2x2 Frameless G1 Rounded Entry Cards
++  for (int m = 0; m < static_cast<int>(menuItems.size()); ++m) {
++    int cx = 0, cy = 0, cw_c = 0, ch_c = 0;
++    stickyGridCellRect(L, m, cx, cy, cw_c, ch_c);
++    const bool sel = (selectorIndex == static_cast<int>(recentBooks.size()) + m);
++    renderer.fillRoundedRect(cx, cy, cw_c, ch_c, 12, Color::LightGray);
++    if (sel) {
++      renderer.drawRoundedRect(cx, cy, cw_c, ch_c, 2, 12, true);
++    }
++    const std::string lblClip = renderer.truncatedText(UI_12_FONT_ID, menuItems[m], L.land ? (cw_c - 72) : (cw_c - 28));
++    const std::string subClip = renderer.truncatedText(UI_10_FONT_ID, menuSubs[m], L.land ? (cw_c - 72) : (cw_c - 28));
++    if (L.land) {
++      renderer.drawIcon(menuBitmaps[m], cx + 16, cy + (ch_c - 32) / 2, 32);
++      renderer.drawText(UI_12_FONT_ID, cx + 60, cy + 18, lblClip.c_str(), true, EpdFontFamily::BOLD);
++      renderer.drawText(UI_10_FONT_ID, cx + 60, cy + 54, subClip.c_str(), true);
++    } else {
++      renderer.drawIcon(menuBitmaps[m], cx + 16, cy + 20, 32);
++      renderer.drawText(UI_12_FONT_ID, cx + 16, cy + 68, lblClip.c_str(), true, EpdFontFamily::BOLD);
++      renderer.drawText(UI_10_FONT_ID, cx + 16, cy + 106, subClip.c_str(), true);
++    }
++  }
++
++  renderer.displayBuffer(cleanInitialRefresh || !firstRenderDone ? HalDisplay::HALF_REFRESH : HalDisplay::FAST_REFRESH);
++  firstRenderDone = true;
++  if (!recentsLoaded && !recentsLoading) {
++    recentsLoading = true;
++    loadRecentCovers(L.covH);
++  }
++}
++#else
++  // Legacy non-STICKY_MULTIBOOT Home layout
+   if (coverBufferStored && coverBufferInverted != display.isInverted()) {
+     freeCoverBuffer();
+     coverRendered = false;
+   }
+   bool bufferRestored = coverRendered && coverBufferStored && restoreCoverBuffer();
  
-   firstRenderDone = true;
+-  // Band spans topPadding..homeTopPadding: the cover tile starts at the fixed
+-  // homeTopPadding, so the height must shrink by topPadding or the band (and a
+-  // centered title, e.g. RoundedRaff's book title) sinks into the tile.
+-  // Home is the stack root: no back button in its header.
+   GUI.drawHeader(renderer, Rect{0, metrics.topPadding, pageWidth, metrics.homeTopPadding - metrics.topPadding},
+                  metrics.homeContinueReadingInMenu && !recentBooks.empty() ? recentBooks[0].title.c_str() : nullptr,
+                  nullptr, false);
+ 
+-  // Record the tile rect so storeCoverBuffer (called from the theme) knows
+-  // which sub-region of the framebuffer to snapshot. ~16 KB in Portrait
+-  // instead of the 48 KB full framebuffer the previous bind captured.
+   coverRectX = content.x;
+   coverRectY = metrics.homeTopPadding;
+   coverRectW = content.width;
+@@ -552,18 +807,12 @@ void HomeActivity::render(RenderLock&&) {
+                           recentBooks, selectorIndex, coverRendered, coverBufferStored, bufferRestored,
+                           std::bind(&HomeActivity::storeCoverBuffer, this), continueReadingProgress);
+ 
+-  // Build menu items dynamically
+-  std::vector<const char*> menuItems = {tr(STR_BROWSE_FILES), tr(STR_LIBRARY), tr(STR_FILE_TRANSFER),
+-                                        tr(STR_SETTINGS_TITLE)};
+   std::vector<UIIcon> menuIcons = {Folder, Library, Transfer, Settings};
+-
+   if (slotItem() != HomeMenuItem::NONE) {
+-    menuItems.insert(menuItems.begin() + 2, hasPlugins ? tr(STR_PLUGINS) : tr(STR_OPDS_BROWSER));
+     menuIcons.insert(menuIcons.begin() + 2, hasPlugins ? Plugins : Book);
+   }
+ 
+   if (metrics.homeContinueReadingInMenu && !recentBooks.empty()) {
+-    // Insert Continue Reading at the top if enabled in theme
+     menuItems.insert(menuItems.begin(), tr(STR_CONTINUE_READING));
+     menuIcons.insert(menuIcons.begin(), Book);
+   }
+@@ -591,6 +840,7 @@ void HomeActivity::render(RenderLock&&) {
+     loadRecentCovers(themeThumbHeight > 0 ? themeThumbHeight : metrics.homeCoverHeight);
+   }
+ }
++#endif
+ 
+ void HomeActivity::onRecentBookSelected(const std::string& path) { activityManager.goToReader(path); }
+ 
 diff --git a/src/activities/reader/EpubReaderActivity.cpp b/src/activities/reader/EpubReaderActivity.cpp
-index c08ca82..91e5f56 100644
+index c08ca82..603a007 100644
 --- a/src/activities/reader/EpubReaderActivity.cpp
 +++ b/src/activities/reader/EpubReaderActivity.cpp
 @@ -58,6 +58,9 @@
@@ -239,7 +568,7 @@ index c08ca82..91e5f56 100644
 +    requestUpdate();
 +  }
 +  if (tickRes.active) {
-+    if (mappedInput.wasReleased(MappedInputManager::Button::Back)) {
++    if (mappedInput.wasReleased(MappedInputManager::Button::Back) || mappedInput.wasPressed(MappedInputManager::Button::Up)) {
 +      noteMgr.cancel();
 +      requestUpdate();
 +      return true;
@@ -314,7 +643,7 @@ index b956ab2..7311095 100644
  void ReaderActivity::flushReaderSession() {
    if (!readerSession.isEmitWorthy()) {
 diff --git a/src/activities/reader/XtcReaderActivity.cpp b/src/activities/reader/XtcReaderActivity.cpp
-index 76af939..6ecaea3 100644
+index 76af939..63db40c 100644
 --- a/src/activities/reader/XtcReaderActivity.cpp
 +++ b/src/activities/reader/XtcReaderActivity.cpp
 @@ -44,14 +44,63 @@ void XtcReaderActivity::openChapterSelection() {
@@ -338,7 +667,7 @@ index 76af939..6ecaea3 100644
 +    requestUpdate();
 +  }
 +  if (tickRes.active) {
-+    if (mappedInput.wasReleased(MappedInputManager::Button::Back)) {
++    if (mappedInput.wasReleased(MappedInputManager::Button::Back) || mappedInput.wasPressed(MappedInputManager::Button::Up)) {
 +      noteMgr.cancel();
 +      requestUpdate();
 +      return true;
@@ -410,7 +739,7 @@ index c6f6c8e..16e4189 100644
    // Return to previous page
    finish();
 diff --git a/src/main.cpp b/src/main.cpp
-index 30cd81b..3d8efe5 100644
+index 30cd81b..d6c52e4 100644
 --- a/src/main.cpp
 +++ b/src/main.cpp
 @@ -46,6 +46,31 @@
@@ -445,7 +774,7 @@ index 30cd81b..3d8efe5 100644
  #include "components/UITheme.h"
  #include "fontIds.h"
  #include "platform/UsbSerialJtagHandoff.h"
-@@ -595,7 +620,82 @@ void enterDeepSleep(bool fromTimeout = false) {
+@@ -595,7 +620,85 @@ void enterDeepSleep(bool fromTimeout = false) {
  
    APP_STATE.saveToFile();
  
@@ -480,7 +809,10 @@ index 30cd81b..3d8efe5 100644
 +        Wire.begin(sticky_board::kPinSensorSda, sticky_board::kPinSensorScl, 400000);
 +        const bool hasTm = sticky_sleep_calendar::readCurrentLocalTm(Wire, loc, &nowEp);
 +#endif
-+        sticky_sleep_calendar::renderStyle2Calendar(fb, hasTm ? &loc : nullptr);
++        sticky_sleep_calendar::CalendarFooterTelemetry calTelem{};
++        uint16_t calBat = 0;
++        if (powerManager.readBatteryPercentage(calBat)) calTelem.batPct = static_cast<int>(calBat);
++        sticky_sleep_calendar::renderStyle2Calendar(fb, hasTm ? &loc : nullptr, &calTelem);
 +        display.displayBuffer(HalDisplay::FULL_REFRESH);
 +        calendarSleepUs = sticky_sleep_calendar::computeSleepUsToNextMidnight(nowEp);
 +        sticky_prefs::setSleepCalendarActive(true);
@@ -529,7 +861,7 @@ index 30cd81b..3d8efe5 100644
  
    if (isQuickResumeSleep) {
      saveSleepFrameBuffer();
-@@ -624,6 +724,17 @@ void enterDeepSleep(bool fromTimeout = false) {
+@@ -624,6 +727,17 @@ void enterDeepSleep(bool fromTimeout = false) {
    Storage.prepareForDeepSleep();
    LOG_DBG("MAIN", "Entering deep sleep");
  
@@ -547,7 +879,7 @@ index 30cd81b..3d8efe5 100644
    powerManager.startDeepSleep(gpio, wakeOnHeldButton);
  }
  
-@@ -669,6 +780,9 @@ void setupDisplayAndFonts(bool seamless = false) {
+@@ -669,6 +783,9 @@ void setupDisplayAndFonts(bool seamless = false) {
  
  void setup() {
    BoardConfig::holdPowerRails();
@@ -557,7 +889,7 @@ index 30cd81b..3d8efe5 100644
  
  #ifdef ENABLE_SERIAL_LOG
  #ifdef CROSSPOINT_WAIT_FOR_USB_SERIAL
-@@ -775,9 +889,148 @@ void setup() {
+@@ -775,9 +892,149 @@ void setup() {
      SETTINGS.readerMenuStyle = CrossPointSettings::READER_MENU_TOOLBAR;
    }
    SETTINGS.loadFromFile();
@@ -644,6 +976,7 @@ index 30cd81b..3d8efe5 100644
    timezones::applyToClock();
 +#if defined(STICKY_MULTIBOOT) && STICKY_MULTIBOOT
 +  sticky_prefs::setSleepCalendarActive(false);
++  sticky_prefs::setGlassOwner(2u);
 +  {
 +    bool appliedSdTz = false;
 +    String sdLocVal;
@@ -706,7 +1039,7 @@ index 30cd81b..3d8efe5 100644
    RECENT_BOOKS.loadFromFile();
    I18N.setLanguage(static_cast<Language>(SETTINGS.language));
    KOREADER_STORE.loadFromFile();
-@@ -825,7 +1078,7 @@ void setup() {
+@@ -825,7 +1082,7 @@ void setup() {
        // Most devices return to sleep after a USB-powered cold boot.
        LOG_DBG("MAIN", "Wakeup reason: After USB Power");
  #if FREEINK_DEVICE_X4PRO || FREEINK_DEVICE_X4CLASSIC || FREEINK_DEVICE_PAPERMONO || FREEINK_DEVICE_EEGO_A4 || \
@@ -715,7 +1048,7 @@ index 30cd81b..3d8efe5 100644
        // X4 Pro must stay awake so USB Serial/JTAG remains available after leaving
        // USB Drive and reconnecting the cable. Paper Mono has no armable GPIO wake
        // (its button is behind the PMIC). Metalio also needs native USB available
-@@ -973,8 +1226,58 @@ void loop() {
+@@ -973,8 +1230,59 @@ void loop() {
    const unsigned long loopStartTime = millis();
    static unsigned long lastMemPrint = 0;
  
@@ -735,6 +1068,7 @@ index 30cd81b..3d8efe5 100644
 +      sOkHoldInited = true;
 +    }
 +    auto okTone = [](uint32_t freqHz, uint32_t durMs) {
++      if (!sticky_prefs::getBuzzerEnabled()) return;
 +      const uint32_t halfUs = std::max<uint32_t>(100U, 500000U / freqHz);
 +      gpio_reset_pin(static_cast<gpio_num_t>(sticky_board::kPinBuzzer));
 +      gpio_set_direction(static_cast<gpio_num_t>(sticky_board::kPinBuzzer), GPIO_MODE_OUTPUT);
@@ -774,7 +1108,7 @@ index 30cd81b..3d8efe5 100644
  
    // Bluetooth page turner, before the USB drive's early return: a card handed to USB stops the radio
    // before anything else.
-@@ -1127,10 +1430,15 @@ void loop() {
+@@ -1127,10 +1435,15 @@ void loop() {
      if (gpio.isPressed(HalGPIO::BTN_DOWN)) {
        return;
      }
@@ -791,7 +1125,7 @@ index 30cd81b..3d8efe5 100644
  
    // A completed long hold stays consumed even when sleep is temporarily blocked.
 diff --git a/src/util/PowerButtonInput.h b/src/util/PowerButtonInput.h
-index e7d85a8..33efc6c 100644
+index e7d85a8..e1834d6 100644
 --- a/src/util/PowerButtonInput.h
 +++ b/src/util/PowerButtonInput.h
 @@ -4,7 +4,7 @@
@@ -799,7 +1133,7 @@ index e7d85a8..33efc6c 100644
  class PowerButtonInput {
   public:
 -  static constexpr uint16_t LONG_PRESS_MS = 400;
-+  static constexpr uint16_t LONG_PRESS_MS = 600;
++  static constexpr uint16_t LONG_PRESS_MS = 800;
  
    void begin(bool suppressHold, bool held) {
      state = !held ? State::Normal : suppressHold ? State::Suppressed : State::LongOnly;

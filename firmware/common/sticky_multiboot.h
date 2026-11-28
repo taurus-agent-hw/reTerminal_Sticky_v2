@@ -15,9 +15,9 @@
 
 namespace sticky_multiboot {
 
-static constexpr unsigned long OK_LONG_PRESS_MS = 600;
+static constexpr unsigned long OK_LONG_PRESS_MS = 800;
 static constexpr unsigned long OK_SLEEP_WARN_MS = 3000;
-static constexpr unsigned long OK_SLEEP_COMMIT_MS = 3500;
+static constexpr unsigned long OK_SLEEP_COMMIT_MS = 4200;
 static constexpr unsigned long ESCAPE_HOLD_MS = 300;
 static constexpr unsigned long RELEASE_STABLE_HIGH_MS = 50;
 static constexpr unsigned long RELEASE_TIMEOUT_MS = 3000;
@@ -34,6 +34,8 @@ static constexpr const char* kBootIntentKey = "boot_intent";
 enum class BootIntent : uint8_t {
   Normal = 0,
   PttFastStart = 1,
+  IdleReturnSleep = 2,
+  OpenWebStudio = 3,
 };
 
 enum class OkHoldEvent : uint8_t {
@@ -142,9 +144,9 @@ inline BootIntent consumeBootIntent() {
     nvs_commit(h);
   }
   nvs_close(h);
-  return (raw == static_cast<uint8_t>(BootIntent::PttFastStart))
-             ? BootIntent::PttFastStart
-             : BootIntent::Normal;
+  if (raw == static_cast<uint8_t>(BootIntent::PttFastStart)) return BootIntent::PttFastStart;
+  if (raw == static_cast<uint8_t>(BootIntent::IdleReturnSleep)) return BootIntent::IdleReturnSleep;
+  return BootIntent::Normal;
 }
 
 inline const char* slotDisplayName(esp_partition_subtype_t subtype) {

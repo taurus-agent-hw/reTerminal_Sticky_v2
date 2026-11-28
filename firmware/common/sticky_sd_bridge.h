@@ -47,9 +47,27 @@ struct Ota0Preferences {
   bool imuTapWake = false;
   uint8_t quietStartHour = 22;
   uint8_t quietEndHour = 7;
+  bool clockQuietPause = false;  // Pause clock ticks at night under Balanced mode (default false = 24h clock)
+  uint32_t prefsRev = 0;         // Monotonic NVS revision to prevent stale SD overwrite on slot switch
   uint8_t sleepMode = 0;         // 0=Calendar (Style 2), 1=Custom Image
   uint8_t clockView = 0;         // 0=Pure Clock, 1=Memo View
   bool dayIncludeClock = false;  // Include Page 0 in daytime stock rotation
+  uint8_t powerProfile = 1;      // 0=Eco, 1=Balanced, 2=Active
+  bool flip180 = false;          // Active 180-degree display/touch flip state
+  uint8_t rotMode = 0;           // 0=Auto4Way, 1=Auto0/180, 2=Lock0, 3=Lock90, 4=Lock180, 5=Lock270
+  uint8_t activeRot = 0;         // Last active rotation 0=0, 1=90, 2=180, 3=270
+  bool quietEnabled = true;      // Quiet hours mute (22:00-07:00)
+  bool buzzerEnabled = true;     // Global buzzer sound feedback enable/disable
+  bool fastSwitch = false;       // Skip 2-4s transition card when switching OS
+  bool vadAutoStop = false;      // Optional trailing-silence auto-stop (default OFF)
+  float latDeg = 25.0330f;       // Latitude for NOAA sunrise/sunset
+  float lonDeg = 121.5654f;      // Longitude for NOAA sunrise/sunset
+  bool apHidden = false;
+  char apSsid[33] = "";
+  char apPassword[65] = "";
+  char noteUrl[160] = "";
+  char bleSyncUrl[160] = "";
+  char noteToken[96] = "";
   char timezone[48] = "";
   char locale[16] = "";
 };
@@ -63,9 +81,28 @@ struct MemoItem {
   bool uploaded = true;
 };
 
+namespace detail {
+inline int& sdMountDepth() {
+  static int sDepth = 0;
+  return sDepth;
+}
+inline bool& sdMountOk() {
+  static bool sOk = false;
+  return sOk;
+}
+}  // namespace detail
+
 class ScopedSdMount {
  public:
   ScopedSdMount() {
+    int& depth = detail::sdMountDepth();
+    bool& okFlag = detail::sdMountOk();
+    if (depth > 0) {
+      ++depth;
+      mounted_ = okFlag;
+      return;
+    }
+
     static constexpr int kSdPins[] = {
         sticky_board::kPinSdCs,    sticky_board::kPinSdPwrEn, sticky_board::kPinSdCdDet,
         sticky_board::kPinSpiMiso, sticky_board::kPinSpiSck,   sticky_board::kPinSpiMosi,
@@ -83,6 +120,7 @@ class ScopedSdMount {
 
     const int maxAttempts = cdInserted ? 3 : 1;
     static constexpr uint32_t kFreqs[3] = {kSdSpiFreqHz, 12000000u, 8000000u};
+    bool ok = false;
     for (int attempt = 0; attempt < maxAttempts; ++attempt) {
       SPI.begin(sticky_board::kPinSpiSck, sticky_board::kPinSpiMiso, sticky_board::kPinSpiMosi);
       sticky_board::deselectSpiSlaves();
@@ -90,8 +128,8 @@ class ScopedSdMount {
       for (int i = 0; i < 10; ++i) SPI.transfer(0xFF);
       SPI.endTransaction();
 
-      mounted_ = SD.begin(sticky_board::kPinSdCs, SPI, kFreqs[attempt]);
-      if (mounted_) break;
+      ok = SD.begin(sticky_board::kPinSdCs, SPI, kFreqs[attempt]);
+      if (ok) break;
       SD.end();
       sticky_board::deselectSpiSlaves();
       if (attempt + 1 < maxAttempts) {
@@ -101,17 +139,26 @@ class ScopedSdMount {
         delay(45);
       }
     }
-    if (!mounted_) {
+    if (!ok) {
       digitalWrite(sticky_board::kPinSdPwrEn, LOW);
     }
+    okFlag = ok;
+    mounted_ = ok;
+    depth = 1;
   }
 
   ~ScopedSdMount() {
-    if (mounted_) {
-      SD.end();
+    int& depth = detail::sdMountDepth();
+    bool& okFlag = detail::sdMountOk();
+    if (depth > 0) --depth;
+    if (depth == 0) {
+      if (okFlag) {
+        SD.end();
+      }
+      okFlag = false;
+      sticky_board::deselectSpiSlaves();
+      digitalWrite(sticky_board::kPinSdPwrEn, LOW);
     }
-    sticky_board::deselectSpiSlaves();
-    digitalWrite(sticky_board::kPinSdPwrEn, LOW);
   }
 
   bool ok() const { return mounted_; }
@@ -301,6 +348,8 @@ inline bool loadOta0Preferences(Ota0Preferences& out) {
   out.imuTapWake = doc["imu_tap_wake"] | false;
   out.quietStartHour = static_cast<uint8_t>(std::max<int>(0, std::min<int>(23, doc["quiet_start_hour"] | 22)));
   out.quietEndHour = static_cast<uint8_t>(std::max<int>(0, std::min<int>(23, doc["quiet_end_hour"] | 7)));
+  out.clockQuietPause = doc["clock_quiet_pause"] | false;
+  out.prefsRev = doc["prefs_rev"] | 0u;
   const char* sm = doc["sleep_mode"] | "";
   if (doc["sleep_mode"].is<int>()) {
     out.sleepMode = ((doc["sleep_mode"] | 0) == 1) ? 1 : 0;
@@ -311,6 +360,38 @@ inline bool loadOta0Preferences(Ota0Preferences& out) {
   }
   out.clockView = static_cast<uint8_t>(((doc["clock_view"] | 0) == 1) ? 1 : 0);
   out.dayIncludeClock = doc["day_include_clock"] | false;
+  const char* pp = doc["power_profile"] | "";
+  if (doc["power_profile"].is<int>()) {
+    const int ppi = doc["power_profile"] | 1;
+    out.powerProfile = static_cast<uint8_t>(std::max(0, std::min(2, ppi)));
+  } else if (strncasecmp(pp, "eco", 3) == 0) {
+    out.powerProfile = 0;
+  } else if (strncasecmp(pp, "act", 3) == 0) {
+    out.powerProfile = 2;
+  } else {
+    out.powerProfile = 1;
+  }
+  out.flip180 = doc["flip_180"] | false;
+  out.rotMode = static_cast<uint8_t>(std::max<int>(0, std::min<int>(5, doc["rot_mode"] | 0)));
+  out.activeRot = static_cast<uint8_t>((doc["active_rot"].isNull() ? (out.flip180 ? 2 : 0) : (doc["active_rot"] | 0)) & 3);
+  out.quietEnabled = doc["quiet_enabled"].isNull() ? true : (doc["quiet_enabled"] | true);
+  if (!doc["buzzer_enabled"].isNull()) {
+    out.buzzerEnabled = doc["buzzer_enabled"] | true;
+  } else if (!doc["mute_buzzer"].isNull()) {
+    out.buzzerEnabled = !(doc["mute_buzzer"] | false);
+  } else {
+    out.buzzerEnabled = true;
+  }
+  out.fastSwitch = doc["fast_switch"] | false;
+  out.vadAutoStop = doc["vad_auto_stop"] | false;
+  if (!doc["lat"].isNull()) out.latDeg = doc["lat"] | 25.0330f;
+  if (!doc["lon"].isNull()) out.lonDeg = doc["lon"] | 121.5654f;
+  out.apHidden = doc["ap_hidden"] | false;
+  snprintf(out.apSsid, sizeof(out.apSsid), "%s", doc["ap_ssid"] | "");
+  snprintf(out.apPassword, sizeof(out.apPassword), "%s", doc["ap_password"] | "");
+  snprintf(out.noteUrl, sizeof(out.noteUrl), "%s", doc["note_url"] | "");
+  snprintf(out.bleSyncUrl, sizeof(out.bleSyncUrl), "%s", doc["ble_sync_url"] | "");
+  snprintf(out.noteToken, sizeof(out.noteToken), "%s", doc["note_token"] | "");
   const char* tz = doc["timezone"] | (doc["tz"] | "");
   snprintf(out.timezone, sizeof(out.timezone), "%s", tz);
   const char* loc = doc["locale"] | (doc["lang"] | "");
@@ -325,9 +406,28 @@ inline bool saveOta0Preferences(const Ota0Preferences& cfg) {
   doc["imu_tap_wake"] = cfg.imuTapWake;
   doc["quiet_start_hour"] = cfg.quietStartHour;
   doc["quiet_end_hour"] = cfg.quietEndHour;
+  doc["clock_quiet_pause"] = cfg.clockQuietPause;
+  doc["prefs_rev"] = cfg.prefsRev;
   doc["sleep_mode"] = (cfg.sleepMode == 1) ? "image" : "calendar";
   doc["clock_view"] = cfg.clockView;
   doc["day_include_clock"] = cfg.dayIncludeClock;
+  doc["power_profile"] = (cfg.powerProfile == 0) ? "eco" : ((cfg.powerProfile == 2) ? "active" : "balanced");
+  doc["flip_180"] = (cfg.activeRot == 2u) || cfg.flip180;
+  doc["rot_mode"] = cfg.rotMode;
+  doc["active_rot"] = cfg.activeRot;
+  doc["quiet_enabled"] = cfg.quietEnabled;
+  doc["buzzer_enabled"] = cfg.buzzerEnabled;
+  doc["mute_buzzer"] = !cfg.buzzerEnabled;
+  doc["fast_switch"] = cfg.fastSwitch;
+  doc["vad_auto_stop"] = cfg.vadAutoStop;
+  doc["lat"] = cfg.latDeg;
+  doc["lon"] = cfg.lonDeg;
+  doc["ap_hidden"] = cfg.apHidden;
+  if (cfg.apSsid[0] != '\0') doc["ap_ssid"] = cfg.apSsid;
+  if (cfg.apPassword[0] != '\0') doc["ap_password"] = cfg.apPassword;
+  if (cfg.noteUrl[0] != '\0') doc["note_url"] = cfg.noteUrl;
+  if (cfg.bleSyncUrl[0] != '\0') doc["ble_sync_url"] = cfg.bleSyncUrl;
+  if (cfg.noteToken[0] != '\0') doc["note_token"] = cfg.noteToken;
   if (cfg.timezone[0] != '\0') doc["timezone"] = cfg.timezone;
   if (cfg.locale[0] != '\0') doc["locale"] = cfg.locale;
   std::string out;
@@ -359,18 +459,7 @@ inline bool loadMemosList(std::vector<MemoItem>& out, size_t maxCount = 25) {
   return !out.empty();
 }
 
-inline bool prependMemoToSd(const MemoItem& item, const char* monthYm = nullptr, const char* fullTranscript = nullptr) {
-  std::vector<MemoItem> items;
-  loadMemosList(items, 24);
-  // Deduplicate by id if already queued-then-uploaded
-  if (item.id[0] != '\0') {
-    items.erase(std::remove_if(items.begin(), items.end(),
-                               [&](const MemoItem& cur) { return strcmp(cur.id, item.id) == 0; }),
-                items.end());
-  }
-  items.insert(items.begin(), item);
-  if (items.size() > 25) items.resize(25);
-
+inline bool saveMemosList(const std::vector<MemoItem>& items) {
   JsonDocument doc;
   JsonArray arr = doc.to<JsonArray>();
   for (const auto& m : items) {
@@ -384,7 +473,56 @@ inline bool prependMemoToSd(const MemoItem& item, const char* monthYm = nullptr,
   }
   std::string jsonOut;
   serializeJson(doc, jsonOut);
-  const bool okJson = writeTextFile(kMemosJsonPath, jsonOut.c_str(), jsonOut.size());
+  return writeTextFile(kMemosJsonPath, jsonOut.c_str(), jsonOut.size());
+}
+
+inline bool updateMemoOnSd(const char* id, const char* title, const char* body) {
+  if (!id || id[0] == '\0') return false;
+  std::vector<MemoItem> items;
+  if (!loadMemosList(items, 25)) return false;
+  bool found = false;
+  for (auto& m : items) {
+    if (strcmp(m.id, id) == 0) {
+      if (title) snprintf(m.title, sizeof(m.title), "%s", title);
+      if (body) snprintf(m.body, sizeof(m.body), "%s", body);
+      found = true;
+      break;
+    }
+  }
+  return found && saveMemosList(items);
+}
+
+inline bool deleteMemoOnSd(const char* id) {
+  if (!id || id[0] == '\0') return false;
+  ScopedSdMount sd;
+  if (!sd.ok()) return false;
+  std::vector<MemoItem> items;
+  if (!loadMemosList(items, 25)) return false;
+  const size_t before = items.size();
+  items.erase(std::remove_if(items.begin(), items.end(),
+                             [&](const MemoItem& cur) { return strcmp(cur.id, id) == 0; }),
+              items.end());
+  if (items.size() == before) return false;
+  // Also purge any un-uploaded offline queue audio/metadata for this memo ID
+  const std::string qWav = std::string(kNotesQueueDir) + "/" + id + ".wav";
+  const std::string qJson = std::string(kNotesQueueDir) + "/" + id + ".json";
+  if (SD.exists(qWav.c_str())) SD.remove(qWav.c_str());
+  if (SD.exists(qJson.c_str())) SD.remove(qJson.c_str());
+  return saveMemosList(items);
+}
+
+inline bool prependMemoToSd(const MemoItem& item, const char* monthYm = nullptr, const char* fullTranscript = nullptr) {
+  std::vector<MemoItem> items;
+  loadMemosList(items, 24);
+  // Deduplicate by id if already queued-then-uploaded
+  if (item.id[0] != '\0') {
+    items.erase(std::remove_if(items.begin(), items.end(),
+                               [&](const MemoItem& cur) { return strcmp(cur.id, item.id) == 0; }),
+                items.end());
+  }
+  items.insert(items.begin(), item);
+  if (items.size() > 25) items.resize(25);
+  const bool okJson = saveMemosList(items);
 
   if (monthYm && monthYm[0] != '\0') {
     char mdPath[48];
@@ -426,6 +564,20 @@ inline bool loadWifiProfiles(std::vector<std::pair<std::string, std::string>>& o
   return added > 0;
 }
 
+inline bool saveWifiProfiles(const std::vector<std::pair<std::string, std::string>>& profiles) {
+  JsonDocument doc;
+  JsonArray arr = doc.to<JsonArray>();
+  for (const auto& kv : profiles) {
+    if (kv.first.empty()) continue;
+    JsonObject obj = arr.add<JsonObject>();
+    obj["ssid"] = kv.first;
+    obj["pass"] = kv.second;
+  }
+  std::string out;
+  serializeJsonPretty(doc, out);
+  return writeTextFile(kWifiProfilesPath, out.c_str(), out.size());
+}
+
 inline bool readLatestNotice(char* titleOut, size_t titleSz, char* tsOut, size_t tsSz,
                              char* bodyOut, size_t bodySz, uint32_t& outSeq) {
   std::string raw;
@@ -443,5 +595,74 @@ inline bool readLatestNotice(char* titleOut, size_t titleSz, char* tsOut, size_t
   return true;
 }
 #endif
+
+struct SdDirEntry {
+  char name[96] = "";
+  uint32_t size = 0;
+  bool isDir = false;
+};
+
+inline bool ensureDirPath(const char* path) {
+  if (!path || path[0] != '/') return false;
+  ScopedSdMount sd;
+  if (!sd.ok()) return false;
+  if (SD.exists(path)) return true;
+  std::string cur;
+  const std::string target(path);
+  for (size_t i = 1; i <= target.size(); ++i) {
+    if (i == target.size() || target[i] == '/') {
+      cur = target.substr(0, i);
+      if (!cur.empty() && !SD.exists(cur.c_str())) {
+        SD.mkdir(cur.c_str());
+      }
+    }
+  }
+  return SD.exists(path);
+}
+
+inline bool listDirectory(const char* dirPath, std::vector<SdDirEntry>& out, size_t maxEntries = 80) {
+  out.clear();
+  if (!dirPath || dirPath[0] != '/' || strstr(dirPath, "..") != nullptr) return false;
+  ScopedSdMount sd;
+  if (!sd.ok()) return false;
+  if (!SD.exists(dirPath)) return true;
+  File dir = SD.open(dirPath);
+  if (!dir || !dir.isDirectory()) {
+    if (dir) dir.close();
+    return false;
+  }
+  while (out.size() < maxEntries) {
+    File entry = dir.openNextFile();
+    if (!entry) break;
+    const char* rawName = entry.name();
+    const char* base = rawName ? strrchr(rawName, '/') : nullptr;
+    const char* nm = base ? (base + 1) : (rawName ? rawName : "");
+    if (nm[0] != '\0' && nm[0] != '.') {
+      SdDirEntry item;
+      snprintf(item.name, sizeof(item.name), "%s", nm);
+      item.isDir = entry.isDirectory();
+      item.size = item.isDir ? 0u : static_cast<uint32_t>(entry.size());
+      out.push_back(item);
+    }
+    entry.close();
+  }
+  dir.close();
+  std::sort(out.begin(), out.end(), [](const SdDirEntry& a, const SdDirEntry& b) {
+    if (a.isDir != b.isDir) return a.isDir > b.isDir;
+    return strcmp(a.name, b.name) < 0;
+  });
+  return true;
+}
+
+inline bool deleteSdPath(const char* path) {
+  if (!path || path[0] != '/' || strcmp(path, "/") == 0 || strstr(path, "..") != nullptr) return false;
+  ScopedSdMount sd;
+  if (!sd.ok()) return false;
+  if (!SD.exists(path)) return false;
+  File f = SD.open(path);
+  const bool isDir = (f && f.isDirectory());
+  if (f) f.close();
+  return isDir ? SD.rmdir(path) : SD.remove(path);
+}
 
 }  // namespace sticky_sd_bridge

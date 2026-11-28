@@ -41,8 +41,13 @@ rest:
         json_attributes:
           - locale
           - timezone
+          - fetch_ok
+          - fetch_status
+          - env
+          - agenda
           - pages
           - stocks_config
+          - us_night_page
           - control
           - notice
           - recent_memos
@@ -92,6 +97,13 @@ template:
           {{ m | length }}
         attributes:
           items: "{{ state_attr('sensor.sticky_dashboard_sync', 'recent_memos') or [] }}"
+      - name: sticky_sync_health
+        unique_id: sticky_sync_health
+        state: >-
+          {{ state_attr('sensor.sticky_dashboard_sync', 'fetch_status') or 'offline' }}
+        attributes:
+          fetch_ok: "{{ state_attr('sensor.sticky_dashboard_sync', 'fetch_ok') | default(false) }}"
+          last_sync: "{{ states('sensor.sticky_dashboard_sync') }}"
 
 input_select:
   sticky_target_page:
@@ -109,6 +121,7 @@ input_select:
       - "1 - 大盤與核心指數"
       - "2 - 大型權值與金融"
       - "3 - 全球焦點代表"
+      - "4 - 夜間美股自動替換頁"
     initial: "2 - 大型權值與金融"
     icon: mdi:numeric
   sticky_edit_slot:
@@ -155,14 +168,54 @@ input_select:
       - "1 - 時鐘與備忘錄"
     initial: "0 - 純粹設計時鐘"
     icon: mdi:clock-digital
+  sticky_rot_mode:
+    name: "Sticky 三系統螢幕方向"
+    options:
+      - "0 - 自動四向"
+      - "1 - 僅直立自動(0°/180°)"
+      - "2 - 鎖定直式(0°)"
+      - "3 - 鎖定橫式(90°)"
+      - "4 - 鎖定倒置(180°)"
+      - "5 - 鎖定反向橫式(270°)"
+    initial: "0 - 自動四向"
+    icon: mdi:screen-rotation
+  sticky_power_profile:
+    name: "Sticky 三系統省電模式"
+    options:
+      - "eco - 省電"
+      - "balanced - 標準"
+      - "active - 高響應"
+    initial: "balanced - 標準"
+    icon: mdi:battery-heart-variant
 
 input_boolean:
   sticky_day_include_clock:
     name: "Sticky 白天股市輪動含時鐘頁"
     initial: false
     icon: mdi:view-carousel
+  sticky_buzzer_enabled:
+    name: "Sticky 嗶嗶提示音（三系統共用）"
+    initial: true
+    icon: mdi:volume-high
+  sticky_flip_180:
+    name: "Sticky 螢幕 180° 倒置"
+    initial: false
+    icon: mdi:screen-rotation
+  sticky_vad_auto_stop:
+    name: "Sticky 錄音靜音自動結束 (VAD)"
+    initial: false
+    icon: mdi:microphone-settings
+  sticky_schedule_enabled:
+    name: "Sticky Pi 時段自動切頁排程"
+    initial: false
+    icon: mdi:calendar-clock
 
 input_text:
+  sticky_agenda_text:
+    name: "Sticky 今日行程（每行一筆，如 14:00 會議）"
+    max: 255
+    initial: ""
+    icon: mdi:calendar-check
   sticky_notice_title:
     name: "Sticky 通知標題"
     max: 40
@@ -256,7 +309,28 @@ script:
               'timezone': states('input_select.sticky_timezone'),
               'sleep_mode': states('input_select.sticky_sleep_mode').split(' ')[0],
               'clock_view': (states('input_select.sticky_clock_view').split(' ')[0] | int(0)),
-              'day_include_clock': is_state('input_boolean.sticky_day_include_clock', 'on')
+              'power_profile': states('input_select.sticky_power_profile').split(' ')[0],
+              'rot_mode': (states('input_select.sticky_rot_mode').split(' ')[0] | int(0)),
+              'buzzer_enabled': is_state('input_boolean.sticky_buzzer_enabled', 'on'),
+              'day_include_clock': is_state('input_boolean.sticky_day_include_clock', 'on'),
+              'vad_auto_stop': is_state('input_boolean.sticky_vad_auto_stop', 'on'),
+              'schedule_enabled': is_state('input_boolean.sticky_schedule_enabled', 'on')
+            } | to_json }}
+      - action: homeassistant.update_entity
+        target:
+          entity_id: sensor.sticky_dashboard_sync
+
+  sticky_push_agenda:
+    alias: "推播今日行程至 Sticky 看板"
+    icon: mdi:calendar-arrow-right
+    mode: single
+    sequence:
+      - action: rest_command.sticky_ha_control
+        data:
+          payload_json: >-
+            {{ {
+              'action': 'set_agenda',
+              'text': states('input_text.sticky_agenda_text')
             } | to_json }}
       - action: homeassistant.update_entity
         target:

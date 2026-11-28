@@ -157,12 +157,37 @@ struct Bundle {
   const char* title_memo_rec;
   const char* msg_memo_rec_hint;
   const char* btn_memo_stop_save;
+  const char* btn_memo_cancel;
+  const char* msg_memo_cancelled;
   const char* msg_memo_uploading;
   const char* msg_memo_saved;
   const char* msg_memo_queued;
   const char* title_web_studio;
   const char* msg_web_connecting;
   const char* btn_web_exit;
+  const char* lbl_ap_pass_fmt;
+  const char* lbl_ap_hidden_tag;
+  const char* msg_ap_scan_qr;
+  const char* title_agenda;
+  const char* msg_agenda_empty;
+  const char* lbl_sun_fmt;
+  const char* lbl_queued_short_fmt;
+  const char* btn_delete_short;
+  const char* title_del_confirm;
+  const char* msg_del_confirm;
+  const char* btn_confirm_del;
+  const char* msg_memo_deleted;
+  const char* pill_local_cfg;
+  const char* pill_web_short;
+  const char* title_local_settings;
+  const char* btn_settings_done;
+  const char* btn_prev_page;
+  const char* btn_next_page;
+  const char* lbl_weather_outdoor_fmt;
+  const char* lbl_weather_outdoor_pop_fmt;
+  const char* btn_refresh_short;
+  const char* lbl_eco_approx;
+  const char* lbl_night_saver;
 
   // ota_1 Voice & Home Control
   const char* title_voice;
@@ -172,6 +197,7 @@ struct Bundle {
   const char* msg_fast_ptt_conn;
   const char* msg_va_standby;
   const char* msg_va_listening;
+  const char* msg_va_listening_sec_fmt;
   const char* msg_va_thinking;
   const char* msg_va_done;
   const char* msg_va_cancelled;
@@ -210,6 +236,7 @@ struct Bundle {
   const char* btn_text_only_on;
   const char* btn_text_only_off;
   const char* btn_stop_submit_voice;
+  const char* btn_cancel_voice;
   const char* msg_va_submitting;
   const char* lbl_brightness;
   const char* lbl_color_temp;
@@ -226,6 +253,10 @@ struct Bundle {
   const char* msg_flush_partial_fmt;
   const char* msg_flush_empty;
   const char* msg_flush_failed;
+  const char* msg_flush_no_url;
+  const char* msg_flush_wifi_fail;
+  const char* msg_flush_http_fail_fmt;
+  const char* btn_flush_row_fmt;
   const char* banner_rec_quiet;
   const char* banner_rec_normal;
   const char* btn_stop_rec;
@@ -241,20 +272,20 @@ struct Bundle {
 
 inline const Bundle& trBundle(Locale loc = activeLocale()) {
   static const Bundle kZhTw = {
-      "看板 / 副屏",
-      "語音對話",
-      "繁中電子書",
+      "桌面看板",
+      "語音助理",
+      "書櫃",
       "未知系統",
-      "%s (目前系統)",
-      "深度休眠",
+      "%s · 目前",
+      "待機休眠",
       "電量: %u%%%s",
       "電量: --%%%s",
       " (充電中)",
       " (USB供電)",
       " (低電量)",
-      "[ 關閉選單 ] (點擊空白處或點此關閉)",
-      "[ 關閉選單 ] (UP/DOWN 選取, 短按 OK 確認)",
-      "[ 關閉選單 ] (點擊空白處或按返回)",
+      "▲▼ 選取 · OK 確認 · 點外部關閉",
+      "▲▼ 選取 · OK 確認 · 點外部關閉",
+      "▲▼ 選取 · OK 確認 · 點外部關閉",
       "正在切換至 %s...",
       "請稍候 2～4 秒...",
       "正在進入深度休眠...",
@@ -282,20 +313,45 @@ inline const Bundle& trBundle(Locale loc = activeLocale()) {
       "埠速 921600 baud · 800×480",
       "等待樹莓派／PC 推送畫面封包...",
       "語音系統 (ota_1) 尚未就緒",
-      "按OK錄備忘",
+      "● 錄製備忘",
       "備忘錄",
       "語音助理",
       "網頁設定",
       "返回時鐘",
       "● 語音備忘錄錄製中",
-      "按 OK 或點擊下方停止並轉為 AI 備忘錄",
-      "■ 停止並儲存備忘錄",
-      "↑ 上傳音訊並由 AI 轉錄備忘錄...",
+      "按 OK 或點左鍵完成，按 UP 或點右鍵取消",
+      "■ 錄製中 · 完成",
+      "× 取消",
+      "已取消錄音",
+      "● 上傳音訊並由 AI 轉錄備忘錄...",
       "✓ AI 備忘錄已存 SD 卡",
       "○ 已存離線佇列，連網後自動轉換",
       "Sticky 網頁管理與設定模式",
-      "連線 Wi-Fi / 啟動熱點中...",
+      "連線 Wi-Fi / 啟動安全熱點中...",
       "點擊返回看板",
+      "熱點密碼: %s",
+      "(隱藏熱點)",
+      "手機掃描 QR 連入熱點後開啟網址",
+      "今日行程",
+      "今日尚無行程或待辦",
+      "日出 %02d:%02d · 日落 %02d:%02d",
+      "待傳(%u)",
+      "刪除",
+      "刪除此則備忘錄？",
+      "將移除 SD 卡紀錄與待傳音訊",
+      "確認刪除",
+      "✓ 已刪除備忘錄",
+      "設定",
+      "網頁",
+      "本機快速設定",
+      "完成返回",
+      "上一頁",
+      "下一頁",
+      "室外 %s %d°~%d°",
+      "室外 %s %d°~%d° · 降雨 %u%%",
+      "↻ 更新",
+      "~ 5m 省電模式",
+      "夜間節電 · 按任意鍵看時間",
 
       "語音對話",
       "家電控制",
@@ -304,6 +360,7 @@ inline const Bundle& trBundle(Locale loc = activeLocale()) {
       "Fast-PTT 連線中，請準備說話...",
       "待機中 — 短按 OK 或點擊下方按鈕開始對話",
       "● 錄製 / 聆聽中...",
+      "● 聆聽中 · %02ds",
       "思考回覆中...",
       "已完成回覆（60 秒無操作將自動切換省電看板）",
       "已取消 — 短按 OK 或點擊下方重新對話",
@@ -329,8 +386,8 @@ inline const Bundle& trBundle(Locale loc = activeLocale()) {
       "未連線",
       "連線 reTerminal-Sticky 開啟 192.168.4.1",
       "時間: %Y-%m-%d %H:%M:%S",
-      "* 已釘選 (不自動切回看板)",
-      "* 釘選保持 (點擊切換)",
+      "釘選目前畫面",
+      "釘選目前畫面",
       "重啟並重連 Wi-Fi",
       "手動開啟配網熱點",
       "正在重啟並重連 Wi-Fi...",
@@ -341,7 +398,8 @@ inline const Bundle& trBundle(Locale loc = activeLocale()) {
       "閒置已達時限，正在切回看板...",
       "僅文字回覆: 開 (不播小愛)",
       "僅文字回覆: 關 (小愛播報)",
-      "■ 停止錄製並送出辨識",
+      "■ 停止送出",
+      "× 取消",
       "↑ 音訊傳送與語音辨識中...",
       "亮度",
       "色溫",
@@ -357,6 +415,10 @@ inline const Bundle& trBundle(Locale loc = activeLocale()) {
       "已歸檔 %d 筆，剩餘 %d 筆",
       "目前無待傳離線筆記",
       "補傳失敗，請檢查網路",
+      "尚未設定筆記伺服器網址",
+      "無法連線 Wi-Fi，請檢查網路",
+      "上傳失敗 (HTTP %d)",
+      "補傳離線筆記 (%d)",
       "● 錄音中 (限60秒) [靜音 | 點右上 ■ 或按 OK 結束]",
       "● 錄音中 (限60秒) [點右上 ■ 或按 OK 結束]",
       "■ 結束",
@@ -371,20 +433,20 @@ inline const Bundle& trBundle(Locale loc = activeLocale()) {
   };
 
   static const Bundle kEnUs = {
-      "Dashboard / Display",
-      "Voice Assistant",
-      "E-Book Reader",
-      "Unknown Slot",
-      "%s (Current)",
-      "Deep Sleep",
+      "Dashboard",
+      "Voice AI",
+      "Bookshelf",
+      "Unknown",
+      "%s · Active",
+      "Sleep",
       "Battery: %u%%%s",
       "Battery: --%%%s",
       " (Charging)",
       " (USB Power)",
       " (Low Bat)",
-      "[ Close Menu ] (Tap outside or tap here)",
-      "[ Close Menu ] (UP/DOWN select, OK confirm)",
-      "[ Close Menu ] (Tap outside or press Back)",
+      "UP/DOWN Sel · OK · Tap Outside",
+      "UP/DOWN Sel · OK · Tap Outside",
+      "UP/DOWN Sel · OK · Tap Outside",
       "Switching to %s...",
       "Please wait 2-4 sec...",
       "Entering Deep Sleep...",
@@ -412,20 +474,45 @@ inline const Bundle& trBundle(Locale loc = activeLocale()) {
       "921600 baud · 800x480",
       "Waiting for Pi / PC frame stream...",
       "Voice slot (ota_1) not installed",
-      "OK: Voice Memo",
+      "● Record",
       "Memos",
       "Voice AI",
       "Web Setup",
-      "Clock View",
+      "Clock",
       "● Recording Voice Memo",
-      "Press OK or tap below to stop & transcribe",
-      "■ Stop & Save Memo",
-      "↑ Uploading for AI transcription...",
+      "OK/Left to save, UP/Right to cancel",
+      "■ REC · Save",
+      "× Cancel",
+      "Recording cancelled",
+      "● Uploading for AI transcription...",
       "✓ AI memo saved to SD",
       "○ Queued offline, converts when online",
       "Sticky Web Studio Mode",
-      "Starting Wi-Fi / Hotspot...",
+      "Starting Wi-Fi / Secure AP...",
       "Tap to Exit Web Setup",
+      "AP Pass: %s",
+      "(Hidden)",
+      "Scan QR to join AP, then open URL",
+      "Today's Agenda",
+      "No agenda events today",
+      "Rise %02d:%02d · Set %02d:%02d",
+      "Queue(%u)",
+      "Delete",
+      "Delete this memo?",
+      "Removes SD record & queued audio",
+      "Confirm",
+      "✓ Memo deleted",
+      "Setup",
+      "Web",
+      "Device Settings",
+      "Done",
+      "Prev",
+      "Next",
+      "Out %s %d°~%d°",
+      "Out %s %d°~%d° · %u%%",
+      "↻ Sync",
+      "~ 5m Eco Mode",
+      "Night Saver · Press Key",
 
       "Voice Chat",
       "Home Control",
@@ -434,6 +521,7 @@ inline const Bundle& trBundle(Locale loc = activeLocale()) {
       "Fast-PTT connecting, speak after beep...",
       "Standby - Short-press OK or tap below to talk",
       "● Listening...",
+      "● Listening · %02ds",
       "Thinking...",
       "Reply complete (auto-returns in 60s when idle)",
       "Cancelled - Short-press OK or tap below",
@@ -459,8 +547,8 @@ inline const Bundle& trBundle(Locale loc = activeLocale()) {
       "Disconnected",
       "Join reTerminal-Sticky -> 192.168.4.1",
       "Time: %Y-%m-%d %H:%M:%S",
-      "* Pinned Awake (No auto-return)",
-      "* Pin Awake (Tap to toggle)",
+      "Pin Current Screen",
+      "Pin Current Screen",
       "Reboot & Reconnect Wi-Fi",
       "Start Captive Portal AP",
       "Rebooting to reconnect Wi-Fi...",
@@ -471,13 +559,14 @@ inline const Bundle& trBundle(Locale loc = activeLocale()) {
       "Idle timeout, returning to dashboard...",
       "Text-Only: ON (No Speaker)",
       "Text-Only: OFF (Play TTS)",
-      "■ Stop & Send Speech",
+      "■ Stop & Send",
+      "× Cancel",
       "↑ Submitting voice query...",
       "Brightness",
       "Color Temp",
       "Speed Level %d",
       "Volume %d%%",
-      "« Back",
+      "← Back",
 
       "Wi-Fi: Off (Offline Reading)",
       "Queued notes: %d (/notes/queue)",
@@ -487,6 +576,10 @@ inline const Bundle& trBundle(Locale loc = activeLocale()) {
       "Archived %d, remaining %d",
       "No queued offline notes",
       "Upload failed, check Wi-Fi",
+      "Note server URL not set",
+      "Wi-Fi connect failed",
+      "Upload failed (HTTP %d)",
+      "Upload Notes (%d)",
       "● REC (Max 60s) [Silent | Tap ■ or OK to stop]",
       "● REC (Max 60s) [Tap ■ or press OK to stop]",
       "■ Stop",

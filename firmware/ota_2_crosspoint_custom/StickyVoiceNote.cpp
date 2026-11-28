@@ -28,6 +28,7 @@
 #include "sticky_board.h"
 #include "sticky_i18n.h"
 #include "sticky_note_font.h"
+#include "sticky_preferences.h"
 #include "sticky_time.h"
 #include "sticky_utf8.h"
 #include "sticky_wifi_secrets.h"
@@ -187,7 +188,7 @@ bool isQuietTimeNow() {
 }
 
 void playBuzzerTone(const uint32_t freqHz, const uint32_t durMs, const int count) {
-  if (count <= 0 || freqHz == 0 || durMs == 0) return;
+  if (!sticky_prefs::getBuzzerEnabled() || count <= 0 || freqHz == 0 || durMs == 0) return;
   const uint32_t halfPeriodUs = std::max<uint32_t>(100U, 500000U / freqHz);
   gpio_reset_pin(static_cast<gpio_num_t>(sticky_board::kPinBuzzer));
   gpio_set_direction(static_cast<gpio_num_t>(sticky_board::kPinBuzzer), GPIO_MODE_OUTPUT);
@@ -780,7 +781,7 @@ bool saveQueuedNote(const std::string& noteId, const sticky_voice_core::ChunkedW
 }
 
 int flushDirNotes(const char* dirPath, const int maxFlush, const std::string& skipWavName = "",
-                  std::string* outLastSummary = nullptr) {
+                  std::string* outLastSummary = nullptr, int* outLastStatus = nullptr) {
   const auto wavFiles = listDirWavBaseNames(dirPath, 0);
   int flushed = 0;
   for (const auto& fname : wavFiles) {
@@ -812,6 +813,7 @@ int flushDirNotes(const char* dirPath, const int maxFlush, const std::string& sk
     std::string shortSum;
     const int status = postMultipart(stream, &shortSum);
     fWav.close();
+    if (outLastStatus) *outLastStatus = status;
     if (status >= 200 && status < 300) {
       archiveNotePair(dirPath, fname);
       if (outLastSummary && !shortSum.empty()) *outLastSummary = shortSum;
@@ -825,11 +827,11 @@ int flushDirNotes(const char* dirPath, const int maxFlush, const std::string& sk
 }
 
 int flushAllQueuedNotes(const int maxFlush, const std::string& skipWavName = "",
-                        std::string* outLastSummary = nullptr) {
-  int total = flushDirNotes(kQueueDir, maxFlush, skipWavName, outLastSummary);
+                        std::string* outLastSummary = nullptr, int* outLastStatus = nullptr) {
+  int total = flushDirNotes(kQueueDir, maxFlush, skipWavName, outLastSummary, outLastStatus);
   if (maxFlush <= 0 || total < maxFlush) {
     const int rem = (maxFlush <= 0) ? 0 : (maxFlush - total);
-    total += flushDirNotes(kLegacyQueueDir, rem, "", outLastSummary);
+    total += flushDirNotes(kLegacyQueueDir, rem, "", outLastSummary, outLastStatus);
   }
   return total;
 }
@@ -880,24 +882,43 @@ int StickyVoiceNoteManager::countQueuedNotes() const {
                           listDirWavBaseNames(kLegacyQueueDir, 0).size());
 }
 
-int StickyVoiceNoteManager::flushOfflineQueue(GfxRenderer& renderer, const int maxFlush) {
-  if (countQueuedNotes() <= 0 || sticky_time::isPlaceholderOrEmpty(STICKY_NOTE_URL)) return 0;
-  renderer.waitRefreshComplete();
-  int flushed = 0;
-  std::string summaryShort;
-  if (connectWifiBriefly()) {
-    flushed = flushAllQueuedNotes(maxFlush, "", &summaryShort);
+FlushReport StickyVoiceNoteManager::flushOfflineQueueDetailed(GfxRenderer& renderer, const int maxFlush) {
+  FlushReport rep{};
+  rep.remaining = countQueuedNotes();
+  if (rep.remaining <= 0) {
+    rep.status = FlushStatus::Empty;
+    return rep;
   }
+  if (sticky_time::isPlaceholderOrEmpty(STICKY_NOTE_URL)) {
+    rep.status = FlushStatus::NoUrl;
+    return rep;
+  }
+  renderer.waitRefreshComplete();
+  std::string summaryShort;
+  if (!connectWifiBriefly()) {
+    shutdownWifi();
+    rep.status = FlushStatus::WifiFailed;
+    return rep;
+  }
+  rep.sent = flushAllQueuedNotes(maxFlush, "", &summaryShort, &rep.lastHttpCode);
   shutdownWifi();
-  if (flushed > 0) {
+  rep.remaining = countQueuedNotes();
+  if (rep.sent > 0) {
     NoteContext dummyCtx;
     dummyCtx.bookTitle = "離線佇列補傳";
-    dummyCtx.page = flushed;
-    dummyCtx.totalPages = flushed;
+    dummyCtx.page = rep.sent;
+    dummyCtx.totalPages = rep.sent;
     dummyCtx.progressPercent = 100.0f;
     publishNoteSummaryToSd(dummyCtx, kSampleRate, true, summaryShort);
+    rep.status = FlushStatus::Ok;
+  } else {
+    rep.status = FlushStatus::HttpFailed;
   }
-  return flushed;
+  return rep;
+}
+
+int StickyVoiceNoteManager::flushOfflineQueue(GfxRenderer& renderer, const int maxFlush) {
+  return flushOfflineQueueDetailed(renderer, maxFlush).sent;
 }
 
 void StickyVoiceNoteManager::drawRecordingBanner(GfxRenderer& renderer, const bool quietMode) const {
@@ -1011,6 +1032,7 @@ bool StickyVoiceNoteManager::startRecording(GfxRenderer& renderer, NoteContext c
   }
 
   ctx_ = std::move(ctx);
+  vadTracker_ = sticky_voice_core::SilenceAutoStopTracker(sticky_prefs::getVadAutoStop());
   recording_ = true;
   toastPendingClear_ = false;
   recordStartMs_ = millis();
@@ -1030,16 +1052,23 @@ TickResult StickyVoiceNoteManager::tick(GfxRenderer& renderer) {
     res.active = true;
     int16_t scratch[512];
     // Pure RAM capture: ZERO SPI2 (EPD / SD) operations allowed inside recording loop
+    bool vadAutoStop = false;
     for (int burst = 0; burst < 6 && wavBuf_.pcmSamples() < wavBuf_.maxSamples(); ++burst) {
       const size_t avail = wavBuf_.maxSamples() - wavBuf_.pcmSamples();
       const size_t batch = std::min<size_t>(512, avail);
       const int got = gMic.read(scratch, batch, 5);
       if (got <= 0) break;
       wavBuf_.appendSamples(scratch, static_cast<size_t>(got));
+      if (vadTracker_.feed(scratch, static_cast<size_t>(got))) {
+        vadAutoStop = true;
+        break;
+      }
     }
 
-    if ((millis() - recordStartMs_) >= kMaxSeconds * 1000UL || wavBuf_.pcmSamples() >= wavBuf_.maxSamples()) {
-      LOG_INF("NOTE", "Recording limit reached (%u samples)", static_cast<unsigned>(wavBuf_.pcmSamples()));
+    if (vadAutoStop || (millis() - recordStartMs_) >= kMaxSeconds * 1000UL ||
+        wavBuf_.pcmSamples() >= wavBuf_.maxSamples()) {
+      LOG_INF("NOTE", "Recording stopped (%s, %u samples)", vadAutoStop ? "vad-silence" : "limit",
+              static_cast<unsigned>(wavBuf_.pcmSamples()));
       stopAndUpload(renderer);
       res.active = false;
     }
@@ -1080,7 +1109,10 @@ bool StickyVoiceNoteManager::stopAndUpload(GfxRenderer& renderer) {
     return false;
   }
 
+  // Trim leading/trailing silence (250ms padding kept) before shrinking & saving
+  wavBuf_.trimSilence();
   wavBuf_.shrinkToFit();
+  const size_t trimmedSamples = wavBuf_.pcmSamples();
   const size_t wavLen = wavBuf_.totalWavBytes();
 
   const time_t idEpoch = syncNoteClockAndTz();
@@ -1090,7 +1122,7 @@ bool StickyVoiceNoteManager::stopAndUpload(GfxRenderer& renderer) {
            static_cast<unsigned long>(idEpoch > 0 ? idEpoch : 0),
            static_cast<unsigned long>(millis() % 100000UL));
   const std::string noteId = idBuf;
-  const std::string jsonMeta = buildContextJson(noteId, ctx_, pcmSamples);
+  const std::string jsonMeta = buildContextJson(noteId, ctx_, trimmedSamples);
 
   // Step 1: Persist to /notes/queue FIRST (zero data loss even if Wi-Fi fails or battery drops)
   std::string queuedWavName;
