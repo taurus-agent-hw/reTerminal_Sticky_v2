@@ -146,3 +146,29 @@ systemctl --user daemon-reload && systemctl --user enable --now sticky-ble-publi
 ```
 - **Home Assistant**: Import [config/ha_sticky_package.yaml](./config/ha_sticky_package.yaml) into HA `packages/` and set `sticky_sync_auth: "Bearer <YOUR_STICKY_SYNC_TOKEN>"` in HA `secrets.yaml`.
 - **Caddy HTTPS**: See [systemd/caddy_sticky.snippet](./systemd/caddy_sticky.snippet) and inject `${STICKY_DOMAIN}`, `${STICKY_CADDY_PORT}`, `${STICKY_WEBHOOK_PORT}`, `${STICKY_TLS_CERT}`, and `${STICKY_TLS_KEY}`.
+
+
+## References & Acknowledgments
+
+This project draws architectural and design inspiration from the following open-source projects and community discussions:
+
+- **Hardware & Home Assistant Dashboard Design**:
+  - [Seeed-Projects/OSHW-reTerminal-Sticky](https://github.com/Seeed-Projects/OSHW-reTerminal-Sticky)
+  - [Seeed-Projects/esphome-reterminal-e1003-workspace](https://github.com/Seeed-Projects/esphome-reterminal-e1003-workspace)
+  - [allenbina/reTerminal_E1001_homeassistant](https://github.com/allenbina/reTerminal_E1001_homeassistant)
+- **E-Paper Drivers & Ultra-Low Power**:
+  - [usetrmnl/trmnl-firmware](https://github.com/usetrmnl/trmnl-firmware)
+  - [ZinggJM/GxEPD2](https://github.com/ZinggJM/GxEPD2)
+  - [CtrlAltcouk/inkpanel](https://github.com/CtrlAltcouk/inkpanel)
+- **Scheduling & Perpetual Calendar**:
+  - [fatihak/InkyPi](https://github.com/fatihak/InkyPi)
+  - [xiaolu1990/ESP_Calendar](https://github.com/xiaolu1990/ESP_Calendar)
+  - [85916131/InkCalendar](https://github.com/85916131/InkCalendar)
+- **ESP32-S3 Voice Interaction & VAD**:
+  - [78/xiaozhi-esp32](https://github.com/78/xiaozhi-esp32)
+  - [esphome/home-assistant-voice-pe](https://github.com/esphome/home-assistant-voice-pe)
+  - [microsoft/opus-vad](https://github.com/microsoft/opus-vad)
+
+## License
+
+This project is licensed under the **GNU Affero General Public License v3.0 (AGPL-3.0)** — see the [LICENSE](./LICENSE) file for details.

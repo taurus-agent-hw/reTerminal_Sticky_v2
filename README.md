@@ -188,3 +188,29 @@ ${STICKY_VENV_PYTHON} scripts/set_sleep_image.py --clear --usb /dev/ttyACM0
 | [04_後續優化評估與GitHub參考路線圖.md](./docs/04_%E5%BE%8C%E7%BA%8C%E5%84%AA%E5%8C%96%E8%A9%95%E4%BC%B0%E8%88%87GitHub%E5%8F%83%E8%80%83%E8%B7%AF%E7%B7%9A%E5%9C%96.md) | GitHub 同類專案參考、v2.3/v2.4 全機問題根因評估與後續優化建議路線圖 |
 | [01_多系統編譯刷機規劃與執行紀錄.md](./docs/01_%E5%A4%9A%E7%B3%BB%E7%B5%B1%E7%B7%A8%E8%AD%AF%E5%88%B7%E6%A9%9F%E8%A6%8F%E5%8A%83%E8%88%87%E5%9F%B7%E8%A1%8C%E7%B4%80%E9%8C%84.md) | 樹莓派硬體檢測、原廠 32MB 唯讀備份指引、SD 卡電子書轉檔流程與 HA/OpenClaw 環境說明 |
 | [02_階段四優化評估與問題排查紀錄.md](./docs/02_%E9%9A%8E%E6%AE%B5%E5%9B%9B%E5%84%AA%E5%8C%96%E8%A9%95%E4%BC%B0%E8%88%87%E5%95%8F%E9%A1%8C%E6%8E%92%E6%9F%A5%E7%B4%80%E9%8C%84.md) | 深睡耗電／CFF 字型／GPIO Hold 根因修復、Tri-Boot 實機編譯驗證與 HA 雙向控頁說明 |
+
+
+## 參考專案與致謝（References & Acknowledgments）
+
+本專案在硬體架構、電子紙極致省電、萬年曆排程與 ESP32-S3 語音互動設計上，參考了以下優秀的開源專案與社群討論：
+
+- **硬體與 Home Assistant 面板設計**：
+  - [Seeed-Projects/OSHW-reTerminal-Sticky](https://github.com/Seeed-Projects/OSHW-reTerminal-Sticky)
+  - [Seeed-Projects/esphome-reterminal-e1003-workspace](https://github.com/Seeed-Projects/esphome-reterminal-e1003-workspace)
+  - [allenbina/reTerminal_E1001_homeassistant](https://github.com/allenbina/reTerminal_E1001_homeassistant)
+- **電子紙驅動與極致省電**：
+  - [usetrmnl/trmnl-firmware](https://github.com/usetrmnl/trmnl-firmware)
+  - [ZinggJM/GxEPD2](https://github.com/ZinggJM/GxEPD2)
+  - [CtrlAltcouk/inkpanel](https://github.com/CtrlAltcouk/inkpanel)
+- **排程與萬年曆設計**：
+  - [fatihak/InkyPi](https://github.com/fatihak/InkyPi)
+  - [xiaolu1990/ESP_Calendar](https://github.com/xiaolu1990/ESP_Calendar)
+  - [85916131/InkCalendar](https://github.com/85916131/InkCalendar)
+- **ESP32-S3 語音互動與 VAD**：
+  - [78/xiaozhi-esp32](https://github.com/78/xiaozhi-esp32)
+  - [esphome/home-assistant-voice-pe](https://github.com/esphome/home-assistant-voice-pe)
+  - [microsoft/opus-vad](https://github.com/microsoft/opus-vad)
+
+## 授權條款（License）
+
+本專案採用 **GNU Affero General Public License v3.0 (AGPL-3.0)** 授權條款，詳見 [LICENSE](./LICENSE)。
