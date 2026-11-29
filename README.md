@@ -214,3 +214,9 @@ ${STICKY_VENV_PYTHON} scripts/set_sleep_image.py --clear --usb /dev/ttyACM0
 ## 授權條款（License）
 
 本專案採用 **GNU Affero General Public License v3.0 (AGPL-3.0)** 授權條款，詳見 [LICENSE](./LICENSE)。
+
+## 支持專案（Support）
+
+如果這個專案對你有幫助，歡迎請我喝杯咖啡，支持持續開發與維護：
+
+[![Buy Me A Coffee](https://img.shields.io/badge/Buy%20Me%20A%20Coffee-taurus.lhw-FFDD00?style=for-the-badge&logo=buy-me-a-coffee&logoColor=black)](https://buymeacoffee.com/taurus.lhw)
