@@ -161,8 +161,7 @@ class SystemMenu {
 
     const MenuGeom g = calcGeom(canvas, cfg);
 
-    // Mode A (Pure 1-bit + ordered dither): zero-flash FAST_REFRESH safe
-    canvas.drawBackdropScrim1Bit();
+    // Floating card with clean outer halo (no full-screen scrim so displayWindow updates ONLY card rect)
     canvas.fillRoundRectColor(g.cardX - 6, g.cardY - 6, g.cardW + 12, g.cardH + 12,
                               16, sticky_ui_theme::G0);
     canvas.fillRoundRectDither1Bit(g.cardX + 4, g.cardY + 4, g.cardW, g.cardH, 12, 25);

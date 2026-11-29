@@ -44,6 +44,7 @@ STUDIO_HTML = r"""<!doctype html>
     <button class="tab" onclick="showTab('art',this)">自訂休眠圖片</button>
     <button class="tab" onclick="showTab('memos',this)">AI 語音備忘錄</button>
     <button class="tab" onclick="showTab('stocks',this)">台美股清單</button>
+    <button class="tab" onclick="showTab('metrics',this);loadMetrics()">系統監控與電量</button>
   </div>
 </header>
 
@@ -84,6 +85,12 @@ STUDIO_HTML = r"""<!doctype html>
       <select id="day_include_clock">
         <option value="false">僅輪動股票 1~3 頁（預設）</option>
         <option value="true">股票 1~3 頁 ＋ 時鐘頁一起輪動</option>
+      </select>
+    </div>
+    <div class="row"><label>純家電控制面板鎖定 (ota_1)</label>
+      <select id="home_panel_lock">
+        <option value="false">關閉（閒置自動退回時鐘看板）</option>
+        <option value="true">開啟（常駐 / 休眠皆保持家電面板）</option>
       </select>
     </div>
     <div class="row"><label>螢幕方向（三系統共用）</label>
@@ -183,6 +190,13 @@ STUDIO_HTML = r"""<!doctype html>
       <button class="sec" onclick="testStock()">即時試抓驗證</button>
     </div>
   </div>
+
+  <div class="card pane hidden" id="pane-metrics">
+    <h2>系統監控、電量曲線與語音耗時 (Telemetry)</h2>
+    <div class="bar"><button class="sec" onclick="loadMetrics()">立即更新統計</button></div>
+    <div id="metricsSummary" class="memo" style="margin-top:12px">尚無監控紀錄（待下次 BLE 推播或語音互動寫入）。</div>
+    <div id="metricsTable"></div>
+  </div>
 </div>
 
 <script>
@@ -215,6 +229,7 @@ async function loadState(){
     el('clock_view').value = String(c.clock_view ?? 0);
     el('power_profile').value = c.power_profile || 'balanced';
     el('day_include_clock').value = String(!!c.day_include_clock);
+    el('home_panel_lock').value = String(!!c.home_panel_lock);
     el('rot_mode').value = String(c.rot_mode ?? (c.flip_180 ? 4 : 0));
     el('buzzer_enabled').value = String(c.buzzer_enabled !== false);
     el('vad_auto_stop').value = String(!!c.vad_auto_stop);
@@ -253,6 +268,7 @@ function savePrefs(){
     clock_view: Number(el('clock_view').value),
     power_profile: el('power_profile').value,
     day_include_clock: el('day_include_clock').value === 'true',
+    home_panel_lock: el('home_panel_lock').value === 'true',
     flip_180: Number(el('rot_mode').value) === 4,
     rot_mode: Number(el('rot_mode').value),
     buzzer_enabled: el('buzzer_enabled').value === 'true',
@@ -335,6 +351,28 @@ async function testStock(){
 }
 function esc(s){ return String(s).replace(/[&<>"]/g, c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c])); }
 function escA(s){ return esc(s).replace(/'/g, '&#39;'); }
+async function loadMetrics(){
+  try{
+    const m = await api('/api/studio/metrics', {headers: hdrs(false)});
+    const o = m.latest_ota0 || {};
+    const v = m.voice || {};
+    const batTxt = (o.bat !== undefined) ? `${o.bat}% (${o.mv||0}mV, ${o.ma||0}mA, ${o.mah||0}mAh${o.usb?' · USB':o.chg?' · 充電':''})` : '尚無 BLE 遙測';
+    const epdTxt = (o.ew !== undefined) ? `局刷=${o.ew||0} / 全刷=${o.ef||0} / 跳過=${o.es||0} (局刷比=${m.epd_win_ratio_pct ?? '--'}%, 累計=${o.em||0}ms)` : '--';
+    const wakeTxt = (o.wt !== undefined) ? `計時=${o.wt||0} / 按鍵=${o.wb||0} / IMU=${o.wi||0} (Awake=${((o.aw||0)/1000).toFixed(1)}s)` : '--';
+    const drainTxt = (m.drain_pct_hr !== null && m.drain_pct_hr !== undefined) ? `${m.drain_pct_hr}% / hr` : '--';
+    el('metricsSummary').innerHTML = `<div><b>電量感測 (BQ27220)：</b>${esc(batTxt)} · <b>實測耗電率：</b>${esc(drainTxt)}</div>`
+      + `<div><b>電子紙效能：</b>${esc(epdTxt)}</div>`
+      + `<div><b>喚醒與活躍時間：</b>${esc(wakeTxt)}</div>`
+      + `<div><b>語音管線延遲 (${v.count||0}次)：</b>平均 Gemini=${v.avg_gemini_ms||0}ms | HA=${v.avg_ha_ms||0}ms | 總計=${v.avg_total_ms||0}ms</div>`;
+    const rows = (m.recent || []).slice().reverse().map(r => {
+      const t = new Date((r.ts||0)*1000).toLocaleTimeString('zh-TW', {hour12:false});
+      const det = (r.src==='ota0') ? `bat=${r.bat}% mv=${r.mv} ma=${r.ma} mah=${r.mah} ew=${r.ew} ef=${r.ef}`
+                                    : `${r.intent||r.ep||''} gem=${r.gemini_ms||0}ms ha=${r.ha_ms||0}ms tot=${r.total_ms||0}ms`;
+      return `<tr><td>${esc(t)}</td><td>${esc(r.src||'')}</td><td>${esc(det)}</td></tr>`;
+    }).join('');
+    el('metricsTable').innerHTML = rows ? `<table><tr><th>時間</th><th>來源</th><th>明細</th></tr>${rows}</table>` : '';
+  }catch(e){ note('讀取監控失敗: ' + e.message, true); }
+}
 loadState();
 </script>
 </body>

@@ -58,6 +58,10 @@ class Canvas {
       free(lsb_);
       lsb_ = nullptr;
     }
+    if (prevFb_) {
+      free(prevFb_);
+      prevFb_ = nullptr;
+    }
   }
 
   void setRotation(uint8_t rotIdx) { rot_ = static_cast<uint8_t>(rotIdx & 3u); }
@@ -284,6 +288,32 @@ class Canvas {
     drawLineColor(x0, y0, x1, y1, black ? sticky_ui_theme::G3 : sticky_ui_theme::G0);
   }
 
+  void drawThickLineColor(int x0, int y0, int x1, int y1, int thickness, uint8_t gray4) const {
+    if (thickness <= 1) {
+      drawLineColor(x0, y0, x1, y1, gray4);
+      return;
+    }
+    const int r = thickness / 2;
+    int dx = std::abs(x1 - x0);
+    int sx = (x0 < x1) ? 1 : -1;
+    int dy = -std::abs(y1 - y0);
+    int sy = (y0 < y1) ? 1 : -1;
+    int err = dx + dy;
+    while (true) {
+      fillCircleColor(x0, y0, r, gray4);
+      if (x0 == x1 && y0 == y1) break;
+      const int e2 = 2 * err;
+      if (e2 >= dy) {
+        err += dy;
+        x0 += sx;
+      }
+      if (e2 <= dx) {
+        err += dx;
+        y0 += sy;
+      }
+    }
+  }
+
   void drawCircleColor(int cx, int cy, int r, uint8_t gray4) const {
     if (r <= 0) return;
     int x = r;
@@ -480,6 +510,15 @@ class Canvas {
     }
   }
 
+  void drawIcon24(const sticky_ui_theme::BitmapIcon24& ico, int x, int y, uint8_t gray4 = sticky_ui_theme::G3) const {
+    for (int r = 0; r < 24; ++r) {
+      const uint32_t row = ico.rows[r];
+      for (int c = 0; c < 24; ++c) {
+        if ((row & (0x800000UL >> c)) != 0u) setPixelColor(x + c, y + r, gray4);
+      }
+    }
+  }
+
   void drawSparkline4G(int x, int y, int w, int h, const int16_t* vals, int count) const {
     if (!vals || count < 2 || w < 16 || h < 12) return;
     int16_t mn = vals[0], mx = vals[0];
@@ -515,12 +554,178 @@ class Canvas {
     fillCircleColor(cx + 12, cy, 3, c);
   }
 
+  // Minimalist 3-bar hamburger menu icon (≡, 24x16px, 3px bold bars)
+  void drawHamburgerMenuIcon(int cx = 442, int cy = 24, bool black = true) const {
+    const uint8_t c = black ? sticky_ui_theme::G3 : sticky_ui_theme::G0;
+    fillRoundRectColor(cx - 12, cy - 8, 24, 3, 1, c);
+    fillRoundRectColor(cx - 12, cy - 2, 24, 3, 1, c);
+    fillRoundRectColor(cx - 12, cy + 4, 24, 3, 1, c);
+  }
+
   // Unified page dots indicator (>=16px spacing before menu icon)
   void drawPageDots(int rightEdgeX, int cy, int activeIdx, int totalCount = 3) const {
     for (int i = 0; i < totalCount; ++i) {
       const int dx = rightEdgeX - (totalCount - 1 - i) * 14;
       if (i == activeIdx) fillCircleColor(dx, cy, 4, sticky_ui_theme::G3);
       else fillCircleColor(dx, cy, 3, sticky_ui_theme::G1);
+    }
+  }
+
+  // Bottom centered capsule + dot page indicator (▬ • • •)
+  void drawPageCapsule(int centerX, int cy, int activeIdx, int totalCount = 4) const {
+    if (totalCount <= 0) return;
+    constexpr int kActiveW = 22;
+    constexpr int kDotW = 6;
+    constexpr int kGap = 10;
+    const int totalW = (totalCount - 1) * kDotW + kActiveW + (totalCount - 1) * kGap;
+    int x = centerX - totalW / 2;
+    for (int i = 0; i < totalCount; ++i) {
+      const int w = (i == activeIdx) ? kActiveW : kDotW;
+      const uint8_t c = (i == activeIdx) ? sticky_ui_theme::G3 : sticky_ui_theme::G2;
+      fillRoundRectColor(x, cy - 3, w, 6, 3, c);
+      x += w + kGap;
+    }
+  }
+
+  // Exact ink bounding box measurement relative to drawText baseline box origin (x=0, y=0)
+  void measureInkBounds(const StickyFont& font, const char* text,
+                        int& minX, int& maxX, int& minY, int& maxY) const {
+    minX = 0;
+    maxX = 0;
+    minY = 0;
+    maxY = font.lineHeight;
+    if (!text || !text[0]) return;
+    bool first = true;
+    int cx = 0;
+    const char* p = text;
+    while (*p) {
+      const uint32_t cp = nextUtf8(p);
+      if (cp == '\n') break;
+      const StickyGlyph* g = findGlyph(font, cp);
+      if (!g) g = findGlyph(font, '?');
+      if (g && g->w > 0 && g->h > 0) {
+        const int gx0 = cx + g->xOffset;
+        const int gy0 = g->yOffset;
+        const int gx1 = gx0 + g->w;
+        const int gy1 = gy0 + g->h;
+        if (first) {
+          minX = gx0;
+          maxX = gx1;
+          minY = gy0;
+          maxY = gy1;
+          first = false;
+        } else {
+          if (gx0 < minX) minX = gx0;
+          if (gx1 > maxX) maxX = gx1;
+          if (gy0 < minY) minY = gy0;
+          if (gy1 > maxY) maxY = gy1;
+        }
+      }
+      cx += g ? g->xAdvance : (font.pxSize / 2);
+    }
+  }
+
+  // Draw text with actual glyph ink visually centered inside box (bx, by, bw, bh)
+  void drawTextCenteredInBox(const StickyFont& font, int bx, int by, int bw, int bh,
+                             const char* text, uint8_t gray4, bool bold = false) const {
+    if (!text || !text[0]) return;
+    int ix0 = 0, ix1 = 0, iy0 = 0, iy1 = 0;
+    measureInkBounds(font, text, ix0, ix1, iy0, iy1);
+    const int iw = ix1 - ix0 + (bold ? 1 : 0);
+    const int ih = iy1 - iy0;
+    const int drawX = bx + (bw - iw) / 2 - ix0;
+    const int drawY = by + (bh - ih) / 2 - iy0;
+    drawTextColor(font, drawX, drawY, text, gray4, bold);
+  }
+
+  // Scalable bold vector weather icon (sun, moon+stars, partly_day, partly_night, cloud, rain, storm)
+  // kind: 0=sun/clear, 1=partlycloudy, 2=cloud/fog, 3=rain, 4=storm/snow
+  void drawWeatherVectorIcon(int cx, int cy, int size, int kind, bool isNight) const {
+    const int s = std::max(28, size);
+    const int r = s / 2;
+    const int stroke = (s >= 42) ? 3 : 2;
+    auto drawCrescentMoon = [&](int mx, int my, int mr) {
+      fillCircleColor(mx, my, mr, sticky_ui_theme::G3);
+      fillCircleColor(mx + std::max(4, mr / 2), my - std::max(2, mr / 4),
+                      std::max(3, (mr * 78) / 100), sticky_ui_theme::G0);
+      // Little 4-point star accent
+      const int sx = mx + mr / 2 + 2;
+      const int sy = my - mr / 2 - 2;
+      drawLineColor(sx - 3, sy, sx + 3, sy, sticky_ui_theme::G3);
+      drawLineColor(sx, sy - 3, sx, sy + 3, sticky_ui_theme::G3);
+    };
+    auto drawSunOrb = [&](int sx, int sy, int sr, int rayOut) {
+      fillCircleColor(sx, sy, sr, sticky_ui_theme::G3);
+      fillCircleColor(sx, sy, std::max(2, sr - stroke), sticky_ui_theme::G0);
+      for (int i = 0; i < 8; ++i) {
+        const float a = static_cast<float>(i) * 0.785398f;
+        const int rx0 = sx + static_cast<int>(std::lround(cosf(a) * static_cast<float>(sr + 3)));
+        const int ry0 = sy + static_cast<int>(std::lround(sinf(a) * static_cast<float>(sr + 3)));
+        const int rx1 = sx + static_cast<int>(std::lround(cosf(a) * static_cast<float>(rayOut)));
+        const int ry1 = sy + static_cast<int>(std::lround(sinf(a) * static_cast<float>(rayOut)));
+        drawThickLineColor(rx0, ry0, rx1, ry1, (s >= 42) ? 2 : 2, sticky_ui_theme::G3);
+      }
+    };
+    auto drawCloudShape = [&](int ccx, int ccy, int cw, bool fillWhite) {
+      // Bold 3-lobe cloud outline using black silhouette then white carve
+      const int rL = std::max(5, (cw * 24) / 100);
+      const int rM = std::max(7, (cw * 32) / 100);
+      const int rR = std::max(5, (cw * 23) / 100);
+      const int baseY = ccy + (rM * 3) / 4;
+      const int lx = ccx - cw / 4;
+      const int mx = ccx - cw / 14;
+      const int rx = ccx + cw / 4;
+      const int ly = baseY - rL;
+      const int my = baseY - rM - 2;
+      const int ry = baseY - rR + 1;
+      fillCircleColor(lx, ly, rL, sticky_ui_theme::G3);
+      fillCircleColor(mx, my, rM, sticky_ui_theme::G3);
+      fillCircleColor(rx, ry, rR, sticky_ui_theme::G3);
+      fillRectColor(lx, baseY - rL, rx - lx + 1, rL + 1, sticky_ui_theme::G3);
+      if (fillWhite) {
+        const int inL = std::max(2, rL - stroke);
+        const int inM = std::max(3, rM - stroke);
+        const int inR = std::max(2, rR - stroke);
+        fillCircleColor(lx, ly, inL, sticky_ui_theme::G0);
+        fillCircleColor(mx, my, inM, sticky_ui_theme::G0);
+        fillCircleColor(rx, ry, inR, sticky_ui_theme::G0);
+        fillRectColor(lx, baseY - inL, rx - lx + 1, inL + 1 - stroke + 1, sticky_ui_theme::G0);
+      }
+    };
+
+    if (kind == 0) {
+      if (isNight) {
+        drawCrescentMoon(cx - 2, cy + 1, (r * 58) / 100);
+        const int sx2 = cx + r / 2 + 2;
+        const int sy2 = cy + r / 4;
+        fillCircleColor(sx2, sy2, 2, sticky_ui_theme::G3);
+      } else {
+        drawSunOrb(cx, cy, (r * 42) / 100, (r * 86) / 100);
+      }
+    } else if (kind == 1) {
+      if (isNight) {
+        drawCrescentMoon(cx - r / 3, cy - r / 3, (r * 42) / 100);
+      } else {
+        drawSunOrb(cx - r / 4, cy - r / 4, (r * 28) / 100, (r * 58) / 100);
+      }
+      drawCloudShape(cx + r / 8, cy + r / 5, (s * 76) / 100, true);
+    } else if (kind == 2) {
+      drawCloudShape(cx, cy + 1, (s * 86) / 100, true);
+    } else if (kind == 3) {
+      drawCloudShape(cx, cy - r / 4, (s * 82) / 100, true);
+      const int ry0 = cy + r / 4 + 2;
+      const int ry1 = cy + r - 3;
+      const int dxOff = std::max(7, s / 4);
+      for (int k = -1; k <= 1; ++k) {
+        const int rx0 = cx + k * dxOff;
+        drawThickLineColor(rx0, ry0, rx0 - 4, ry1, 2, sticky_ui_theme::G3);
+      }
+    } else {
+      drawCloudShape(cx, cy - r / 4, (s * 82) / 100, true);
+      const int by = cy + r / 5;
+      drawThickLineColor(cx + 2, by, cx - 4, by + r / 3, 2, sticky_ui_theme::G3);
+      drawThickLineColor(cx - 4, by + r / 3, cx + 3, by + r / 3, 2, sticky_ui_theme::G3);
+      drawThickLineColor(cx + 3, by + r / 3, cx - 3, cy + r - 2, 2, sticky_ui_theme::G3);
     }
   }
 
@@ -665,10 +870,28 @@ class Canvas {
   }
 
   // Dual-tier presentation: Tier 4G Full (zero ghosting, true 4-gray) vs Tier 1-Bit Fast
+  void seedPrevFrame(const uint8_t* buf, size_t size = kFrameBytes) {
+    if (!buf || size != kFrameBytes) return;
+    if (!prevFb_) {
+      prevFb_ = static_cast<uint8_t*>(heap_caps_malloc(kFrameBytes, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
+      if (!prevFb_) prevFb_ = static_cast<uint8_t*>(malloc(kFrameBytes));
+    }
+    if (prevFb_) {
+      memcpy(prevFb_, buf, kFrameBytes);
+      prevValid_ = true;
+    }
+  }
+
+  void invalidatePrevFrame() { prevValid_ = false; }
+
   void present4G() {
+    const unsigned long t0 = millis();
     uint8_t* msb = disp_.getFrameBuffer();
     if (!grayEnabled_ || !lsb_ || !msb) {
       disp_.displayBuffer(freeink::FreeInkDisplay::FULL_REFRESH);
+      seedPrevFrame(msb, kFrameBytes);
+      epdMs_ += static_cast<uint32_t>(millis() - t0);
+      ++epdFullCnt_;
       return;
     }
     disp_.displayGrayscaleBase(freeink::GrayscaleMode::Absolute,
@@ -677,32 +900,137 @@ class Canvas {
     disp_.copyGrayscaleMsbBuffers(msb);
     disp_.displayGrayBuffer(false, nullptr, true);
     disp_.seedRetainedFrame(msb, kFrameBytes);
+    seedPrevFrame(msb, kFrameBytes);
     partialCount_ = 0;
+    epdMs_ += static_cast<uint32_t>(millis() - t0);
+    ++epdFullCnt_;
   }
 
   void presentFast() {
+    const unsigned long t0 = millis();
     disp_.displayBuffer(freeink::FreeInkDisplay::FAST_REFRESH);
+    seedPrevFrame(disp_.getFrameBuffer(), kFrameBytes);
+    ++partialCount_;
+    ++epdFullCnt_;
+    lastPartialMs_ = millis();
+    epdMs_ += static_cast<uint32_t>(lastPartialMs_ - t0);
+  }
+
+  void presentWindowLogical(int lx, int ly, int lw, int lh) {
+    if (lw <= 0 || lh <= 0) return;
+    const int x0 = std::max(0, std::min(width() - 1, lx));
+    const int y0 = std::max(0, std::min(height() - 1, ly));
+    const int x1 = std::max(x0, std::min(width() - 1, lx + lw - 1));
+    const int y1 = std::max(y0, std::min(height() - 1, ly + lh - 1));
+    auto mapPt = [&](int x, int y, int& px, int& py) {
+      switch (rot_) {
+        case 1: px = (kPanelW - 1) - x; py = (kPanelH - 1) - y; break;
+        case 2: px = (kPanelW - 1) - y; py = x; break;
+        case 3: px = x; py = y; break;
+        case 0:
+        default: px = y; py = (kPanelH - 1) - x; break;
+      }
+    };
+    int ax = 0, ay = 0, bx = 0, by = 0;
+    mapPt(x0, y0, ax, ay);
+    mapPt(x1, y1, bx, by);
+    const uint16_t pxMin = static_cast<uint16_t>(std::min(ax, bx) & ~7);
+    const uint16_t pxMax = static_cast<uint16_t>((std::max(ax, bx) + 8) & ~7);
+    const uint16_t pyMin = static_cast<uint16_t>(std::min(ay, by));
+    const uint16_t pyMax = static_cast<uint16_t>(std::max(ay, by) + 1);
+    const uint16_t pw = std::min<uint16_t>(kPanelW - pxMin, pxMax - pxMin);
+    const uint16_t ph = std::min<uint16_t>(kPanelH - pyMin, pyMax - pyMin);
+    if (pw > 0 && ph > 0) {
+      const unsigned long t0 = millis();
+      disp_.displayWindow(pxMin, pyMin, pw, ph, false);
+      seedPrevFrame(disp_.getFrameBuffer(), kFrameBytes);
+      ++partialCount_;
+      ++epdWindowCnt_;
+      lastPartialMs_ = millis();
+      epdMs_ += static_cast<uint32_t>(lastPartialMs_ - t0);
+    }
+  }
+
+  // Diffs the active 1-bit framebuffer against prevFb_ and refreshes ONLY the
+  // dirty byte-aligned SSD1677 window when partial content changed.
+  bool presentFastSmart(bool allowSkipUnchanged = true) {
+    const uint8_t* fb = disp_.getFrameBuffer();
+    if (!fb || !prevValid_ || !prevFb_) {
+      presentFast();
+      return true;
+    }
+    int minY = kPanelH;
+    int maxY = -1;
+    int minBx = kPanelStride;
+    int maxBx = -1;
+    for (int py = 0; py < kPanelH; ++py) {
+      const uint8_t* a = fb + py * kPanelStride;
+      const uint8_t* b = prevFb_ + py * kPanelStride;
+      if (memcmp(a, b, kPanelStride) == 0) continue;
+      if (py < minY) minY = py;
+      if (py > maxY) maxY = py;
+      for (int bx = 0; bx < kPanelStride; ++bx) {
+        if (a[bx] != b[bx]) {
+          if (bx < minBx) minBx = bx;
+          if (bx > maxBx) maxBx = bx;
+        }
+      }
+    }
+    if (maxY < minY) {
+      ++epdSkipCnt_;
+      if (allowSkipUnchanged) return false;
+      return false;
+    }
+    const uint16_t px = static_cast<uint16_t>(minBx * 8);
+    const uint16_t py = static_cast<uint16_t>(minY);
+    const uint16_t pw = static_cast<uint16_t>((maxBx - minBx + 1) * 8);
+    const uint16_t ph = static_cast<uint16_t>(maxY - minY + 1);
+    const unsigned long t0 = millis();
+    if (pw >= kPanelW - 16 && ph >= kPanelH - 24) {
+      disp_.displayBuffer(freeink::FreeInkDisplay::FAST_REFRESH);
+      ++epdFullCnt_;
+    } else {
+      disp_.displayWindow(px, py, pw, ph, false);
+      ++epdWindowCnt_;
+    }
+    memcpy(prevFb_, fb, kFrameBytes);
     ++partialCount_;
     lastPartialMs_ = millis();
+    epdMs_ += static_cast<uint32_t>(lastPartialMs_ - t0);
+    return true;
   }
 
   void presentFullBW() {
+    const unsigned long t0 = millis();
     disp_.displayBuffer(freeink::FreeInkDisplay::FULL_REFRESH);
+    seedPrevFrame(disp_.getFrameBuffer(), kFrameBytes);
     partialCount_ = 0;
+    ++epdFullCnt_;
     lastPartialMs_ = millis();
+    epdMs_ += static_cast<uint32_t>(lastPartialMs_ - t0);
   }
 
   int partialCount() const { return partialCount_; }
   void resetPartialCount() { partialCount_ = 0; }
   unsigned long lastPartialMs() const { return lastPartialMs_; }
+  uint32_t consumeEpdMs() { uint32_t v = epdMs_; epdMs_ = 0; return v; }
+  uint16_t consumeEpdWindowCnt() { uint16_t v = epdWindowCnt_; epdWindowCnt_ = 0; return v; }
+  uint16_t consumeEpdFullCnt() { uint16_t v = epdFullCnt_; epdFullCnt_ = 0; return v; }
+  uint16_t consumeEpdSkipCnt() { uint16_t v = epdSkipCnt_; epdSkipCnt_ = 0; return v; }
 
  private:
   freeink::FreeInkDisplay& disp_;
   uint8_t rot_ = 0;
   uint8_t* lsb_ = nullptr;
+  uint8_t* prevFb_ = nullptr;
+  bool prevValid_ = false;
   bool grayEnabled_ = false;
   int partialCount_ = 0;
   unsigned long lastPartialMs_ = 0;
+  uint32_t epdMs_ = 0;
+  uint16_t epdWindowCnt_ = 0;
+  uint16_t epdFullCnt_ = 0;
+  uint16_t epdSkipCnt_ = 0;
 
   void drawGlyphColor(const StickyFont& font, const StickyGlyph& g, int x, int y,
                       uint8_t gray4, bool bold) const {

@@ -475,4 +475,31 @@ inline std::string clipLabel(Disp& it, const std::string& txt, FontT* fnt, int m
   });
 }
 
+template <typename Disp>
+inline void drawHamburgerMenuIcon(Disp& it, int cx, int cy, esphome::Color c) {
+  fillRRect(it, cx - 12, cy - 8, 24, 3, 1, c);
+  fillRRect(it, cx - 12, cy - 2, 24, 3, 1, c);
+  fillRRect(it, cx - 12, cy + 4, 24, 3, 1, c);
+}
+
+template <typename Disp>
+inline void drawPageCapsule(Disp& it, int centerX, int cy, int activeIdx, int totalCount,
+                            esphome::Color cActive, esphome::Color cDot,
+                            bool drawHalo = false, esphome::Color cBg = esphome::Color(255)) {
+  if (totalCount <= 0) return;
+  constexpr int kActiveW = 22;
+  constexpr int kDotW = 6;
+  constexpr int kGap = 10;
+  const int totalW = (totalCount - 1) * kDotW + kActiveW + (totalCount - 1) * kGap;
+  if (drawHalo) {
+    it.filled_rectangle(centerX - totalW / 2 - 6, cy - 5, totalW + 12, 10, cBg);
+  }
+  int x = centerX - totalW / 2;
+  for (int i = 0; i < totalCount; ++i) {
+    const int w = (i == activeIdx) ? kActiveW : kDotW;
+    fillRRect(it, x, cy - 3, w, 6, 3, (i == activeIdx) ? cActive : cDot);
+    x += w + kGap;
+  }
+}
+
 }  // namespace sticky_ha

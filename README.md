@@ -6,7 +6,7 @@
 [![Flash Layout](https://img.shields.io/badge/Flash-32MB%20DIO%20%40%2080MHz%20(Tri--Boot)-blue)](./config/partitions.csv)
 [![PSRAM](https://img.shields.io/badge/PSRAM-8MB%20Octal%20PSRAM-orange)](./docs/03_%E7%B3%BB%E7%B5%B1%E6%9E%B6%E6%A7%8B%E8%88%87%E8%85%B3%E6%9C%AC%E7%B8%BD%E8%A1%A8.md)
 
-針對 **Seeed Studio reTerminal Sticky**（`ESP32-S3R8`, 512KB SRAM / 8MB Octal PSRAM, 32MB QSPI Flash, 3.97" 800×480 4 灰階電子紙, GT911 電容觸控, LSM6DS3TR-C IMU, CH343P USB-UART0, 750mAh 電池）打造的 **三系統雙模（Tri-Boot `v2.5`）** 客製化韌體與 **Raspberry Pi（Home Assistant / OpenClaw AI / Caddy HTTPS / BLE）** 全端整合方案。
+針對 **Seeed Studio reTerminal Sticky**（`ESP32-S3R8`, 512KB SRAM / 8MB Octal PSRAM, 32MB QSPI Flash, 3.97" 800×480 4 灰階電子紙, GT911 電容觸控, LSM6DS3TR-C IMU, CH343P USB-UART0, 750mAh 電池）打造的 **三系統雙模（Tri-Boot `v2.6`）** 客製化韌體與 **Raspberry Pi（Home Assistant / Gemini / OpenClaw AI / Caddy HTTPS / BLE）** 全端整合方案。
 
 ---
 
@@ -16,11 +16,14 @@
 
 | 分區 (`Offset` / 上限) | 系統角色 | 無線與省電策略 | 顯示模式 | 核心能力與互動方式 |
 | :--- | :--- | :--- | :--- | :--- |
-| **`ota_0`** *(預設)*<br>`0x020000` · `4.00 MB` | **BLE 看板 ＋ CH343P USB 副屏雙模** | 看板走 BLE Peripheral（互動 `50–100ms` 快廣告）＋ 台股開盤失聯 Burst Wi-Fi；接 USB 監聽 `UART0 @ 921600` `"STKY"` 幀頭自動切副屏（含 Windows/Pi 螢幕鏡像） | 看板 1-bit 首幀 `FAST_REFRESH` 快刷；副屏支援 **1-bit ＋ 4 灰階 zlib** | 頁 0 **純設計大時鐘 (`kFont120`) ＋ 機械錶日夜月相 ＋ SHT40 室內溫濕度 ＋ NVS 室外天氣 ／ 備忘錄清單（支援本機確認刪除、`待傳(N)` 與總數分離）**；預設 **自動 IMU 0°/180° 翻轉**；`•••` 選單內建 **本機 13 項快速設定**（免接電腦）與 **Web Studio 網頁管理**（動態調整 HA 家電、Wi-Fi 列表與雲端端點）；底部貼齊高操作按鈕 |
-| **`ota_1`**<br>`0x420000` · `4.81 MB` | **Wi-Fi 即時 AI 語音與家電控制終端** (ESPHome) | 2.4GHz Wi-Fi（`fast_connect`）＋ Noise 加密 API ＋ 可逆式 Captive Portal；**嚴禁掛載 SD 卡**；純電池閒置 `60s/120s` 自動退回 `ota_0`（插電 `GPIO9` 常駐） | `seeed-reterminal-sticky-gray4` ＋ `monochrome_partial_updates: true`（`full_update_every: 30`） | 頁 0 **錄音即時顯示秒數（`● 聆聽中 · 04s`）** ＋「純文字回覆」靜音切換 ＋ 底部貼齊大按鈕；頁 1 **動態讀取 NVS 家電名稱/實體（免重編）＋ 樂觀即時翻色回饋（零 650ms 延遲、燈具 `transition: "0"`）＋ Layer 2 滑桿與情境**；預設 **自動 IMU 0°/180° 翻轉**、合併式防漏按鍵佇列、400kHz 觸控 I²C 與即時觸控短嗶 |
-| **`ota_2`**<br>`0x8F0000` · `7.00 MB` | **CrossMux 繁中電子書 ＋ 60s 語音筆記** | 平時無線全關；傳筆記暫開 Wi-Fi 走私有 Root CA HTTPS；佇列優先落盤 `/notes/queue/`，成功搬移 `/notes/archive/`（保留 50 筆）並同步摘要給 `ota_0`／`sticky_memos.json` | 4 灰階文字抗鋸齒 (CFF `.otf`) ＋ 4 灰階 `.xtch` | 內建 **`en,ZH_TW` 雙語**（完整 `674` 個繁中 UI 詞條）；閱讀 `.epub` / `.txt` / `.xtch`；**短按 `OK` 或雙擊右上** 啟動 **60 秒 PSRAM 非連續 64 KB 分塊（`30 × 64 KB`）零 SPI2 錄音**；`•••` 選單支援一鍵補傳與極速切槽（`fast_switch`） |
+| **`ota_0`** *(預設)*<br>`0x020000` · `4.00 MB` | **BLE 看板 ＋ CH343P USB 副屏雙模** | BLE Peripheral（主動 `RX WRITE_NR` ＋ `TX_CHAR` 回傳 BQ27220／EPD／喚醒遙測）＋ 台股開盤失聯 Burst Wi-Fi；接 USB 監聽 `UART0 @ 921600` `"STKY"` 幀頭自動切副屏 | 時鐘頁 8px 對齊 `displayWindow` 局刷（去遮罩＋延後 Flash 快取寫入）；股票頁 Mode B 真 4 灰階 | **時間為主軸極簡看板**：頂部純圖示電池（`<=20%` 才示警／USB 閃電）＋右上單一 `≡` 選單鍵＋底部置中 `▬ • • •` 膠囊；放大版**天象天氣拱窗**（日月軌道與下層雲雨錯位不重疊、地平線 `↑`/`↓` 時間、零文字註解）；直式 **`156px`**／橫式 **`168px`**（上主 55%／下輔 45%）巨型等寬時鐘＋`MM/DD [週X] 農 M/D`（六日實心黑膠囊）；**北歐線條房屋**區分室內溫濕與屋外高低溫＋條件式降雨；無框 3 時段 **`44px` 大圖預報**（夜間自動切換彎月／月雲） |
+| **`ota_1`**<br>`0x420000` · `4.81 MB` | **Wi-Fi 即時 AI 語音與家電控制終端** (ESPHome) | 2.4GHz Wi-Fi（`fast_connect`）＋ Noise 加密 API ＋ 可逆式 Captive Portal；直連 Pi 單次 `gemini-2.5-flash-lite`（零思考＋精簡代碼 JSON）分流家電／備忘／問答；支援 **純家電面板鎖定（Home Lock）** | `seeed-reterminal-sticky-gray4` **`20MHz` SPI** ＋ 去遮罩 `monochrome_partial_updates: true` ＋ `15ms` 狀態去重 | 頁 0 錄音即時秒數 ＋「純文字回覆」靜音切換 ＋ 底部語音按鈕；頁 1 **每頁 4 格大字開關**（`1/2 ▶` 翻頁）＋ 動態 NVS 家電實體（免重編）＋ 樂觀即時翻色＋ Layer 2 滑桿；統一右上 `≡` ＋底部 `▬ • •` 頁次；新增 `Awake` / `EPD Refresh` / `Home Lock` 診斷感測器 |
+| **`ota_2`**<br>`0x8F0000` · `7.00 MB` | **CrossMux 繁中電子書 ＋ 60s 語音筆記** | 平時無線全關；傳筆記暫開 Wi-Fi 走私有 Root CA HTTPS；佇列優先落盤 `/notes/queue/`，成功搬移 `/notes/archive/`（保留 50 筆）並同步摘要給 `ota_0`／`sticky_memos.json` | 4 灰階文字抗鋸齒 (CFF `.otf`) ＋ 4 灰階 `.xtch` | 內建 **`en,ZH_TW` 雙語**（完整 `674` 個繁中 UI 詞條）；閱讀 `.epub` / `.txt` / `.xtch`；**短按 `OK` 或雙擊右上** 啟動 **60 秒 PSRAM 非連續 64 KB 分塊（`30 × 64 KB`）零 SPI2 錄音**；`≡` 選單支援一鍵補傳與極速切槽（`fast_switch`） |
 
-> **v2.5 萬年日曆深度睡眠與本機零重編設定（`sticky_sleep_calendar.h` / `sticky_preferences.h`）**：手動深睡預設顯示 **Style-2 無外框雜誌風萬年日曆**，國定假日採 **25% 1-bit 淺灰網點圓角膠囊底＋白描邊加粗字**（與黑底反白今日、粗體週末清晰區分），並自動於本地 `00:00:30` 喚醒換日；所有翻轉模式、語系、省電、休眠模式、熱點隱藏/PIN、極速切槽皆可直接在 `ota_0` 裝置上切換，HA 6 格家電／Wi-Fi 清單／伺服器端點亦可經由本機 Web Studio 動態寫入 SD 與共享 NVS，免插線重編。
+> **v2.6 極致響應與電量監控升級**：
+> - **零卡頓互動體驗**：移除全螢幕 `drawBackdropScrim1Bit()` 網點遮罩、延後 `ota_0` 48KB 幀快取寫入至休眠前、`ota_0` 互動窗口維持 `160–240 MHz`，並將 `ota_1` 電子紙 SPI 時脈提升至 `20MHz` 與啟用 `Home Control` 狀態指紋去重。
+> - **零額外耗電全鏈路遙測**：`ota_0` 透過 `BQ27220`（`mV`/`mA`/`mAh`）與 `RTC_DATA_ATTR` 累計喚醒／清醒／局刷計數，於既有 BLE 推播順便回傳至 `pi_services/data/sticky_metrics.jsonl`；`/studio` 新增「**系統監控與電量**」分頁與 `/api/studio/metrics`，同步統計耗電率 `%/hr` 與 Gemini／HA 語音管線毫秒延遲。
+> - **萬年日曆深睡與無電腦偏好設定**：手動深睡預設 **Style-2 無外框雜誌風萬年日曆**，並可在 `ota_0` 本機設定、`AP Web Studio` 或 Pi `/studio` 同步管理偏好與自訂 480×800 休眠圖片。
 
 ### 硬體安全與跨系統統一手勢
 - **兩段式 `GPIO4 (OK/AI)` 長按與放鍵防彈跳**：
@@ -71,7 +74,7 @@ reTerminal_Sticky/
 │   ├── prepare_sd_card.py             # MicroSD 目錄建立、繁中字型萃取、自動去重與 EPUB/XTCH 轉檔
 │   ├── set_sleep_image.py             # 圖片轉 480x800 抖動休眠圖並寫入 Flash/SD（支援 --usb / --sd-root / --clear）
 │   ├── gen_sticky_calendar_font.py    # 產生 Style-2 萬年日曆休眠畫面專用點陣字庫 (sticky_calendar_font.h)
-│   ├── gen_sticky_fonts.py            # 產生 ota_0 20/26/88/120px 點陣字庫 (含設計大時鐘)
+│   ├── gen_sticky_fonts.py            # 產生 ota_0 20/26/28/30/36/42/88/120/142/156/168px 點陣字庫
 │   └── gen_sticky_note_font.py        # 產生 ota_2 錄音橫幅 20px 輕量字庫
 └── systemd/
     ├── caddy_sticky.snippet           # Caddy HTTPS/WSS 反向代理範本

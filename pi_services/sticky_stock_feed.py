@@ -9,6 +9,7 @@ import json
 import os
 import re
 import tempfile
+import time
 from pathlib import Path
 from typing import Any
 
@@ -208,6 +209,77 @@ SYNC_CACHE_FILE = Path(
     clean_env_val("STICKY_SYNC_CACHE_FILE", str(Path(tempfile.gettempdir()) / "sticky_ble_sync_cache.json"))
 )
 CONTROL_FILE = Path(clean_env_val("STICKY_CONTROL_FILE", str(_PI_DIR / "sticky_control_state.json")))
+METRICS_FILE = Path(clean_env_val("STICKY_METRICS_FILE", str(_PI_DIR / "data/sticky_metrics.jsonl")))
+
+
+def append_metric_event(src: str, data: dict[str, Any]) -> None:
+    """Append compact single-line telemetry record to rolling JSONL log (<=500 lines)."""
+    try:
+        METRICS_FILE.parent.mkdir(parents=True, exist_ok=True)
+        rec = {"ts": int(time.time()), "src": src, **data}
+        line = json.dumps(rec, ensure_ascii=False, separators=(",", ":"))
+        with METRICS_FILE.open("a", encoding="utf-8") as fh:
+            fh.write(line + "\n")
+        lines = METRICS_FILE.read_text(encoding="utf-8").splitlines()
+        if len(lines) > 500:
+            _atomic_write_text(METRICS_FILE, "\n".join(lines[-300:]) + "\n")
+    except Exception:
+        pass
+
+
+def summarize_metrics(limit: int = 120) -> dict[str, Any]:
+    """Compute compact power drain, EPD duty cycle, and voice pipeline latency stats."""
+    rows: list[dict[str, Any]] = []
+    if METRICS_FILE.is_file():
+        try:
+            for ln in METRICS_FILE.read_text(encoding="utf-8").splitlines()[-limit:]:
+                ln = ln.strip()
+                if not ln:
+                    continue
+                obj = json.loads(ln)
+                if isinstance(obj, dict):
+                    rows.append(obj)
+        except Exception:
+            pass
+
+    ota0_rows = [r for r in rows if r.get("src") == "ota0"]
+    voice_rows = [r for r in rows if r.get("src") == "voice"]
+    latest_ota0 = ota0_rows[-1] if ota0_rows else None
+
+    drain_pct_hr: float | None = None
+    unplugged = [r for r in ota0_rows if not r.get("chg") and not r.get("usb") and isinstance(r.get("bat"), (int, float))]
+    if len(unplugged) >= 2:
+        dt_hr = (unplugged[-1].get("ts", 0) - unplugged[0].get("ts", 0)) / 3600.0
+        if dt_hr >= 0.08:
+            drain_pct_hr = round((float(unplugged[0]["bat"]) - float(unplugged[-1]["bat"])) / dt_hr, 2)
+
+    epd_win_ratio: float | None = None
+    if latest_ota0:
+        ew = int(latest_ota0.get("ew", 0) or 0)
+        ef = int(latest_ota0.get("ef", 0) or 0)
+        if ew + ef > 0:
+            epd_win_ratio = round((ew * 100.0) / float(ew + ef), 1)
+
+    v_cnt = len(voice_rows)
+    avg_gem = round(sum(float(r.get("gemini_ms", 0)) for r in voice_rows) / v_cnt) if v_cnt else 0
+    avg_ha = round(sum(float(r.get("ha_ms", 0)) for r in voice_rows) / v_cnt) if v_cnt else 0
+    avg_tot = round(sum(float(r.get("total_ms", 0)) for r in voice_rows) / v_cnt) if v_cnt else 0
+
+    return {
+        "ok": True,
+        "count": len(rows),
+        "latest_ota0": latest_ota0,
+        "drain_pct_hr": drain_pct_hr,
+        "epd_win_ratio_pct": epd_win_ratio,
+        "voice": {
+            "count": v_cnt,
+            "avg_gemini_ms": avg_gem,
+            "avg_ha_ms": avg_ha,
+            "avg_total_ms": avg_tot,
+            "recent": voice_rows[-10:],
+        },
+        "recent": rows[-20:],
+    }
 
 
 def active_locale() -> str:
@@ -592,6 +664,7 @@ def read_control_state() -> dict[str, Any]:
         "sleep_mode": "calendar",
         "clock_view": 0,
         "day_include_clock": False,
+        "home_panel_lock": False,
         "power_profile": USER_POWER_PROFILE,
         "flip_180": False,
         "rot_mode": 0,
@@ -799,21 +872,27 @@ async def _load_year_holidays(year: int) -> dict[str, str]:
 
 
 async def fetch_daily_weather(now: dt.datetime | None = None, force: bool = False) -> dict[str, Any]:
-    """Fetch & cache local daily weather from Open-Meteo (free, no key) for up to 3 hours."""
+    """Fetch & cache local live + 3-slot forecast weather from Open-Meteo (free, no key) for up to 30m."""
     cur = _as_user_tz(now)
     now_ep = int(cur.timestamp())
     if not force and WEATHER_CACHE_FILE.is_file():
         try:
             cached = json.loads(WEATHER_CACHE_FILE.read_text(encoding="utf-8"))
-            if isinstance(cached, dict) and (now_ep - int(cached.get("weather_ts", 0))) < 3 * 3600:
+            if (
+                isinstance(cached, dict)
+                and (now_ep - int(cached.get("weather_ts", 0))) < 1800
+                and "weather_slots" in cached
+            ):
                 return cached
         except Exception:
             pass
 
     url = (
         f"https://api.open-meteo.com/v1/forecast?latitude={USER_LAT:.4f}&longitude={USER_LON:.4f}"
+        "&current=temperature_2m,weather_code"
+        "&hourly=temperature_2m,precipitation_probability,weather_code"
         "&daily=weather_code,temperature_2m_max,temperature_2m_min,precipitation_probability_max"
-        "&timezone=auto&forecast_days=1"
+        "&timezone=auto&forecast_days=2"
     )
     try:
         timeout = aiohttp.ClientTimeout(total=8)
@@ -826,15 +905,62 @@ async def fetch_daily_weather(now: dt.datetime | None = None, force: bool = Fals
                     tmins = daily.get("temperature_2m_min") or []
                     tmaxs = daily.get("temperature_2m_max") or []
                     pops = daily.get("precipitation_probability_max") or [0]
+                    cur_blk = data.get("current") or {}
+                    hourly = data.get("hourly") or {}
+                    h_times = hourly.get("time") or []
+                    h_temps = hourly.get("temperature_2m") or []
+                    h_pops = hourly.get("precipitation_probability") or []
+                    h_codes = hourly.get("weather_code") or []
+
+                    cur_key = cur.strftime("%Y-%m-%dT%H:00")
+                    idx_now = 0
+                    for idx, t_str in enumerate(h_times):
+                        if str(t_str) >= cur_key:
+                            idx_now = idx
+                            break
+
+                    cur_pop = (
+                        max(0, min(100, int(h_pops[idx_now] or 0)))
+                        if idx_now < len(h_pops)
+                        else max(0, min(100, int(pops[0] or 0)))
+                    )
+                    cur_temp = cur_blk.get("temperature_2m")
+                    if cur_temp is None and idx_now < len(h_temps):
+                        cur_temp = h_temps[idx_now]
+                    cur_code = cur_blk.get("weather_code")
+                    if cur_code is None and idx_now < len(h_codes):
+                        cur_code = h_codes[idx_now]
+
+                    slots: list[dict[str, int]] = []
+                    for step in (3, 6, 9):
+                        si = idx_now + step
+                        if si < min(len(h_times), len(h_temps), len(h_codes)):
+                            t_str = str(h_times[si])
+                            hh = int(t_str[11:13]) if len(t_str) >= 13 and t_str[11:13].isdigit() else ((cur.hour + step) % 24)
+                            spop = max(0, min(100, int((h_pops[si] if si < len(h_pops) else 0) or 0)))
+                            slots.append(
+                                {
+                                    "h": hh,
+                                    "t": int(round(float(h_temps[si]))),
+                                    "pop": spop,
+                                    "code": int(h_codes[si]),
+                                }
+                            )
+
                     if codes and tmins and tmaxs:
+                        d_code = int(codes[0])
                         out = {
                             "weather_ts": now_ep,
-                            "weather_code": int(codes[0]),
+                            "weather_code": d_code,
                             "weather_tmin": round(float(tmins[0]), 1),
                             "weather_tmax": round(float(tmaxs[0]), 1),
                             "weather_pop": max(0, min(100, int(pops[0] or 0))),
+                            "weather_cur_temp": round(float(cur_temp), 1) if cur_temp is not None else round(float(tmaxs[0]), 1),
+                            "weather_cur_code": int(cur_code) if cur_code is not None else d_code,
+                            "weather_cur_pop": cur_pop,
+                            "weather_slots": slots,
                         }
-                        _atomic_write_text(WEATHER_CACHE_FILE, json.dumps(out, ensure_ascii=False))
+                        _atomic_write_text(WEATHER_CACHE_FILE, json.dumps(out, ensure_ascii=False, separators=(",", ":")))
                         return out
     except Exception:
         pass
@@ -1152,6 +1278,7 @@ async def get_sync_snapshot(force: bool = False) -> dict[str, Any]:
             "buzzer_enabled": bool(ctrl.get("buzzer_enabled", True)),
             "vad_auto_stop": bool(ctrl.get("vad_auto_stop", USER_VAD_AUTO_STOP)),
             "day_include_clock": bool(ctrl.get("day_include_clock", False)),
+            "home_panel_lock": bool(ctrl.get("home_panel_lock", False)),
             "rotate_sec": int(ctrl.get("rotate_sec", 20)),
             "prefs_rev": int(ctrl.get("prefs_rev", 0)),
             "sleep_img_rev": int(ctrl.get("sleep_img_rev", 0)),

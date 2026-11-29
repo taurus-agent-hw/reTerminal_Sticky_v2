@@ -3,6 +3,7 @@
 // Unified Tri-Boot NVS preferences in shared namespace "sticky_boot" (ota_0, ota_1, ota_2).
 // Works across all slots even when MicroSD is absent or isolated (e.g. ota_1).
 
+#include <algorithm>
 #include <cstdint>
 #include <nvs.h>
 #include <nvs_flash.h>
@@ -174,6 +175,12 @@ static constexpr const char* kKeyWeatherCode = "w_code";
 static constexpr const char* kKeyWeatherTMin = "w_tmin";
 static constexpr const char* kKeyWeatherTMax = "w_tmax";
 static constexpr const char* kKeyWeatherPop = "w_pop";
+static constexpr const char* kKeyWeatherCur = "w_cur";
+static constexpr const char* kKeyWeatherCurTs = "w_curts";
+static constexpr const char* kKeyWeatherS0 = "w_s0";
+static constexpr const char* kKeyWeatherS1 = "w_s1";
+static constexpr const char* kKeyWeatherS2 = "w_s2";
+static constexpr const char* kKeyHomeLock = "hm_lock";
 static constexpr const char* kKeyNoteUrl = "note_url";
 static constexpr const char* kKeySyncUrl = "sync_url";
 static constexpr const char* kKeyNoteTok = "note_tok";
@@ -510,6 +517,15 @@ inline bool setVadAutoStop(bool enabled) {
   return detail::writeU8(kKeyVadAutoStop, enabled ? 1u : 0u);
 }
 
+inline bool getHomePanelLock() {
+  uint8_t v = 0;
+  return detail::readU8(kKeyHomeLock, v) && (v != 0);
+}
+
+inline bool setHomePanelLock(bool locked) {
+  return detail::writeU8(kKeyHomeLock, locked ? 1u : 0u);
+}
+
 inline void getGeoCoords(float& outLat, float& outLon, float defLat = 25.0330f, float defLon = 121.5654f) {
   int32_t latE4 = 0;
   int32_t lonE4 = 0;
@@ -554,13 +570,41 @@ inline bool setHolidayCache(uint32_t ym, uint32_t mask, uint8_t todayDay = 0, co
   return ok;
 }
 
+struct HourlyWeatherSlot {
+  uint8_t hour = 255;     // 0..23 local hour (255 = unused)
+  uint8_t wmoCode = 255;  // WMO weather code
+  int8_t tempC = 0;       // rounded degC
+  uint8_t pop = 0;        // precipitation probability 0..100
+};
+
 struct WeatherCache {
   uint32_t ts = 0;      // Unix epoch of forecast
   uint8_t wmoCode = 255;
   int16_t tMin10 = 0;   // degC * 10
   int16_t tMax10 = 0;   // degC * 10
   uint8_t pop = 0;      // precipitation probability 0..100
+  bool hasCur = false;
+  int16_t curTemp10 = 0;
+  uint8_t curWmoCode = 255;
+  uint8_t curPop = 0;
+  HourlyWeatherSlot slots[3];
 };
+
+inline uint32_t packWeatherSlot(const HourlyWeatherSlot& s) {
+  return static_cast<uint32_t>(s.hour) |
+         (static_cast<uint32_t>(s.wmoCode) << 8) |
+         (static_cast<uint32_t>(static_cast<uint8_t>(s.tempC)) << 16) |
+         (static_cast<uint32_t>(s.pop) << 24);
+}
+
+inline HourlyWeatherSlot unpackWeatherSlot(uint32_t v) {
+  HourlyWeatherSlot s;
+  s.hour = static_cast<uint8_t>(v & 0xFFu);
+  s.wmoCode = static_cast<uint8_t>((v >> 8) & 0xFFu);
+  s.tempC = static_cast<int8_t>((v >> 16) & 0xFFu);
+  s.pop = static_cast<uint8_t>((v >> 24) & 0xFFu);
+  return s;
+}
 
 inline bool getWeatherCache(WeatherCache& out) {
   out = WeatherCache{};
@@ -572,6 +616,22 @@ inline bool getWeatherCache(WeatherCache& out) {
   out.tMin10 = static_cast<int16_t>(tmin);
   out.tMax10 = static_cast<int16_t>(tmax);
   detail::readU8(kKeyWeatherPop, out.pop);
+  uint32_t curTs = 0, curPacked = 0;
+  if (detail::readU32(kKeyWeatherCurTs, curTs) && curTs > 0 && detail::readU32(kKeyWeatherCur, curPacked)) {
+    const uint16_t tBias = static_cast<uint16_t>(curPacked & 0xFFFFu);
+    out.curTemp10 = static_cast<int16_t>(static_cast<int32_t>(tBias) - 1000);
+    out.curWmoCode = static_cast<uint8_t>((curPacked >> 16) & 0xFFu);
+    out.curPop = static_cast<uint8_t>((curPacked >> 24) & 0xFFu);
+    out.hasCur = (out.curWmoCode != 255u);
+  }
+  const char* skeys[3] = {kKeyWeatherS0, kKeyWeatherS1, kKeyWeatherS2};
+  for (int i = 0; i < 3; ++i) {
+    uint32_t pv = 0;
+    if (detail::readU32(skeys[i], pv)) {
+      HourlyWeatherSlot hs = unpackWeatherSlot(pv);
+      if (hs.hour <= 23u && hs.wmoCode != 255u) out.slots[i] = hs;
+    }
+  }
   return true;
 }
 
@@ -580,6 +640,23 @@ inline bool setWeatherCache(uint32_t ts, uint8_t wmoCode, int16_t tMin10, int16_
   return detail::writeU32(kKeyWeatherTs, ts) && detail::writeU8(kKeyWeatherCode, wmoCode) &&
          detail::writeI32(kKeyWeatherTMin, tMin10) && detail::writeI32(kKeyWeatherTMax, tMax10) &&
          detail::writeU8(kKeyWeatherPop, pop);
+}
+
+inline bool setWeatherForecastCache(uint32_t curTs, int16_t curTemp10, uint8_t curWmoCode, uint8_t curPop,
+                                    const HourlyWeatherSlot slots[3]) {
+  bool ok = true;
+  if (curTs > 0 && curWmoCode != 255u) {
+    const uint16_t tBias = static_cast<uint16_t>(std::max<int>(-1000, std::min<int>(2000, curTemp10)) + 1000);
+    const uint32_t packed = static_cast<uint32_t>(tBias) |
+                            (static_cast<uint32_t>(curWmoCode) << 16) |
+                            (static_cast<uint32_t>(curPop) << 24);
+    ok = detail::writeU32(kKeyWeatherCurTs, curTs) && detail::writeU32(kKeyWeatherCur, packed);
+  }
+  const char* skeys[3] = {kKeyWeatherS0, kKeyWeatherS1, kKeyWeatherS2};
+  for (int i = 0; i < 3; ++i) {
+    ok = detail::writeU32(skeys[i], packWeatherSlot(slots[i])) && ok;
+  }
+  return ok;
 }
 
 }  // namespace sticky_prefs

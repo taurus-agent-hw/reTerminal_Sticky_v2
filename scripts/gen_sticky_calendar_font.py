@@ -10,7 +10,7 @@ from PIL import Image, ImageDraw, ImageFont
 _BASE_DIR = Path(__file__).resolve().parent.parent
 FONT_PATH = os.environ.get(
     "STICKY_FONT_PATH",
-    str(_BASE_DIR / "firmware/ota_1_voice/fonts/NotoSansTC-Regular.otf"),
+    str(_BASE_DIR / "firmware/ota_1_voice/fonts/NotoSansTC-Medium.otf"),
 )
 OUT_H = Path(
     os.environ.get(

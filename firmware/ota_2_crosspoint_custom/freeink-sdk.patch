@@ -49,6 +49,92 @@ index fa986b4..41ac3e6 100644
    // Paint a B/W rectangle over the last absolute gray image, or restore it (fb == nullptr).
    // Returns false without painting when no retained image is available. May repaint the full panel.
    virtual bool displayRetainedGrayscaleOverlay(EpdBus& bus, const uint8_t* fb, uint16_t x, uint16_t y,
+diff --git a/libs/display/FreeInkDisplay/src/driver/Ssd1677Driver.cpp b/libs/display/FreeInkDisplay/src/driver/Ssd1677Driver.cpp
+index 59908a2..d82a0c8 100644
+--- a/libs/display/FreeInkDisplay/src/driver/Ssd1677Driver.cpp
++++ b/libs/display/FreeInkDisplay/src/driver/Ssd1677Driver.cpp
+@@ -426,6 +426,7 @@ uint32_t Ssd1677Driver::spiHz() const {
+ PanelGeometry Ssd1677Driver::geometry() const { return {_w, _h, _wb, _bufferSize}; }
+ 
+ void Ssd1677Driver::begin(EpdBus& bus) {
++  _bus = &bus;
+   _textLut = _cfg.textAaLut;
+   if (!_textLut && (BoardConfig::ACTIVE.board == BoardConfig::Board::XteinkX4Pro || BoardConfig::isX4Classic()))
+     _textLut = kX4ProTextSsd1677;
+@@ -964,11 +965,12 @@ void Ssd1677Driver::displayWindow(EpdBus& bus, const uint8_t* fb, const uint8_t*
+   }
+ 
+   // A windowed diff can't run against grayscale plane contents (RED holds the
+-  // gray MSB plane, not the previous frame). With no revert waveform (stock
+-  // parity), exit grayscale by painting the whole frame with the single-pass
+-  // HALF clean instead; the window content is part of fb, so nothing is lost.
+-  if (_inGrayscaleMode || _needsGrayClear) {
+-    displayImpl(bus, fb, nullptr, _cfg.halfSeqOverride ? RefreshMode::Half : RefreshMode::Full, turnOff, /*async=*/false);
++  // gray MSB plane, not the previous frame) or before an initial baseline has
++  // been established/seeded. Fall back to a full clean pass once.
++  if (_needsInitialFull || _inGrayscaleMode || _needsGrayClear) {
++    displayImpl(bus, fb, nullptr,
++                (_cfg.halfSeqOverride != 0 || _cfg.initialHalfRefresh) ? RefreshMode::Half : RefreshMode::Full,
++                turnOff, /*async=*/false);
+     return;
+   }
+ 
+@@ -994,6 +996,7 @@ void Ssd1677Driver::displayWindow(EpdBus& bus, const uint8_t* fb, const uint8_t*
+       const uint32_t dstOffset = static_cast<uint32_t>(row) * windowWidthBytes;
+       memcpy(&previousWindow[dstOffset], &prev[srcOffset], windowWidthBytes);
+     }
++    setRamArea(bus, x, y, w, h);
+     writeRam(bus, CMD_WRITE_RAM_RED, previousWindow.data(), windowBufferSize);
+   }
+ 
+@@ -1002,6 +1005,7 @@ void Ssd1677Driver::displayWindow(EpdBus& bus, const uint8_t* fb, const uint8_t*
+   if (prev == nullptr) {
+     setRamArea(bus, x, y, w, h);
+     writeRam(bus, CMD_WRITE_RAM_BW, windowBuffer.data(), windowBufferSize);
++    setRamArea(bus, x, y, w, h);
+     writeRam(bus, CMD_WRITE_RAM_RED, windowBuffer.data(), windowBufferSize);
+   }
+   if (_pendingPowerOff) {
+@@ -1010,6 +1014,19 @@ void Ssd1677Driver::displayWindow(EpdBus& bus, const uint8_t* fb, const uint8_t*
+   }
+ }
+ 
++bool Ssd1677Driver::seedRetainedFrame(const uint8_t* buf, uint32_t size) {
++  if (!_bus || !buf || size != _bufferSize) return false;
++  if (_piccoOld) memcpy(_piccoOld, buf, _bufferSize);
++  // Populate BOTH BW and RED controller RAM planes so subsequent displayWindow()
++  // updates only drive changed pixels inside the window rectangle.
++  setRamArea(*_bus, 0, 0, _w, _h);
++  writeRam(*_bus, CMD_WRITE_RAM_BW, buf, _bufferSize);
++  setRamArea(*_bus, 0, 0, _w, _h);
++  writeRam(*_bus, CMD_WRITE_RAM_RED, buf, _bufferSize);
++  _needsInitialFull = false;
++  return true;
++}
++
+ void Ssd1677Driver::seedPreviousFrame(EpdBus& bus, const uint8_t* buf) {
+   if (!buf) return;
+   // Write the frame into RED (the differential "old frame" plane) with no refresh —
+diff --git a/libs/display/FreeInkDisplay/src/driver/Ssd1677Driver.h b/libs/display/FreeInkDisplay/src/driver/Ssd1677Driver.h
+index d57f1e3..b1a9854 100644
+--- a/libs/display/FreeInkDisplay/src/driver/Ssd1677Driver.h
++++ b/libs/display/FreeInkDisplay/src/driver/Ssd1677Driver.h
+@@ -124,6 +124,7 @@ class Ssd1677Driver : public PanelDriver {
+   bool grayscaleWhileInverted() const override;
+   void beginGrayscale(EpdBus& bus, const uint8_t* fb, GrayscaleMode mode, RefreshMode fallback, bool turnOff) override;
+ 
++  bool seedRetainedFrame(const uint8_t* buf, uint32_t size) override;
+   void seedPreviousFrame(EpdBus& bus, const uint8_t* buf) override;
+ 
+   GrayscaleCapabilities grayscaleCapabilities(GrayscaleMode mode = GrayscaleMode::Overlay) const override {
+@@ -175,6 +176,7 @@ class Ssd1677Driver : public PanelDriver {
+   void displayImpl(EpdBus& bus, const uint8_t* fb, const uint8_t* prev, RefreshMode mode, bool turnOff, bool async);
+ 
+   const Ssd1677Config& _cfg;
++  EpdBus* _bus = nullptr;
+ 
+   uint16_t _w;
+   uint16_t _h;
 diff --git a/libs/display/FreeInkDisplay/src/driver/Ssd2677Driver.h b/libs/display/FreeInkDisplay/src/driver/Ssd2677Driver.h
 index c86b342..c466433 100644
 --- a/libs/display/FreeInkDisplay/src/driver/Ssd2677Driver.h

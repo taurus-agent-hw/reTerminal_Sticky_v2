@@ -268,13 +268,21 @@ struct Bundle {
   const char* msg_note_saved;
   const char* msg_note_queued;
   const char* msg_note_failed;
+
+  // Revamp unified labels
+  const char* btn_home_lock_on;
+  const char* btn_home_lock_off;
+  const char* lbl_outdoor_live_fmt;
+  const char* lbl_forecast_hdr;
+  const char* msg_voice_exec_done;
+  const char* msg_voice_home_ok;
 };
 
 inline const Bundle& trBundle(Locale loc = activeLocale()) {
   static const Bundle kZhTw = {
-      "桌面看板",
-      "語音助理",
-      "書櫃",
+      "時鐘看板",
+      "家電面板",
+      "電子書櫃",
       "未知系統",
       "%s · 目前",
       "待機休眠",
@@ -430,11 +438,18 @@ inline const Bundle& trBundle(Locale loc = activeLocale()) {
       "✓ 筆記已歸檔",
       "○ 已存離線佇列，連網自動補傳",
       "✗ 傳送與暫存失敗，請重試",
+
+      "純家電鎖定: 開 (不回時鐘)",
+      "純家電鎖定: 關 (閒置回時鐘)",
+      "室外 %s %.1f° · 降雨 %u%%",
+      "未來 3 時段",
+      "✓ 語音指令已完成",
+      "✓ 已控制家電",
   };
 
   static const Bundle kEnUs = {
-      "Dashboard",
-      "Voice AI",
+      "Clock Board",
+      "Smart Home",
       "Bookshelf",
       "Unknown",
       "%s · Active",
@@ -591,6 +606,13 @@ inline const Bundle& trBundle(Locale loc = activeLocale()) {
       "✓ Note archived",
       "○ Saved to offline queue",
       "✗ Save/upload failed, retry",
+
+      "Panel Lock: ON (Stay Here)",
+      "Panel Lock: OFF (Auto Clock)",
+      "Out %s %.1f° · Rain %u%%",
+      "Next 3 Slots",
+      "✓ Voice Command Done",
+      "✓ Home Device Updated",
   };
 
   return (loc == Locale::EnUs) ? kEnUs : kZhTw;

@@ -12,6 +12,7 @@ pi_services/.env
 sticky_control_state.json
 pi_services/sticky_control_state.json
 pi_services/reading_notes/
+pi_services/data/
 sticky_notice.txt
 sticky_notice_latest.json
 pi_services/sticky_notice_latest.json

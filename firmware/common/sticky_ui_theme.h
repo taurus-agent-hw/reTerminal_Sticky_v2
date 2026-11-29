@@ -73,6 +73,10 @@ struct BitmapIcon20 {
   uint32_t rows[20];
 };
 
+struct BitmapIcon24 {
+  uint32_t rows[24];
+};
+
 // 16x16 circular refresh arrow
 static constexpr BitmapIcon16 kIconRefresh16 = {{
     0x03C0, 0x0FF0, 0x1C38, 0x381C, 0x700E, 0x6006, 0x6000, 0x001E,
@@ -175,6 +179,53 @@ static constexpr BitmapIcon20 kIconMemoDoc20 = {{
     0x10010, 0x10010, 0x1FFF0, 0x00000, 0x00000, 0x00000, 0x00000, 0x00000, 0x00000, 0x00000,
 }};
 
+// 24x24 Crisp Weather State Icons (Sun, PartlyCloudy, Cloud, Rain, Storm)
+static constexpr BitmapIcon24 kIconSun24 = {{
+    0x000000UL, 0x000C00UL, 0x000C00UL, 0x000C00UL, 0x040C20UL, 0x0E0070UL, 0x0700E0UL, 0x023C40UL,
+    0x007E00UL, 0x00C300UL, 0x019980UL, 0x01BD80UL, 0x79BD9EUL, 0x79999EUL, 0x00C300UL, 0x007E00UL,
+    0x003C00UL, 0x040020UL, 0x0E0070UL, 0x1C0C38UL, 0x080C10UL, 0x000C00UL, 0x000C00UL, 0x000000UL,
+}};
+
+static constexpr BitmapIcon24 kIconPartly24 = {{
+    0x000000UL, 0x030000UL, 0x231000UL, 0x102000UL, 0x078000UL, 0x186000UL, 0x102000UL, 0x703B80UL,
+    0x1060C0UL, 0x10C060UL, 0x218038UL, 0x03803CUL, 0x060006UL, 0x0C0003UL, 0x0C0003UL, 0x0C0003UL,
+    0x060006UL, 0x03000CUL, 0x01FFF8UL, 0x00FFF0UL, 0x000000UL, 0x000000UL, 0x000000UL, 0x000000UL,
+}};
+
+static constexpr BitmapIcon24 kIconCloud24 = {{
+    0x000000UL, 0x000000UL, 0x000000UL, 0x000000UL, 0x000000UL, 0x007C00UL, 0x00C600UL, 0x010100UL,
+    0x030180UL, 0x0600E0UL, 0x0E00F0UL, 0x180018UL, 0x30000CUL, 0x30000CUL, 0x30000CUL, 0x30000CUL,
+    0x180018UL, 0x0C0030UL, 0x07FFE0UL, 0x03FFC0UL, 0x000000UL, 0x000000UL, 0x000000UL, 0x000000UL,
+}};
+
+static constexpr BitmapIcon24 kIconRain24 = {{
+    0x000000UL, 0x000000UL, 0x007C00UL, 0x00C600UL, 0x010100UL, 0x030180UL, 0x0600E0UL, 0x1E00F8UL,
+    0x180018UL, 0x30000CUL, 0x30000CUL, 0x30000CUL, 0x180018UL, 0x1C0038UL, 0x07FFE0UL, 0x03FFC0UL,
+    0x000000UL, 0x018C60UL, 0x018C60UL, 0x0318C0UL, 0x0318C0UL, 0x063180UL, 0x063180UL, 0x000000UL,
+}};
+
+static constexpr BitmapIcon24 kIconStorm24 = {{
+    0x000000UL, 0x000000UL, 0x007C00UL, 0x00C600UL, 0x010100UL, 0x030180UL, 0x0600E0UL, 0x1E00F8UL,
+    0x180018UL, 0x30000CUL, 0x30000CUL, 0x30000CUL, 0x180018UL, 0x1C0038UL, 0x07FFE0UL, 0x03FFC0UL,
+    0x001C00UL, 0x003800UL, 0x007200UL, 0x007F00UL, 0x007E00UL, 0x001C00UL, 0x003800UL, 0x001000UL,
+}};
+
+// 16x16 Water Droplet (humidity), Umbrella (POP), Lightning Bolt (USB charge)
+static constexpr BitmapIcon16 kIconDroplet16 = {{
+    0x0000, 0x0180, 0x03C0, 0x0660, 0x0C30, 0x1818, 0x1818, 0x300C,
+    0x300C, 0x320C, 0x330C, 0x19D8, 0x0C30, 0x07E0, 0x0000, 0x0000,
+}};
+
+static constexpr BitmapIcon16 kIconUmbrella16 = {{
+    0x0180, 0x07E0, 0x1FF8, 0x3FFC, 0x67E6, 0x43C2, 0xFE7F, 0x0180,
+    0x0180, 0x0180, 0x0180, 0x0180, 0x0980, 0x0F80, 0x0700, 0x0000,
+}};
+
+static constexpr BitmapIcon16 kIconBolt16 = {{
+    0x0000, 0x00E0, 0x01C0, 0x0380, 0x0780, 0x0F80, 0x1FE0, 0x01E0,
+    0x0380, 0x0700, 0x0E00, 0x1800, 0x0000, 0x0000, 0x0000, 0x0000,
+}};
+
 // Localize Home Assistant weather state tokens (e.g., "cloudy" -> "多雲")
 inline const char* localizeWeatherState(const char* raw, bool isEn) {
   if (!raw || raw[0] == '\0' || strcmp(raw, "unknown") == 0 || strcmp(raw, "unavailable") == 0) {
@@ -231,6 +282,26 @@ inline const BitmapIcon16& weatherIcon16(const char* raw) {
 
 inline const BitmapIcon20& weatherIcon20(int kind) {
   return (kind == 0) ? kIconSun20 : ((kind == 2) ? kIconRain20 : kIconCloud20);
+}
+
+// 0=Sun, 1=PartlyCloudy, 2=Cloud/Fog, 3=Rain/Drizzle, 4=Storm/Snow
+inline int weatherVisualKind(uint8_t wmoCode) {
+  if (wmoCode <= 1u) return 0;
+  if (wmoCode == 2u) return 1;
+  if (wmoCode <= 48u) return 2;
+  if (wmoCode >= 95u || (wmoCode >= 71u && wmoCode <= 77u) || wmoCode == 85u || wmoCode == 86u) return 4;
+  return 3;
+}
+
+inline const BitmapIcon24& weatherIcon24(uint8_t wmoCode) {
+  switch (weatherVisualKind(wmoCode)) {
+    case 0: return kIconSun24;
+    case 1: return kIconPartly24;
+    case 2: return kIconCloud24;
+    case 4: return kIconStorm24;
+    case 3:
+    default: return kIconRain24;
+  }
 }
 
 // Clip UTF-8 string to exact pixel limit using supplied width measurment callback, appending "..."

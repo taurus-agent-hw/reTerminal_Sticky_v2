@@ -85,8 +85,10 @@ esphome:
             if (sticky_multiboot::consumeBootIntent() == sticky_multiboot::BootIntent::PttFastStart) {
               id(fast_ptt_pending) = true;
               id(fast_ptt_boot_ms) = millis();
+              id(page_index) = 0;
               id(va_status) = tr.msg_fast_ptt_conn;
             } else {
+              id(page_index) = 1;
               id(va_status) = tr.msg_va_standby;
             }
             pinMode(sticky_board::kPinBtnOk, INPUT_PULLUP);
@@ -118,6 +120,7 @@ esphome:
             sticky_time::bootInitTimezone("${timezone}");
             id(quiet_enabled) = sticky_prefs::getQuietEnabled();
             id(buzzer_enabled) = sticky_prefs::getBuzzerEnabled();
+            id(home_panel_lock) = sticky_prefs::getHomePanelLock();
             sticky_prefs::setGlassOwner(1u);
             const auto rm = sticky_prefs::getRotationMode();
             id(rot_mode) = static_cast<int>(rm);
@@ -205,24 +208,29 @@ logger:
   level: INFO
 
 font:
-  - file: "fonts/NotoSansTC-Regular.otf"
+  - file: "fonts/NotoSansTC-Medium.otf"
     id: font_small
     size: 18
     glyphs: !include tc_glyphs.yaml
-  - file: "fonts/NotoSansTC-Regular.otf"
+  - file: "fonts/NotoSansTC-Medium.otf"
     id: font_medium
     size: 24
     glyphs: !include tc_glyphs.yaml
-  - file: "fonts/NotoSansTC-Regular.otf"
+  - file: "fonts/NotoSansTC-Bold.otf"
     id: font_large
     size: 36
     glyphs:
-      - "0123456789:.-/ []ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz語音對話切換系統電子書看板副屏深度休眠錄製聆聽中正在至家控制設備狀態頁釘選保持配網熱點開啟關閉繁燈扇響待機喚醒低量供充成功失敗連重離線新冷氣門窗簾視插座風除濕掃人車庫鎖"
-  - file: "fonts/NotoSansTC-Regular.otf"
+      - " 0123456789:.-/·•°%()[]!?+×÷▶◀ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz語音對話切換系統電子書櫃看板副屏深度休眠錄製聆聽中正在至家控制設備狀態頁釘選保持配網熱點開啟關閉繁體燈扇響待機喚醒低量供充成功失敗連重離線新冷氣門窗簾視插座風除濕掃拖地器人車庫鎖純面時鐘自動回客廳餐臥室房桌循環小愛主次大上下左右前後高強弱亮暗暖白然色溫檔速播放暫停靜清淨玄走廊陽台廚浴廁烘洗衣冰箱飲水微烤鍋霸床頭壁吸頂條投影幕加香氛第"
+  - file: "fonts/NotoSansTC-Medium.otf"
     id: font_tile
     size: 30
     glyphs: !include tc_glyphs.yaml
-  - file: "fonts/NotoSansTC-Regular.otf"
+  - file: "fonts/NotoSansTC-Bold.otf"
+    id: font_tile_xl
+    size: 44
+    glyphs:
+      - " 0123456789:.-/·•°%()[]ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz客廳檯燈餐臥室房間書桌循環扇音響冷氣空調暖清淨除濕加床頭壁吸頂投影幕窗簾電視聽沙發陽台玄關走廊廚衛浴廁所車庫門鎖插座源總開機器掃拖洗烘衣冰箱飲水微波鍋熱芳療主次前後上下左右大小一二三四五六七八九十全區"
+  - file: "fonts/NotoSansTC-Bold.otf"
     id: font_xl
     size: 64
     glyphs:
@@ -479,6 +487,34 @@ sensor:
       if (id(i2c_sensor).write_readv(0x55, &reg, 1, raw, 2) != esphome::i2c::ERROR_OK) return NAN;
       uint16_t rv = static_cast<uint16_t>(raw[0]) | (static_cast<uint16_t>(raw[1]) << 8);
       return static_cast<float>(static_cast<int16_t>(rv));
+
+  - platform: template
+    id: awake_seconds_sensor
+    name: "Awake Seconds"
+    unit_of_measurement: "s"
+    entity_category: diagnostic
+    state_class: total_increasing
+    accuracy_decimals: 0
+    update_interval: 60s
+    lambda: 'return static_cast<float>(millis() / 1000UL);'
+
+  - platform: template
+    id: epd_refresh_cnt_sensor
+    name: "EPD Refresh Count"
+    entity_category: diagnostic
+    state_class: total_increasing
+    accuracy_decimals: 0
+    update_interval: 60s
+    lambda: 'return static_cast<float>(id(epd_refresh_cnt));'
+
+  - platform: template
+    id: home_lock_sleep_cnt_sensor
+    name: "Home Lock Sleep Count"
+    entity_category: diagnostic
+    state_class: total_increasing
+    accuracy_decimals: 0
+    update_interval: 60s
+    lambda: 'return static_cast<float>(id(home_lock_sleep_cnt));'
 
 text_sensor:
   - platform: wifi_info
@@ -748,7 +784,19 @@ globals:
   - id: page_index
     type: int
     restore_value: no
+    initial_value: '1'
+  - id: home_page_idx
+    type: int
+    restore_value: no
     initial_value: '0'
+  - id: home_panel_lock
+    type: bool
+    restore_value: no
+    initial_value: 'false'
+  - id: home_sleeping
+    type: bool
+    restore_value: no
+    initial_value: 'false'
   - id: stay_awake_local
     type: bool
     restore_value: no
@@ -853,6 +901,18 @@ globals:
     type: uint32_t
     restore_value: no
     initial_value: '0'
+  - id: epd_refresh_cnt
+    type: int
+    restore_value: no
+    initial_value: '0'
+  - id: home_lock_sleep_cnt
+    type: int
+    restore_value: yes
+    initial_value: '0'
+  - id: last_home_sig
+    type: std::string
+    restore_value: no
+    initial_value: '""'
   - id: scrub_requested
     type: bool
     restore_value: no
@@ -1257,7 +1317,7 @@ touchscreen:
                   return;
                 }
               }
-            } else if (x >= (land ? 740 : 420) && y <= 54 && !(id(page_index) == 1 && id(subpage_dev) >= 0)) {
+            } else if (x >= ((land ? 800 : 480) - 76) && y <= 64 && !(id(page_index) == 1 && id(subpage_dev) >= 0)) {
               id(menu_open) = true;
               id(menu_sel) = 1;
             } else if (((land && y >= 434) || (!land && y >= 742)) && !(id(page_index) == 1 && id(subpage_dev) >= 0)) {
@@ -1293,24 +1353,34 @@ touchscreen:
                 return;
               }
             } else if (id(page_index) == 1 && id(subpage_dev) < 0) {
-              for (int btn = 0; btn < 6; ++btn) {
-                const int col = land ? (btn % 3) : (btn % 2);
-                const int row = land ? (btn / 3) : (btn / 2);
-                const int bx = land ? (16 + col * 260) : (16 + col * 228);
-                const int by = land ? (62 + row * 182) : (66 + row * 214);
-                const int bw = land ? 248 : 220;
-                const int bh = land ? 168 : 198;
-                if (x >= bx && x <= bx + bw && y >= by && y <= by + bh) {
-                  const int splitW = std::max(54, (bw * 28) / 100);
-                  const bool gear_hit = (x >= bx + bw - splitW);
-                  if (held_ms >= 420 || gear_hit) {
-                    id(subpage_dev) = btn;
-                    id(play_beep)->execute(1700, 35, 0.35f);
-                  } else {
-                    id(handle_home_button)->execute(btn);
-                    return;
+              const bool hdr_page_hit = land ? (x >= 518 && x <= 666 && y <= 52)
+                                             : (x >= 256 && x <= 394 && y <= 54);
+              const bool v_swipe = (abs(dy) >= 65 && abs(dy) > abs(dx));
+              if (hdr_page_hit || v_swipe) {
+                id(home_page_idx) = 1 - id(home_page_idx);
+                id(play_beep)->execute(1800, 25, 0.30f);
+              } else {
+                const int slotOffset = id(home_page_idx) * 4;
+                for (int k = 0; k < 4; ++k) {
+                  const int devIdx = slotOffset + k;
+                  if (devIdx >= 6) continue;
+                  const int col = k % 2;
+                  const int row = k / 2;
+                  const int bx = land ? (16 + col * 392) : (16 + col * 232);
+                  const int by = land ? (62 + row * 188) : (68 + row * 338);
+                  const int bw = land ? 376 : 216;
+                  const int bh = land ? 172 : 322;
+                  if (x >= bx && x <= bx + bw && y >= by && y <= by + bh) {
+                    const bool gear_hit = (x >= bx + bw - 56 && y <= by + 56);
+                    if (held_ms >= 400 || gear_hit) {
+                      id(subpage_dev) = devIdx;
+                      id(play_beep)->execute(1700, 35, 0.35f);
+                    } else {
+                      id(handle_home_button)->execute(devIdx);
+                      return;
+                    }
+                    break;
                   }
-                  break;
                 }
               }
             } else if (id(page_index) == 1 && id(subpage_dev) >= 0) {
@@ -1400,11 +1470,17 @@ touchscreen:
                 }
               }
             } else if (id(page_index) == 2) {
-              const bool stay_hit = land ? (x >= 434 && x <= 784 && y >= 58 && y <= 148)
-                                         : (x >= 16 && x <= 464 && y >= 528 && y <= 604);
-              const bool ap_hit = land ? (x >= 434 && x <= 784 && y >= 158 && y <= 248)
-                                       : (x >= 16 && x <= 464 && y >= 612 && y <= 688);
-              if (stay_hit) {
+              const bool lock_hit = land ? (x >= 434 && x <= 784 && y >= 58 && y <= 166)
+                                         : (x >= 16 && x <= 464 && y >= 522 && y <= 588);
+              const bool stay_hit = land ? (x >= 434 && x <= 784 && y >= 176 && y <= 284)
+                                         : (x >= 16 && x <= 464 && y >= 592 && y <= 658);
+              const bool ap_hit = land ? (x >= 434 && x <= 784 && y >= 294 && y <= 404)
+                                       : (x >= 16 && x <= 464 && y >= 662 && y <= 728);
+              if (lock_hit) {
+                id(home_panel_lock) = !id(home_panel_lock);
+                sticky_prefs::setHomePanelLock(id(home_panel_lock));
+                id(play_beep)->execute(id(home_panel_lock) ? 1600 : 1200, 30, 0.30f);
+              } else if (stay_hit) {
                 id(stay_awake_local) = !id(stay_awake_local);
                 id(stay_awake).publish_state(id(stay_awake_local));
               } else if (ap_hit) {
@@ -1473,7 +1549,7 @@ script:
   - id: coalesced_repaint
     mode: restart
     then:
-      - delay: 60ms
+      - delay: 15ms
       - component.update: epaper_display
 
   - id: handle_nav_button
@@ -1492,6 +1568,12 @@ script:
           } else if (id(page_index) == 0 && !id(va).is_running() && !id(va_reply).empty() &&
                      ((dir < 0 && id(reply_scroll) > 0) || (dir > 0 && id(reply_scroll) < 12))) {
             id(reply_scroll) = std::max(0, std::min(40, id(reply_scroll) + (dir < 0 ? -4 : 4)));
+            id(coalesced_repaint)->execute();
+          } else if (id(page_index) == 1 && id(subpage_dev) < 0 && dir > 0 && id(home_page_idx) == 0) {
+            id(home_page_idx) = 1;
+            id(coalesced_repaint)->execute();
+          } else if (id(page_index) == 1 && id(subpage_dev) < 0 && dir < 0 && id(home_page_idx) == 1) {
+            id(home_page_idx) = 0;
             id(coalesced_repaint)->execute();
           } else {
             id(page_index) = (id(page_index) + (dir < 0 ? 2 : 1)) % 3;
@@ -1572,10 +1654,21 @@ script:
   - id: home_state_repaint
     mode: restart
     then:
-      - delay: 50ms
+      - delay: 15ms
       - if:
           condition:
-            lambda: 'return id(page_index) == 1 && !id(menu_open) && id(switching_target) < 0;'
+            lambda: |-
+              if (!(id(page_index) == 1 && !id(menu_open) && id(switching_target) < 0)) return false;
+              char sig[128];
+              snprintf(sig, sizeof(sig), "%s|%s|%s|%s|%s|%s|%.0f|%.0f|%.0f|%.0f",
+                       id(ha_dev_0)->state.c_str(), id(ha_dev_1)->state.c_str(),
+                       id(ha_dev_2)->state.c_str(), id(ha_dev_3)->state.c_str(),
+                       id(ha_dev_4)->state.c_str(), id(ha_dev_5)->state.c_str(),
+                       id(ha_lgt0_bri)->state, id(ha_fan_pct)->state,
+                       id(ha_spk_vol)->state * 100.0f, static_cast<double>(id(subpage_dev)));
+              if (id(last_home_sig) == sig) return false;
+              id(last_home_sig) = sig;
+              return true;
           then:
             - component.update: epaper_display
 
@@ -1651,6 +1744,30 @@ script:
                       then:
                         - lambda: 'id(ok_hold_stage) = 3;'
                         - script.execute: direct_safe_sleep
+
+  - id: enter_home_panel_sleep
+    mode: single
+    then:
+      - lambda: |-
+          id(home_sleeping) = true;
+          id(home_lock_sleep_cnt) += 1;
+      - if:
+          condition:
+            lambda: 'return id(menu_open) || id(page_index) != 1 || id(subpage_dev) >= 0;'
+          then:
+            - lambda: |-
+                id(menu_open) = false;
+                id(subpage_dev) = -1;
+                id(page_index) = 1;
+            - component.update: epaper_display
+            - script.execute: wait_epd_idle
+            - script.wait: wait_epd_idle
+      - lambda: 'id(epaper_display).on_safe_shutdown();'
+      - output.turn_off: mic_power_enable
+      - output.turn_off: bsp_sd_enable
+      - switch.turn_off: touch_power_enable
+      - delay: 50ms
+      - lambda: 'sticky_multiboot::enterSafeDeepSleep(sticky_multiboot::kWakeMaskAllButtons, 0ULL);'
 
   - id: direct_safe_sleep
     mode: single
@@ -1851,33 +1968,38 @@ interval:
           bool wifi_ok = id(wifi_client).is_connected();
           bool ap_active = (captive_portal::global_captive_portal != nullptr &&
                             captive_portal::global_captive_portal->is_active());
-          if (!usb_docked && !id(va).is_running() && !id(menu_open) && id(switching_target) < 0 &&
+          if (!usb_docked && !id(va).is_running() && !id(menu_open) && id(switching_target) < 0 && !id(home_sleeping) &&
               id(timers_state).empty() && !(id(stay_awake).state || id(stay_awake_local)) && !ap_active && !id(fast_ptt_pending) &&
               (wifi_ok || millis() >= 180000) &&
-              (millis() - id(last_activity_ms)) >= idle_timeout &&
-              sticky_multiboot::isSlotBootable(ESP_PARTITION_SUBTYPE_APP_OTA_0)) {
-            const auto& tr = sticky_i18n::trBundle();
-            id(switching_target) = 0;
-            id(transition_msg) = low_bat ? tr.msg_lowbat_return : tr.msg_idle_return;
-            id(epaper_display).update();
-            delay(250);
-            pinMode(sticky_board::kPinEpdBusy, INPUT);
-            uint32_t t0 = millis();
-            while (digitalRead(sticky_board::kPinEpdBusy) == HIGH && (millis() - t0) < 2400) {
-              delay(15);
+              (millis() - id(last_activity_ms)) >= idle_timeout) {
+            if (id(home_panel_lock) && !low_bat) {
+              id(enter_home_panel_sleep)->execute();
+            } else if (sticky_multiboot::isSlotBootable(ESP_PARTITION_SUBTYPE_APP_OTA_0)) {
+              const auto& tr = sticky_i18n::trBundle();
+              id(switching_target) = 0;
+              id(transition_msg) = low_bat ? tr.msg_lowbat_return : tr.msg_idle_return;
+              id(epaper_display).update();
+              delay(250);
+              pinMode(sticky_board::kPinEpdBusy, INPUT);
+              uint32_t t0 = millis();
+              while (digitalRead(sticky_board::kPinEpdBusy) == HIGH && (millis() - t0) < 2400) {
+                delay(15);
+              }
+              sticky_multiboot::switchToSlot(ESP_PARTITION_SUBTYPE_APP_OTA_0, sticky_multiboot::BootIntent::IdleReturnSleep);
             }
-            sticky_multiboot::switchToSlot(ESP_PARTITION_SUBTYPE_APP_OTA_0, sticky_multiboot::BootIntent::IdleReturnSleep);
           }
 
 display:
   - platform: epaper_spi
     id: epaper_display
     model: seeed-reterminal-sticky-gray4
+    data_rate: 20MHz
     monochrome_partial_updates: true
     rotation: 90
-    full_update_every: 30
+    full_update_every: 60
     update_interval: never
     lambda: |-
+      id(epd_refresh_cnt) += 1;
       const auto& tr = sticky_i18n::trBundle();
       const bool is_en = sticky_i18n::isEn();
       const int r = id(rot_idx);
@@ -1899,7 +2021,7 @@ display:
       const bool left_mode_b = (!modal_now && !cur_page_mode_b && id(last_disp_page) == 2);
       const bool rot_changed = prev_valid && (id(last_disp_rot) != r);
       const bool menu_closed_back_to_b = (!modal_now && id(was_modal_open) && cur_page_mode_b);
-      const bool scrub_due = (!modal_now && !id(va).is_running() && (id(partial_draw_cnt) >= 15 || id(scrub_requested)));
+      const bool scrub_due = (!modal_now && !id(va).is_running() && (id(partial_draw_cnt) >= 40 || id(scrub_requested)));
 
       const bool need_full =
           (id(switching_target) == 98 || id(switching_target) == 99) ||
@@ -2001,18 +2123,9 @@ display:
 
       auto now = id(rtc_time).now();
 
-      // Unified single-row top-right page dots + >=16px gap + ••• trigger (only when not on subpage)
+      // Unified top-right ≡ menu trigger (when not on subpage)
       if (!(id(page_index) == 1 && id(subpage_dev) >= 0)) {
-        const int dotsY = 24;
-        for (int p = 0; p < 3; ++p) {
-          const int dx = (cw - 70) - (2 - p) * 14;
-          if (p == id(page_index)) it.filled_circle(dx, dotsY, 4, cG3);
-          else if (draw_mode_b) it.filled_circle(dx, dotsY, 3, cG1);
-          else it.circle(dx, dotsY, 3, cG3);
-        }
-        it.filled_circle(cw - 42, dotsY, 3, cG3);
-        it.filled_circle(cw - 32, dotsY, 3, cG3);
-        it.filled_circle(cw - 22, dotsY, 3, cG3);
+        sticky_ha::drawHamburgerMenuIcon(it, cw - 28, 22, cG3);
       }
 
       auto draw_wrapped = [&](const std::string &txt, int start_x, int start_y, int max_w, int max_y, int skip_lines) -> int {
@@ -2261,81 +2374,115 @@ display:
 
         if (id(subpage_dev) < 0) {
           it.printf(20, land ? 8 : 12, id(font_large), cG3, "%s", tr.title_home_ctrl);
+          // Header pagination pill [1/2 ▸] (tap to flip between 4-button pages)
+          const int pgX = land ? 524 : 262;
+          const int pgY = land ? 10 : 12;
+          const int pgW = land ? 136 : 122;
+          const int pgH = 34;
+          sticky_ha::fillRRectDither1Bit(it, pgX, pgY, pgW, pgH, 10, 12);
+          sticky_ha::drawRRectThick(it, pgX, pgY, pgW, pgH, 10, 1, cG3);
+          char pgLbl[20];
+          snprintf(pgLbl, sizeof(pgLbl), is_en ? "P %d/2 ▶" : "第 %d/2 頁", id(home_page_idx) + 1);
+          it.printf(pgX + pgW / 2, pgY + 6, id(font_small), cG3, TextAlign::TOP_CENTER, "%s", pgLbl);
           it.line(16, land ? 50 : 54, cw - 16, land ? 50 : 54, cG3);
 
-          for (int i = 0; i < 6; i++) {
-            const int col = land ? (i % 3) : (i % 2);
-            const int row = land ? (i / 3) : (i / 2);
-            const int bx = land ? (16 + col * 260) : (16 + col * 228);
-            const int by = land ? (62 + row * 182) : (66 + row * 214);
-            const int bw = land ? 248 : 220;
-            const int bh = land ? 168 : 198;
+          const int slotOffset = id(home_page_idx) * 4;
+          for (int k = 0; k < 4; ++k) {
+            const int i = slotOffset + k;
+            if (i >= 6) continue;
+            const int col = k % 2;
+            const int row = k / 2;
+            const int bx = land ? (16 + col * 392) : (16 + col * 232);
+            const int by = land ? (62 + row * 188) : (68 + row * 338);
+            const int bw = land ? 376 : 216;
+            const int bh = land ? 172 : 322;
             const std::string& st = dev_sensors[i]->state;
             bool is_on = sticky_ha::resolveDevOn(i, st);
 
             if (is_on) {
-              sticky_ha::fillRRect(it, bx, by, bw, bh, 12, cG0);
-              sticky_ha::drawRRectThick(it, bx, by, bw, bh, 12, 3, cG3);
-              sticky_ha::fillRRect(it, bx + 2, by + 10, 6, bh - 20, 3, cG3);
+              sticky_ha::fillRRect(it, bx, by, bw, bh, 14, cG0);
+              sticky_ha::drawRRectThick(it, bx, by, bw, bh, 14, 3, cG3);
+              sticky_ha::fillRRect(it, bx + 4, by + 14, 8, bh - 28, 4, cG3);
             } else {
-              sticky_ha::fillRRectDither1Bit(it, bx, by, bw, bh, 12, 12);
-              sticky_ha::drawRRectThick(it, bx, by, bw, bh, 12, 1, cG3);
+              sticky_ha::fillRRectDither1Bit(it, bx, by, bw, bh, 14, 10);
+              sticky_ha::drawRRectThick(it, bx, by, bw, bh, 14, 1, cG3);
             }
 
-            // Explicit 72% Toggle / 28% (>=54px) Detail Split separated by dashed hairline
-            const int splitW = std::max(54, (bw * 28) / 100);
-            const int splitX = bx + bw - splitW;
-            sticky_ha::drawDashedVLine(it, splitX, by + 12, bh - 24, cG3, 4, 4);
-            sticky_ha::drawBitmap16(it, sticky_ui_theme::kIconSliders16, splitX + (splitW - 16) / 2, by + bh / 2 - 14, cG3);
-            it.printf(splitX + splitW / 2, by + bh / 2 + 8, id(font_small), cG3, TextAlign::TOP_CENTER, "%s", is_en ? "Adj" : "細部");
-
-            const int leftX = bx + 16;
-            const int leftMaxW = std::max(60, splitX - leftX - 8);
+            // Crisp icon top-left
             const auto& devIco = (i <= 3) ? (is_on ? sticky_ui_theme::kIconLightOn20 : sticky_ui_theme::kIconLightOff20)
                                           : ((i == 4) ? sticky_ui_theme::kIconFan20 : sticky_ui_theme::kIconSpeaker20);
-            sticky_ha::drawBitmap20(it, devIco, leftX, by + 18, cG3);
+            sticky_ha::drawBitmap20(it, devIco, bx + 20, by + 18, cG3);
+            if (i == 5) {
+              const auto& trIco = (st == "playing") ? sticky_ui_theme::kIconPlay16 : sticky_ui_theme::kIconPause16;
+              sticky_ha::drawBitmap16(it, trIco, bx + 48, by + 20, cG3);
+            }
 
-            const std::string lbl_c = sticky_ha::clipLabel(it, sticky_ha::devLabelBuf(i), id(font_tile), leftMaxW);
-            it.printf(leftX, by + 48, id(font_tile), cG3, "%s", lbl_c.c_str());
+            // Compact subtle corner sliders icon (tap corner or hold tile >=400ms for Layer 2)
+            sticky_ha::fillRRect(it, bx + bw - 48, by + 10, 36, 36, 8, cG0);
+            sticky_ha::drawRRectThick(it, bx + bw - 48, by + 10, 36, 36, 8, 1, cG3);
+            sticky_ha::drawBitmap16(it, sticky_ui_theme::kIconSliders16, bx + bw - 38, by + 20, cG3);
 
-            char sub[48];
+            // Maximized device title (auto-select 44px Bold XL -> 36px Bold -> 30px Medium)
+            const char* rawLbl = sticky_ha::devLabelBuf(i);
+            const int titleMaxW = bw - 28;
+            int bx1 = 0, by1 = 0, btw = 0, bth = 0;
+            auto titleFont = id(font_tile_xl);
+            it.get_text_bounds(0, 0, rawLbl, titleFont, TextAlign::TOP_LEFT, &bx1, &by1, &btw, &bth);
+            if (btw > titleMaxW) {
+              titleFont = id(font_large);
+              it.get_text_bounds(0, 0, rawLbl, titleFont, TextAlign::TOP_LEFT, &bx1, &by1, &btw, &bth);
+              if (btw > titleMaxW) titleFont = id(font_tile);
+            }
+            const std::string lbl_c = sticky_ha::clipLabel(it, rawLbl, titleFont, titleMaxW);
+
+            char sub[48] = "";
             int level_pct = 0;
+            bool show_sub = false;
             if (i <= 3) {
-              if (!is_on) {
-                snprintf(sub, sizeof(sub), "%s", tr.lbl_state_off);
-              } else {
+              if (is_on) {
+                show_sub = true;
                 int bpct = isnan(lgt_bri[i]->state) ? 100 : static_cast<int>(roundf(lgt_bri[i]->state * 100.0f / 255.0f));
                 level_pct = bpct;
                 if (!isnan(lgt_ct[i]->state)) snprintf(sub, sizeof(sub), "%d%% · %dK", bpct, static_cast<int>(roundf(lgt_ct[i]->state)));
                 else snprintf(sub, sizeof(sub), "%s · %d%%", tr.lbl_state_on, bpct);
               }
             } else if (i == 4) {
-              if (!is_on) {
-                snprintf(sub, sizeof(sub), "%s", tr.lbl_state_off);
-              } else {
+              if (is_on) {
+                show_sub = true;
                 int lvl = isnan(id(ha_fan_pct)->state) ? 1 : std::max(1, std::min(10, static_cast<int>(roundf(id(ha_fan_pct)->state / 10.0f))));
                 level_pct = lvl * 10;
                 snprintf(sub, sizeof(sub), tr.lbl_fan_speed_fmt, lvl);
               }
             } else {
               int vp = isnan(id(ha_spk_vol)->state) ? 40 : static_cast<int>(roundf(id(ha_spk_vol)->state * 100.0f));
-              level_pct = (st == "playing") ? vp : 0;
-              const auto& trIco = (st == "playing") ? sticky_ui_theme::kIconPlay16 : sticky_ui_theme::kIconPause16;
-              sticky_ha::drawBitmap16(it, trIco, leftX + 26, by + 20, cG3);
-              if (st == "playing") snprintf(sub, sizeof(sub), is_en ? "Playing · %d%%" : "播放中 · %d%%", vp);
-              else if (st == "paused") snprintf(sub, sizeof(sub), is_en ? "Paused · %d%%" : "已暫停 · %d%%", vp);
-              else snprintf(sub, sizeof(sub), is_en ? "Standby · %d%%" : "待機中 · %d%%", vp);
+              if (st == "playing") {
+                show_sub = true;
+                level_pct = vp;
+                snprintf(sub, sizeof(sub), is_en ? "Playing · %d%%" : "播放中 · %d%%", vp);
+              } else if (st == "paused") {
+                show_sub = true;
+                snprintf(sub, sizeof(sub), is_en ? "Paused · %d%%" : "已暫停 · %d%%", vp);
+              }
             }
-            const std::string sub_c = sticky_ha::clipLabel(it, sub, id(font_small), leftMaxW);
-            it.printf(leftX, by + 92, id(font_small), cG3, "%s", sub_c.c_str());
 
-            // 1-bit high-contrast bottom intensity bar (no 4G gray under Mode A)
+            const int titleY = land
+                                   ? (show_sub ? (by + 48) : (by + 62))
+                                   : (show_sub ? (by + 102) : (by + 136));
+            it.printf(bx + bw / 2, titleY, titleFont, cG3, TextAlign::TOP_CENTER, "%s", lbl_c.c_str());
+
+            if (show_sub && sub[0] != '\0') {
+              const std::string sub_c = sticky_ha::clipLabel(it, sub, id(font_medium), bw - 32);
+              const int subY = land ? (by + 106) : (by + 178);
+              it.printf(bx + bw / 2, subY, id(font_medium), cG3, TextAlign::TOP_CENTER, "%s", sub_c.c_str());
+            }
+
             if (is_on && level_pct > 0) {
-              const int barW = leftMaxW;
-              const int barY = by + bh - 16;
-              sticky_ha::drawRRectThick(it, leftX, barY, barW, 6, 3, 1, cG3);
-              const int fw = std::max(6, (barW * std::max(0, std::min(100, level_pct))) / 100);
-              sticky_ha::fillRRect(it, leftX, barY, fw, 6, 3, cG3);
+              const int barW = bw - 40;
+              const int barX = bx + 20;
+              const int barY = by + bh - (land ? 18 : 26);
+              sticky_ha::drawRRectThick(it, barX, barY, barW, 8, 4, 1, cG3);
+              const int fw = std::max(8, (barW * std::max(0, std::min(100, level_pct))) / 100);
+              sticky_ha::fillRRect(it, barX, barY, fw, 8, 4, cG3);
             }
           }
         } else {
@@ -2634,14 +2781,21 @@ display:
 
         if (land) it.line(420, 60, 420, 422, cG3);
         const int actX = land ? 434 : 16, actW = land ? 350 : 448;
-        const int stayY = land ? 60 : 528, stayH = land ? 84 : 74;
+        const int lockY = land ? 60 : 524, lockH = land ? 104 : 62;
+        sticky_ha::fillRRect(it, actX, lockY, actW, lockH, 12, cG1);
+        const std::string lock_c = sticky_ha::clipLabel(
+            it, id(home_panel_lock) ? tr.btn_home_lock_on : tr.btn_home_lock_off, id(font_medium), actW - 92);
+        it.printf(actX + 16, lockY + (lockH - 26) / 2, id(font_medium), cG3, "%s", lock_c.c_str());
+        sticky_ha::drawToggleSwitch(it, actX + actW - 70, lockY + (lockH - 28) / 2, 54, 28, id(home_panel_lock));
+
+        const int stayY = land ? 178 : 594, stayH = land ? 104 : 62;
         sticky_ha::fillRRect(it, actX, stayY, actW, stayH, 12, cG1);
         const std::string stay_c = sticky_ha::clipLabel(
             it, id(stay_awake_local) ? tr.btn_pinned_on : tr.btn_pinned_off, id(font_medium), actW - 92);
         it.printf(actX + 16, stayY + (stayH - 26) / 2, id(font_medium), cG3, "%s", stay_c.c_str());
         sticky_ha::drawToggleSwitch(it, actX + actW - 70, stayY + (stayH - 28) / 2, 54, 28, id(stay_awake_local));
 
-        const int apY = land ? 160 : 614, apH = land ? 84 : 74;
+        const int apY = land ? 296 : 664, apH = land ? 104 : 62;
         if (ap_up) {
           sticky_ha::fillRRect(it, actX, apY, actW, apH, 12, cG3);
           it.printf(actX + actW / 2, apY + (apH - 26) / 2, id(font_medium), cG0, TextAlign::TOP_CENTER, "%s", tr.btn_ap_reboot);
@@ -2659,9 +2813,12 @@ display:
                   is_en ? "Voice Chat →" : "語音對話 →");
       }
 
-      // Floating ••• System Switcher Menu (Mode A: 1-bit Scrim + Dithered Shadow + Dithered Rows)
+      if (!(id(page_index) == 1 && id(subpage_dev) >= 0)) {
+        sticky_ha::drawPageCapsule(it, cw / 2, navY - 2, id(page_index), 3, cG3, cG2, true, cG0);
+      }
+
+      // Floating ≡ System Switcher Menu (no scrim, partial displayWindow safe)
       if (id(menu_open)) {
-        sticky_ha::drawScrim1Bit(it, cw, ch);
         const int mw = land ? 548 : 432, mh = land ? 428 : 492;
         const int mx = (cw - mw) / 2, my = land ? 26 : 156;
         sticky_ha::fillRRect(it, mx - 6, my - 6, mw + 12, mh + 12, 16, cG0);
@@ -2726,9 +2883,8 @@ display:
         it.printf(cw / 2, lineY + 12, id(font_small), cG3, TextAlign::TOP_CENTER, "%s", foot_c.c_str());
       }
 
-      // 2-Step Confirmation Modal for High-Risk AP Hotspot Button (Mode A 1-bit)
+      // 2-Step Confirmation Modal for High-Risk AP Hotspot Button (Mode A 1-bit, no scrim)
       if (id(ap_confirm_open)) {
-        sticky_ha::drawScrim1Bit(it, cw, ch);
         const int ax = (cw - 392) / 2, ay = land ? 116 : 268;
         sticky_ha::fillRRect(it, ax - 6, ay - 6, 404, 244, 16, cG0);
         sticky_ha::fillRRectDither1Bit(it, ax + 4, ay + 4, 392, 232, 14, 25);

@@ -14,6 +14,7 @@ import os
 import re
 import subprocess
 import sys
+import time
 from collections import OrderedDict
 from pathlib import Path
 from typing import Any
@@ -25,9 +26,11 @@ from PIL import Image
 from sticky_stock_feed import (
     ENV_PATH,
     SLEEP_BIN_FILE,
+    WEATHER_CACHE_FILE,
     active_locale,
     active_tz_info,
     append_memo_entry,
+    append_metric_event,
     bump_control_stocks_rev,
     clean_env_val,
     delete_memo_entry,
@@ -43,6 +46,7 @@ from sticky_stock_feed import (
     read_control_state,
     save_agenda_items,
     save_notice_packet,
+    summarize_metrics,
     update_memo_entry,
     update_stock_slot,
     write_control_state,
@@ -186,7 +190,11 @@ async def call_gemini_audio(
                 ]
             }
         ],
-        "generationConfig": {"temperature": 0.2},
+        "generationConfig": {
+            "temperature": 0.2,
+            "responseMimeType": "application/json",
+            "thinkingConfig": {"thinkingBudget": 0},
+        },
     }
 
     url = "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent"
@@ -209,6 +217,196 @@ async def call_gemini_audio(
         except Exception as exc:
             last_err = str(exc)
     return None, None, None, last_err
+
+
+def resolve_ha_token(env: dict[str, str]) -> str:
+    """Resolve Home Assistant bearer token from env, OpenClaw ha_config, or secrets.yaml."""
+    tok = clean_env_val("HA_TOKEN", "", env)
+    if tok:
+        return tok
+    for cfg_path in (
+        Path(clean_env_val("OPENCLAW_HA_CONFIG", "~/.openclaw/workspace/config/ha_config.json", env)).expanduser(),
+        Path(clean_env_val("HA_SECRETS_FILE", "~/docker/homeassistant/config/secrets.yaml", env)).expanduser(),
+    ):
+        if not cfg_path.is_file():
+            continue
+        try:
+            raw = cfg_path.read_text(encoding="utf-8")
+            if cfg_path.suffix == ".json":
+                val = str((json.loads(raw) or {}).get("ha_token") or "").strip()
+                if val:
+                    return val
+            else:
+                m = re.search(r"^\s*ha_token\s*:\s*['\"]?([^'\"\n#]+)", raw, flags=re.M)
+                if m:
+                    return m.group(1).strip()
+        except Exception:
+            pass
+    return ""
+
+
+async def execute_ha_actions(
+    session: aiohttp.ClientSession,
+    env: dict[str, str],
+    actions: list[dict[str, Any]],
+) -> tuple[int, list[str]]:
+    """Execute validated HA REST service calls against local HA instance."""
+    ha_url = clean_env_val("HA_URL", "http://127.0.0.1:8123", env).rstrip("/")
+    ha_tok = resolve_ha_token(env)
+    if not ha_tok or not actions:
+        return 0, ["HA token not configured"] if not ha_tok else []
+
+    allowed_domains = {"light", "fan", "media_player", "switch", "climate", "vacuum", "script", "scene"}
+    headers = {"Authorization": f"Bearer {ha_tok}", "Content-Type": "application/json"}
+
+    async def _invoke(act: dict[str, Any]) -> tuple[bool, str]:
+        domain = str(act.get("domain") or "").strip().lower()
+        service = str(act.get("service") or "").strip().lower()
+        entity_id = str(act.get("entity_id") or "").strip()
+        if not domain and "." in entity_id:
+            domain = entity_id.split(".", 1)[0]
+        if domain not in allowed_domains or not re.match(r"^[a-z0-9_]+$", service):
+            return False, f"unsupported action {domain}.{service}"
+        body = dict(act.get("data") or {}) if isinstance(act.get("data"), dict) else {}
+        if entity_id:
+            body.setdefault("entity_id", entity_id)
+        try:
+            async with session.post(
+                f"{ha_url}/api/services/{domain}/{service}",
+                json=body,
+                headers=headers,
+                timeout=aiohttp.ClientTimeout(total=4),
+            ) as resp:
+                if 200 <= resp.status < 300:
+                    return True, f"{domain}.{service}({entity_id})"
+                return False, f"HTTP {resp.status}"
+        except Exception as exc:
+            return False, str(exc)
+
+    results = await asyncio.gather(*(_invoke(a) for a in actions[:6] if isinstance(a, dict)))
+    ok_cnt = sum(1 for ok, _ in results if ok)
+    errs = [msg for ok, msg in results if not ok]
+    return ok_cnt, errs
+
+
+def _load_weather_context_snippet() -> str:
+    if not WEATHER_CACHE_FILE.is_file():
+        return ""
+    try:
+        w = json.loads(WEATHER_CACHE_FILE.read_text(encoding="utf-8"))
+        slots = " ".join(f"{s['h']:02d}h:{s['t']}C/{s['pop']}%" for s in (w.get("weather_slots") or [])[:3])
+        return f"室外即時:{w.get('weather_cur_temp','?')}°C 降雨:{w.get('weather_cur_pop','?')}% 預報:{slots}"
+    except Exception:
+        return ""
+
+
+_DEV_CODE_MAP = {
+    "L0": ("light", "light.yeelink_color3_c6d5_light"),
+    "L1": ("light", "light.yeelink_color5_8693_light"),
+    "L2": ("light", "light.yeelight_lamp1_ce50_light"),
+    "L3": ("light", "light.wiz_light"),
+    "F": ("fan", "fan.dyson_9hr_tw_uja0900a"),
+    "S": ("media_player", "media_player.xiaomi_l09a_f6b7_play_control"),
+    "V": ("vacuum", "vacuum.dreame_p2149o_9e7f_robot_cleaner"),
+    "M": ("script", "script.play_smart_music"),
+    "M0": ("script", "script.stop_smart_music"),
+}
+
+_INTENT_CODE_MAP = {"h": "home_control", "m": "memo", "q": "qa"}
+
+
+def _expand_compact_voice_json(raw: dict[str, Any]) -> dict[str, Any]:
+    raw_i = str(raw.get("i") or raw.get("intent") or "m").strip().lower()
+    intent = _INTENT_CODE_MAP.get(raw_i, raw_i)
+    title = str(raw.get("t") or raw.get("title") or "").strip()
+    transcript = str(raw.get("tx") or raw.get("transcript") or "").strip()
+    reply = str(raw.get("r") or raw.get("reply") or "").strip()
+    raw_acts = raw.get("a") if "a" in raw else raw.get("actions")
+    actions: list[dict[str, Any]] = []
+    if isinstance(raw_acts, list):
+        for item in raw_acts:
+            if isinstance(item, dict):
+                actions.append(item)
+            elif isinstance(item, (list, tuple)) and len(item) >= 1:
+                code = str(item[0]).strip()
+                dom, ent = _DEV_CODE_MAP.get(code, ("", code))
+                svc = str(item[1]).strip() if len(item) >= 2 else "toggle"
+                data = item[2] if len(item) >= 3 and isinstance(item[2], dict) else {}
+                if code in ("M", "M0") and ent:
+                    actions.append({"domain": "script", "service": ent.split(".", 1)[1], "entity_id": ent, "data": data})
+                elif dom and ent:
+                    actions.append({"domain": dom, "service": svc, "entity_id": ent, "data": data})
+    return {"intent": intent, "title": title, "transcript": transcript, "reply": reply, "actions": actions}
+
+
+async def call_gemini_voice_command(
+    session: aiohttp.ClientSession,
+    keys: list[str],
+    wav_bytes: bytes,
+    env: dict[str, str],
+    meta: dict[str, Any],
+) -> tuple[dict[str, Any] | None, str]:
+    """Single-pass Flash audio endpoint (zero-thinking, token-compressed code schema)."""
+    if not keys:
+        return None, "no GEMINI_API_KEY configured"
+
+    b64_audio = base64.b64encode(wav_bytes).decode("ascii")
+    w_ctx = _load_weather_context_snippet()
+    in_t = meta.get("in_temp")
+    in_h = meta.get("in_hum")
+    env_hint = f"{in_t}C/{in_h}% {w_ctx}".strip() if in_t is not None else w_ctx
+    lang_hint = "en" if active_locale() == "en-US" else "zh-TW"
+    prompt = (
+        f"lang={lang_hint}. Return pure JSON only:\n"
+        '{"i":"h|m|q","t":"<=12字標題","tx":"逐字稿","r":"<=60字回覆","a":[["code","svc",{}]]}\n'
+        "i: h=home_control, m=memo, q=qa\n"
+        "codes(csv):\n"
+        "L0=客廳檯燈(turn_on/turn_off/toggle)\n"
+        "L1=餐廳燈(turn_on/turn_off/toggle)\n"
+        "L2=臥室檯燈(turn_on/turn_off/toggle)\n"
+        "L3=房間/書桌燈(turn_on/turn_off/toggle)\n"
+        "F=電風扇/循環扇(turn_on/turn_off/set_percentage{percentage:10..100})\n"
+        "S=音響/小愛(media_play_pause/volume_set{volume_level:0..1})\n"
+        "V=掃地機(start/pause/return_to_base)\n"
+        'M=播音樂({query,source:"auto"})|M0=停音樂\n'
+        f"env={env_hint or '-'}"
+    )
+    payload = {
+        "contents": [
+            {
+                "parts": [
+                    {"text": prompt},
+                    {"inline_data": {"mime_type": "audio/wav", "data": b64_audio}},
+                ]
+            }
+        ],
+        "generationConfig": {
+            "temperature": 0.1,
+            "responseMimeType": "application/json",
+            "thinkingConfig": {"thinkingBudget": 0},
+        },
+    }
+    primary_model = clean_env_val("STICKY_VOICE_MODEL", "gemini-2.5-flash-lite", env) or "gemini-2.5-flash-lite"
+    models = [primary_model] + (["gemini-2.5-flash"] if primary_model != "gemini-2.5-flash" else [])
+    last_err = "unknown"
+    for model in models:
+        url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
+        for key in keys:
+            headers = {"x-goog-api-key": key, "Content-Type": "application/json"}
+            try:
+                async with session.post(url, json=payload, headers=headers, timeout=aiohttp.ClientTimeout(total=12)) as resp:
+                    txt = await resp.text()
+                    if resp.status == 200:
+                        data = json.loads(txt)
+                        cand = data["candidates"][0]["content"]["parts"][0]["text"].strip()
+                        cleaned = re.sub(r"^```(?:json)?\s*|\s*```$", "", cand, flags=re.S).strip()
+                        parsed = json.loads(cleaned)
+                        if isinstance(parsed, dict):
+                            return _expand_compact_voice_json(parsed), "ok"
+                    last_err = f"{model} HTTP {resp.status}: {txt[:160]}"
+            except Exception as exc:
+                last_err = f"{model} {exc}"
+    return None, last_err
 
 
 def render_note_markdown(
@@ -556,6 +754,9 @@ class NoteServer:
                 if "schedule_enabled" in payload:
                     raw_sc = payload.get("schedule_enabled")
                     patch["schedule_enabled"] = bool(raw_sc) if isinstance(raw_sc, bool) else str(raw_sc).lower() in ("1", "true", "on")
+                if "home_panel_lock" in payload:
+                    raw_hl = payload.get("home_panel_lock")
+                    patch["home_panel_lock"] = bool(raw_hl) if isinstance(raw_hl, bool) else str(raw_hl).lower() in ("1", "true", "on")
                 if "rotate_sec" in payload:
                     patch["rotate_sec"] = max(10, min(600, self._parse_int(payload.get("rotate_sec"), 20)))
                 if not patch:
@@ -604,14 +805,10 @@ class NoteServer:
         except ValueError as exc:
             return web.json_response({"ok": False, "error": str(exc)}, status=400)
 
-    async def handle_note(self, request: web.Request) -> web.Response:
-        if not self._authorized(request, self.token):
-            return web.json_response({"ok": False, "error": "unauthorized"}, status=401)
-
+    async def _read_audio_multipart(self, request: web.Request) -> tuple[dict[str, Any], bytes]:
         reader = await request.multipart()
         meta: dict[str, Any] = {}
         wav_bytes = b""
-
         while True:
             part = await reader.next()
             if part is None:
@@ -621,6 +818,14 @@ class NoteServer:
                 meta = json.loads(raw.decode("utf-8"))
             elif part.name == "audio":
                 wav_bytes = await part.read(decode=False)
+        return meta, wav_bytes
+
+    async def handle_note(self, request: web.Request) -> web.Response:
+        if not self._authorized(request, self.token):
+            return web.json_response({"ok": False, "error": "unauthorized"}, status=401)
+
+        t_req0 = time.monotonic()
+        meta, wav_bytes = await self._read_audio_multipart(request)
 
         if len(wav_bytes) <= 44:
             return web.json_response({"ok": False, "error": "empty audio"}, status=400)
@@ -638,6 +843,7 @@ class NoteServer:
         ai_status = "pending"
 
         assert self.session is not None
+        t_gem0 = time.monotonic()
         try:
             ai_title, transcript, summary, ai_status = await asyncio.wait_for(
                 call_gemini_audio(self.session, self.gemini_keys, wav_bytes, norm_meta),
@@ -645,6 +851,7 @@ class NoteServer:
             )
         except asyncio.TimeoutError:
             ai_status = "timeout (>22s), saved raw audio"
+        gem_ms = int(round((time.monotonic() - t_gem0) * 1000))
 
         paths = write_outputs(self.env, now, norm_meta, wav_bytes, ai_title, transcript, summary, ai_status)
         asyncio.get_running_loop().run_in_executor(None, scan_nextcloud, self.env)
@@ -692,6 +899,8 @@ class NoteServer:
             flush=True,
         )
 
+        tot_ms = int(round((time.monotonic() - t_req0) * 1000))
+        append_metric_event("voice", {"ep": "note", "ok": True, "gemini_ms": gem_ms, "ha_ms": 0, "total_ms": tot_ms, "bytes": len(wav_bytes)})
         resp_payload = {
             "ok": True,
             "note_type": norm_meta["note_type"],
@@ -701,7 +910,126 @@ class NoteServer:
             "summary_short": summary_short,
             "transcript": transcript or "",
             "paths": paths,
+            "timing": {"gemini_ms": gem_ms, "ha_ms": 0, "total_ms": tot_ms},
         }
+        self.recent_hashes[audio_digest] = resp_payload
+        if len(self.recent_hashes) > 64:
+            self.recent_hashes.popitem(last=False)
+        return web.json_response(resp_payload)
+
+    async def handle_voice_command(self, request: web.Request) -> web.Response:
+        """Fast single-pass voice router: home control, voice memo archive, or concise Q&A."""
+        if not self._authorized(request, self.token):
+            return web.json_response({"ok": False, "error": "unauthorized"}, status=401)
+
+        t_req0 = time.monotonic()
+        meta, wav_bytes = await self._read_audio_multipart(request)
+        if len(wav_bytes) <= 44:
+            return web.json_response({"ok": False, "error": "empty audio"}, status=400)
+
+        audio_digest = "vc_" + hashlib.sha256(wav_bytes).hexdigest()[:16]
+        if audio_digest in self.recent_hashes:
+            return web.json_response({**self.recent_hashes[audio_digest], "dedup": True})
+
+        assert self.session is not None
+        t_gem0 = time.monotonic()
+        parsed, ai_status = await call_gemini_voice_command(self.session, self.gemini_keys, wav_bytes, self.env, meta)
+        gem_ms = int(round((time.monotonic() - t_gem0) * 1000))
+        ha_ms = 0
+        now = now_local()
+        is_en = active_locale() == "en-US"
+        if not parsed:
+            tot_ms = int(round((time.monotonic() - t_req0) * 1000))
+            append_metric_event("voice", {"ep": "cmd", "ok": False, "gemini_ms": gem_ms, "ha_ms": 0, "total_ms": tot_ms, "bytes": len(wav_bytes)})
+            # Save offline/fallback voice memo so audio is never lost
+            norm_meta = normalize_meta({**meta, "note_type": "memo"})
+            paths = write_outputs(self.env, now, norm_meta, wav_bytes, None, None, None, ai_status)
+            return web.json_response(
+                {"ok": False, "intent": "error", "ai_status": ai_status, "error": ai_status, "paths": paths, "timing": {"gemini_ms": gem_ms, "ha_ms": 0, "total_ms": tot_ms}},
+                status=502,
+            )
+
+        intent = str(parsed.get("intent") or "memo").strip().lower()
+        title = str(parsed.get("title") or "").strip()[:40]
+        transcript = str(parsed.get("transcript") or "").strip()
+        reply = str(parsed.get("reply") or "").strip()
+        actions = parsed.get("actions") if isinstance(parsed.get("actions"), list) else []
+
+        if intent == "home_control" and actions:
+            t_ha0 = time.monotonic()
+            ok_cnt, errs = await execute_ha_actions(self.session, self.env, actions)
+            ha_ms = int(round((time.monotonic() - t_ha0) * 1000))
+            n_title = title or ("Smart Home" if is_en else "家電控制")
+            n_body = reply or (f"Executed {ok_cnt} action(s)" if is_en else f"已執行 {ok_cnt} 項家電操作")
+            if errs and ok_cnt == 0:
+                n_body = f"{n_body} ({errs[0][:40]})"
+            save_notice_packet(n_title, n_body)
+            bump_control_stocks_rev()
+            resp_payload = {
+                "ok": ok_cnt > 0,
+                "intent": "home_control",
+                "ai_status": ai_status,
+                "title": n_title,
+                "transcript": transcript,
+                "summary": n_body,
+                "summary_short": n_body,
+                "reply": n_body,
+                "ha_ok_count": ok_cnt,
+            }
+        elif intent == "qa":
+            n_title = title or ("Voice Reply" if is_en else "語音回覆")
+            n_body = reply or transcript or n_title
+            save_notice_packet(n_title, n_body[:260])
+            bump_control_stocks_rev()
+            resp_payload = {
+                "ok": True,
+                "intent": "qa",
+                "ai_status": ai_status,
+                "title": n_title,
+                "transcript": transcript,
+                "summary": n_body,
+                "summary_short": n_body[:160],
+                "reply": n_body,
+            }
+        else:
+            norm_meta = normalize_meta({**meta, "note_type": "memo"})
+            paths = write_outputs(self.env, now, norm_meta, wav_bytes, title, transcript, reply, ai_status)
+            asyncio.get_running_loop().run_in_executor(None, scan_nextcloud, self.env)
+            summary_short = make_short_summary(reply, transcript)
+            n_title = title or ("Voice Memo" if is_en else "語音備忘錄")
+            n_body = summary_short or transcript[:260] or ("Voice memo archived." if is_en else "語音備忘錄已存檔。")
+            append_memo_entry(
+                {
+                    "id": norm_meta["note_id"] or f"memo_{int(now.timestamp())}",
+                    "ts": now.strftime("%Y-%m-%d %H:%M"),
+                    "note_type": "memo",
+                    "book_title": "",
+                    "title": n_title,
+                    "summary": reply,
+                    "summary_short": summary_short,
+                    "transcript": transcript,
+                    "audio_name": paths.get("studio_audio_name", ""),
+                    "ai_status": ai_status,
+                    "source": "ota0",
+                }
+            )
+            save_notice_packet(n_title, n_body)
+            bump_control_stocks_rev()
+            resp_payload = {
+                "ok": True,
+                "intent": "memo",
+                "ai_status": ai_status,
+                "title": n_title,
+                "transcript": transcript,
+                "summary": reply,
+                "summary_short": summary_short,
+                "reply": n_body,
+                "paths": paths,
+            }
+
+        tot_ms = int(round((time.monotonic() - t_req0) * 1000))
+        resp_payload["timing"] = {"gemini_ms": gem_ms, "ha_ms": ha_ms, "total_ms": tot_ms}
+        append_metric_event("voice", {"ep": "cmd", "intent": intent, "ok": bool(resp_payload.get("ok")), "gemini_ms": gem_ms, "ha_ms": ha_ms, "total_ms": tot_ms, "bytes": len(wav_bytes)})
         self.recent_hashes[audio_digest] = resp_payload
         if len(self.recent_hashes) > 64:
             self.recent_hashes.popitem(last=False)
@@ -835,6 +1163,11 @@ class NoteServer:
             return web.Response(status=404)
         return web.Response(body=SLEEP_BIN_FILE.read_bytes(), content_type="application/octet-stream")
 
+    async def handle_studio_metrics(self, request: web.Request) -> web.Response:
+        if not self._authorized(request, self.sync_token):
+            return web.json_response({"ok": False, "error": "unauthorized"}, status=401)
+        return web.json_response(summarize_metrics())
+
 
 def main() -> None:
     env = load_env(ENV_PATH, populate_environ=True)
@@ -847,6 +1180,7 @@ def main() -> None:
     app.on_cleanup.append(srv.on_cleanup)
     app.router.add_get("/reading-note/health", srv.health)
     app.router.add_post("/reading-note", srv.handle_note)
+    app.router.add_post("/voice-command", srv.handle_voice_command)
     app.router.add_get("/sticky-ble-sync", srv.handle_ble_sync)
     app.router.add_get("/sticky-ha-state", srv.handle_ha_state)
     app.router.add_post("/sticky-ha-control", srv.handle_ha_control)
@@ -854,6 +1188,7 @@ def main() -> None:
     app.router.add_get("/studio", srv.handle_studio_page)
     app.router.add_get("/sticky-sleep-screen.bin", srv.handle_sleep_bin)
     app.router.add_get("/api/studio/state", srv.handle_studio_state)
+    app.router.add_get("/api/studio/metrics", srv.handle_studio_metrics)
     app.router.add_post("/api/studio/sleep-image", srv.handle_studio_sleep_image_upload)
     app.router.add_get("/api/studio/sleep-image.png", srv.handle_studio_sleep_image_png)
     app.router.add_put("/api/studio/memos/{memo_id}", srv.handle_studio_update_memo)

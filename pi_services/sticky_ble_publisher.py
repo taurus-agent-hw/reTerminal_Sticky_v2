@@ -16,6 +16,7 @@ from bleak import BleakClient, BleakScanner
 from sticky_stock_feed import (
     SYNC_CACHE_FILE,
     _as_taipei,
+    append_metric_event,
     build_env_packet,
     build_time_packet,
     fetch_all_stock_pages,
@@ -33,6 +34,7 @@ from sticky_stock_feed import (
 
 SERVICE_UUID = "7e570001-6b61-4d42-9c31-535449434b59"
 RX_CHAR_UUID = "7e570002-6b61-4d42-9c31-535449434b59"
+TX_CHAR_UUID = "7e570003-6b61-4d42-9c31-535449434b59"
 TARGET_NAME = "reTerminal-Sticky"
 
 
@@ -48,15 +50,48 @@ async def find_sticky_device(timeout: float = 10.0):
 
 
 async def write_packets_to_device(dev, packets: list[dict[str, Any]]) -> bool:
+    telem_samples: list[dict[str, Any]] = []
+
+    def _on_tx(_sender: Any, data: bytearray) -> None:
+        try:
+            obj = json.loads(bytes(data).decode("utf-8", errors="ignore"))
+            if isinstance(obj, dict) and "bat" in obj:
+                telem_samples.append(obj)
+        except Exception:
+            pass
+
     async with BleakClient(dev, timeout=6.0) as client:
+        try:
+            await client.start_notify(TX_CHAR_UUID, _on_tx)
+        except Exception:
+            pass
         mtu_chunk = max(180, min(480, int(getattr(client, "mtu_size", 185) or 185) - 3))
-        for pkt in packets:
+        total_pkts = len(packets)
+        for idx, pkt in enumerate(packets):
             raw = (json.dumps(pkt, ensure_ascii=False, separators=(",", ":")) + "\n").encode("utf-8")
+            is_last_pkt = (idx + 1 == total_pkts)
             for off in range(0, len(raw), mtu_chunk):
-                await client.write_gatt_char(RX_CHAR_UUID, raw[off : off + mtu_chunk], response=True)
+                is_final_chunk = is_last_pkt and (off + mtu_chunk >= len(raw))
+                await client.write_gatt_char(
+                    RX_CHAR_UUID, raw[off : off + mtu_chunk], response=is_final_chunk
+                )
                 if off + mtu_chunk < len(raw):
-                    await asyncio.sleep(0.015)
-            await asyncio.sleep(0.025)
+                    await asyncio.sleep(0.008)
+            await asyncio.sleep(0.01)
+        if not telem_samples:
+            try:
+                raw_tx = await client.read_gatt_char(TX_CHAR_UUID)
+                _on_tx(TX_CHAR_UUID, bytearray(raw_tx))
+            except Exception:
+                pass
+        else:
+            await asyncio.sleep(0.05)
+        try:
+            await client.stop_notify(TX_CHAR_UUID)
+        except Exception:
+            pass
+    if telem_samples:
+        append_metric_event("ota0", telem_samples[-1])
     print(f"Pushed {len(packets)} BLE packets to {dev.address} ({dev.name})", flush=True)
     return True
 
@@ -242,6 +277,7 @@ async def daemon_loop(
                     "sleep_mode": str(ctrl.get("sleep_mode") or "calendar"),
                     "clock_view": int(ctrl.get("clock_view", 0)),
                     "day_include_clock": bool(ctrl.get("day_include_clock", False)),
+                    "home_panel_lock": bool(ctrl.get("home_panel_lock", False)),
                     "power_profile": str(ctrl.get("power_profile") or "balanced"),
                     "flip_180": bool(ctrl.get("flip_180", False)),
                     "rot_mode": int(ctrl.get("rot_mode", 4 if ctrl.get("flip_180", False) else 0)),

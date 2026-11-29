@@ -94,11 +94,15 @@ button.sec{background:#fff;color:#111;border:2px solid #111}
 </div>
 <div class="row">
   <div><label id="t_fs">極速切槽 (跳過轉場圖)</label><select id="fast_sw"><option value="0">關閉 (顯示轉場)</option><option value="1">開啟 (立即重啟)</option></select></div>
+  <div><label id="t_hlock">純家電面板鎖定 (ota_1 待機不回時鐘)</label><select id="home_lock"><option value="0">關閉 (閒置回時鐘)</option><option value="1">開啟 (鎖定家電面板)</option></select></div>
+</div>
+<div class="row">
   <div><label id="t_loc">介面語系</label><select id="locale"><option value="zh-TW">繁體中文</option><option value="en-US">English</option></select></div>
+  <div><label id="t_aph">隱藏熱點 SSID</label><select id="ap_hidden"><option value="0">否 (公開名稱)</option><option value="1">是 (非公開)</option></select></div>
 </div>
 <div class="row">
   <div><label id="t_tz">時區 (IANA)</label><input id="tz" type="text" placeholder="Asia/Taipei"></div>
-  <div><label id="t_aph">隱藏熱點 SSID</label><select id="ap_hidden"><option value="0">否 (公開名稱)</option><option value="1">是 (非公開)</option></select></div>
+  <div></div>
 </div>
 <div class="row">
   <div><label id="t_aps">熱點名稱 (SSID)</label><input id="ap_ssid" type="text" placeholder="reTerminal-Sticky-Setup"></div>
@@ -340,6 +344,7 @@ async function refresh(){
     $('imu').value=s.imu_tap_wake?'1':'0';
     $('rot_mode').value=String(s.rot_mode||0);
     $('vad_auto').value=s.vad_auto_stop?'1':'0';
+    $('home_lock').value=s.home_panel_lock?'1':'0';
     $('v_txt').value=s.voice_text_only?'1':'0';
     $('quiet_en').value=(s.quiet_enabled===false)?'0':'1';
     $('clk_qp').value=s.clock_quiet_pause?'1':'0';
@@ -379,7 +384,7 @@ async function refresh(){
 async function saveCfg(){
   const rm=Number($('rot_mode').value);
   const qsh=Math.max(0,Math.min(23,Number($('q_sh').value)||22)), qeh=Math.max(0,Math.min(23,Number($('q_eh').value)||7));
-  const body={sleep_mode:$('sleep_mode').value,clock_view:Number($('clock_view').value),power_profile:$('power_profile').value,day_include_clock:$('day_clk').value==='1',locale:$('locale').value,timezone:$('tz').value.trim(),rotate_sec:Number($('rot').value),imu_tap_wake:$('imu').value==='1',rot_mode:rm,flip_180:(rm===4),vad_auto_stop:$('vad_auto').value==='1',voice_text_only:$('v_txt').value==='1',quiet_enabled:$('quiet_en').value==='1',clock_quiet_pause:$('clk_qp').value==='1',quiet_start_hour:qsh,quiet_end_hour:qeh,buzzer_enabled:$('buz_en').value==='1',fast_switch:$('fast_sw').value==='1',ap_hidden:$('ap_hidden').value==='1',ap_ssid:$('ap_ssid').value.trim()};
+  const body={sleep_mode:$('sleep_mode').value,clock_view:Number($('clock_view').value),power_profile:$('power_profile').value,day_include_clock:$('day_clk').value==='1',home_panel_lock:$('home_lock').value==='1',locale:$('locale').value,timezone:$('tz').value.trim(),rotate_sec:Number($('rot').value),imu_tap_wake:$('imu').value==='1',rot_mode:rm,flip_180:(rm===4),vad_auto_stop:$('vad_auto').value==='1',voice_text_only:$('v_txt').value==='1',quiet_enabled:$('quiet_en').value==='1',clock_quiet_pause:$('clk_qp').value==='1',quiet_start_hour:qsh,quiet_end_hour:qeh,buzzer_enabled:$('buz_en').value==='1',fast_switch:$('fast_sw').value==='1',ap_hidden:$('ap_hidden').value==='1',ap_ssid:$('ap_ssid').value.trim()};
   const pw=$('ap_pass').value.trim();
   if(pw.length>0){if(pw.length<8){note(EN?'Password must be >= 8 chars':'密碼須至少 8 碼');return;} body.ap_password=pw;}
   const r=await (await fetch('/api/config',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)})).json();
@@ -742,6 +747,7 @@ class WebStudioSession {
       doc["active_rot"] = cfg_.activeRot;
       doc["flip_180"] = cfg_.flip180;
       doc["vad_auto_stop"] = cfg_.vadAutoStop;
+      doc["home_panel_lock"] = sticky_prefs::getHomePanelLock();
       doc["voice_text_only"] = sticky_prefs::getVoiceTextOnly();
       doc["quiet_enabled"] = cfg_.quietEnabled;
       doc["clock_quiet_pause"] = cfg_.clockQuietPause;
@@ -826,6 +832,9 @@ class WebStudioSession {
       if (!doc["vad_auto_stop"].isNull()) {
         cfg_.vadAutoStop = doc["vad_auto_stop"] | false;
         sticky_prefs::setVadAutoStop(cfg_.vadAutoStop);
+      }
+      if (!doc["home_panel_lock"].isNull()) {
+        sticky_prefs::setHomePanelLock(doc["home_panel_lock"] | false);
       }
       if (!doc["voice_text_only"].isNull()) {
         sticky_prefs::setVoiceTextOnly(doc["voice_text_only"] | false);

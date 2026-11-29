@@ -6,6 +6,7 @@
 #include <EnvironmentSensor.h>
 #include <FreeInkDisplay.h>
 #include <HTTPClient.h>
+#include <I2cBusLock.h>
 #include <InputManager.h>
 #include <Microphone.h>
 #include <Network.h>
@@ -185,7 +186,7 @@ Preferences prefs;
 sticky_menu::SystemMenu sysMenu(0);
 sticky_multiboot::OkHoldTracker okTracker;
 
-constexpr uint32_t kRtcMagic = 0x53544B3C;
+constexpr uint32_t kRtcMagic = 0x53544B3D;
 constexpr unsigned long kInteractiveIdleMs = 45000UL;
 constexpr unsigned long kMenuIdleMs = 90000UL;
 constexpr unsigned long kBleTimerWindowMs = 3500UL;
@@ -239,12 +240,25 @@ struct StickyOta0RtcState {
   bool fastSwitch;
   uint8_t lastFullRefreshHour;
   bool nightSaverShown;
+  uint32_t wakeTimerCnt;
+  uint32_t wakeBtnCnt;
+  uint32_t wakeImuCnt;
+  uint32_t awakeMsTotal;
+  uint32_t epdMsTotal;
+  uint32_t epdWindowCnt;
+  uint32_t epdFullCnt;
+  uint32_t epdSkipCnt;
+  uint16_t lastRemMah;
+  int16_t lastCurMa;
 };
 
 RTC_DATA_ATTR StickyOta0RtcState rtcState = {
     0, 0, -1, 0, 0, 0, 0, 0, 0, 0, 0, 20, 22, 7, false, false, false, NAN, NAN, 0, "CST-8",
     0, 0, false, 1, 0, 0, false, (STICKY_VAD_AUTO_STOP != 0), static_cast<float>(STICKY_LAT),
-    static_cast<float>(STICKY_LON), 0, 0, true, true, false, 255, false};
+    static_cast<float>(STICKY_LON), 0, 0, true, true, false, 255, false,
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0};
+
+bool frameCacheDirty = false;
 
 struct AgendaEntry {
   char time[16] = "";
@@ -396,6 +410,7 @@ void seedRetainedFrameIfOwned() {
   if (tmp) {
     if (sticky_frame_cache::loadLastFrame(tmp, kFrame1BitSize)) {
       display.seedRetainedFrame(tmp, kFrame1BitSize);
+      canvas.seedPrevFrame(tmp, kFrame1BitSize);
     }
     free(tmp);
   }
@@ -825,6 +840,13 @@ bool applyPrefsObject(JsonObjectConst doc) {
       changed = true;
     }
   }
+  if (!doc["home_panel_lock"].isNull()) {
+    const bool nextLock = doc["home_panel_lock"] | false;
+    if (sticky_prefs::getHomePanelLock() != nextLock) {
+      sticky_prefs::setHomePanelLock(nextLock);
+      changed = true;
+    }
+  }
   const uint32_t incImgRev = doc["sleep_img_rev"] | 0u;
   if (incImgRev > 0 && incImgRev != sticky_prefs::getSleepImageRev()) {
     rtcState.sleepImgRev = incImgRev;
@@ -860,6 +882,32 @@ void applyEnvObject(JsonObjectConst doc) {
     const int16_t tMax10 = static_cast<int16_t>(std::lround((doc["weather_tmax"] | 26.0f) * 10.0f));
     const uint8_t pop = static_cast<uint8_t>(std::max(0, std::min(100, doc["weather_pop"] | 0)));
     sticky_prefs::setWeatherCache(wTs, static_cast<uint8_t>(wCode), tMin10, tMax10, pop);
+
+    sticky_prefs::HourlyWeatherSlot slots[3];
+    if (doc["weather_slots"].is<JsonArrayConst>()) {
+      int si = 0;
+      for (JsonObjectConst so : doc["weather_slots"].as<JsonArrayConst>()) {
+        if (si >= 3) break;
+        const int h = so["h"] | 255;
+        const int sc = so["code"] | 255;
+        if (h >= 0 && h <= 23 && sc >= 0 && sc < 255) {
+          slots[si].hour = static_cast<uint8_t>(h);
+          slots[si].wmoCode = static_cast<uint8_t>(sc);
+          slots[si].tempC = static_cast<int8_t>(std::max(-50, std::min(60, so["t"] | 20)));
+          slots[si].pop = static_cast<uint8_t>(std::max(0, std::min(100, so["pop"] | 0)));
+          ++si;
+        }
+      }
+    }
+    const int curCode = doc["weather_cur_code"] | wCode;
+    const int16_t curTemp10 = doc["weather_cur_temp"].isNull()
+                                  ? tMax10
+                                  : static_cast<int16_t>(std::lround((doc["weather_cur_temp"] | 22.0f) * 10.0f));
+    const uint8_t curPop = doc["weather_cur_pop"].isNull()
+                               ? pop
+                               : static_cast<uint8_t>(std::max(0, std::min(100, doc["weather_cur_pop"] | 0)));
+    sticky_prefs::setWeatherForecastCache(
+        wTs, curTemp10, static_cast<uint8_t>((curCode >= 0 && curCode < 255) ? curCode : wCode), curPop, slots);
     if (currentPage == 0) dirtyScreen = true;
   }
 }
@@ -1140,6 +1188,38 @@ bool shouldApplyThermalComp() {
   return (millis() - thermalStartMs) >= kThermalWarmupMs;
 }
 
+bool readBq27220Extras(int16_t& curMa, uint16_t& remMah) {
+  const auto& g = BoardConfig::ACTIVE.batteryGauge;
+  if (g.gaugeAddr == 0) return false;
+  const freeink::I2cBusLock busLock;
+#if SOC_I2C_NUM > 1
+  TwoWire& w = (g.i2cBus == 1) ? Wire1 : Wire;
+#else
+  TwoWire& w = Wire;
+#endif
+  auto rd16 = [&](uint8_t reg, uint16_t& out) -> bool {
+    w.beginTransmission(g.gaugeAddr);
+    w.write(reg);
+    if (w.endTransmission(false) != 0) return false;
+    if (w.requestFrom(g.gaugeAddr, static_cast<uint8_t>(2), static_cast<uint8_t>(true)) < 2) return false;
+    const uint8_t lo = w.read();
+    const uint8_t hi = w.read();
+    out = static_cast<uint16_t>(lo) | (static_cast<uint16_t>(hi) << 8);
+    return true;
+  };
+  uint16_t rawCur = 0, rawRem = 0;
+  bool ok = false;
+  if (rd16(0x0Cu, rawCur)) {
+    curMa = static_cast<int16_t>(rawCur);
+    ok = true;
+  }
+  if (rd16(0x10u, rawRem)) {
+    remMah = rawRem;
+    ok = true;
+  }
+  return ok;
+}
+
 void saveRtcState() {
   rtcState.magic = kRtcMagic;
   rtcState.currentPage = currentPage;
@@ -1171,6 +1251,7 @@ sticky_sleep_calendar::CalendarFooterTelemetry buildOta0CalTelem() {
 }
 
 [[noreturn]] void enterBoardDeepSleep(bool manualPowerOff) {
+  rtcState.awakeMsTotal += static_cast<uint32_t>(millis());
   saveRtcState();
   stopBleIfActive();
   Serial.flush();
@@ -1203,6 +1284,7 @@ sticky_sleep_calendar::CalendarFooterTelemetry buildOta0CalTelem() {
       }
       sticky_prefs::setGlassOwner(0u);
       sticky_frame_cache::saveLastFrame(fb, kFrame1BitSize);
+      frameCacheDirty = false;
       sticky_prefs::setSleepCalendarActive(true);
       manualSleepUs = sticky_sleep_calendar::computeSleepUsToNextMidnight(nowEp);
     } else if (fb) {
@@ -1221,11 +1303,16 @@ sticky_sleep_calendar::CalendarFooterTelemetry buildOta0CalTelem() {
             display, canvas, tr.msg_entering_sleep, tr.msg_release_wake_ok);
         sticky_prefs::setGlassOwner(0u);
         sticky_frame_cache::saveLastFrame(fb, kFrame1BitSize);
+        frameCacheDirty = false;
       }
     }
     sticky_multiboot::waitForWakeButtonsRelease(sticky_multiboot::kWakeMaskOkOnly);
   } else if (!manualPowerOff) {
     sticky_prefs::setSleepCalendarActive(false);
+    if (displayInited && !sysMenu.open && frameCacheDirty && display.getFrameBuffer() != nullptr) {
+      sticky_frame_cache::saveLastFrame(display.getFrameBuffer(), kFrame1BitSize);
+      frameCacheDirty = false;
+    }
   }
 
   uint64_t sleepUs = manualSleepUs;
@@ -1487,6 +1574,14 @@ std::string resolveNoteUrl() {
   return "";
 }
 
+std::string resolveVoiceCommandUrl() {
+  const std::string noteUrl = resolveNoteUrl();
+  if (noteUrl.empty()) return "";
+  const size_t pos = noteUrl.rfind("/reading-note");
+  if (pos != std::string::npos) return noteUrl.substr(0, pos) + "/voice-command";
+  return noteUrl + "/voice-command";
+}
+
 std::string resolveNoteToken() {
   char nvsBuf[128] = "";
   if (sticky_prefs::getNoteToken(nvsBuf, sizeof(nvsBuf)) && !sticky_time::isPlaceholderOrEmpty(nvsBuf)) {
@@ -1735,8 +1830,10 @@ void buildNoteEnvelope(const std::string& jsonMeta, MultipartNoteStream& stream)
 }
 
 bool uploadNoteMultipart(MultipartNoteStream& stream, std::string& outTitle, std::string& outSummary,
-                         std::string& outTranscript) {
-  const std::string noteUrl = resolveNoteUrl();
+                         std::string& outTranscript, const char* overrideUrl = nullptr,
+                         std::string* outIntent = nullptr) {
+  const std::string noteUrl =
+      (overrideUrl && overrideUrl[0] != '\0') ? std::string(overrideUrl) : resolveNoteUrl();
   if (noteUrl.empty()) return false;
   WiFiClientSecure client;
   if (sticky_time::hasValidPemCert(STICKY_ROOT_CA)) client.setCACert(STICKY_ROOT_CA);
@@ -1759,9 +1856,10 @@ bool uploadNoteMultipart(MultipartNoteStream& stream, std::string& outTitle, std
   JsonDocument respDoc;
   if (deserializeJson(respDoc, body) == DeserializationError::Ok) {
     outTitle = std::string(respDoc["title"] | "語音備忘錄");
-    outSummary = std::string(respDoc["summary_short"] | (respDoc["summary"] | ""));
+    outSummary = std::string(respDoc["reply"] | (respDoc["summary_short"] | (respDoc["summary"] | "")));
     outTranscript = std::string(respDoc["transcript"] | "");
     if (outSummary.empty()) outSummary = outTranscript;
+    if (outIntent) *outIntent = std::string(respDoc["intent"] | "memo");
   }
   return true;
 }
@@ -1999,7 +2097,7 @@ void drawMemoOverlayCard(const char* title, const char* msg, const char* btnLabe
     canvas.fillRect(bx + 20, by + 320, bw - 40, 72, true);
     canvas.drawCenteredText(kFont26, cw / 2, by + 340, btnLabel, false, true);
   }
-  display.displayBuffer(freeink::FreeInkDisplay::FAST_REFRESH);
+  canvas.presentFast();
 }
 
 void drawClockPage(bool nightSaverMode);
@@ -2026,7 +2124,7 @@ void recordAndSaveVoiceMemo(bool startedFromPureClock = false) {
   beepShort(1800, 35);
   canvas.clear(true);
   drawClockPage();
-  display.displayBuffer(freeink::FreeInkDisplay::FAST_REFRESH);
+  canvas.presentFast();
 
   pinMode(sticky_board::kPinPdmEn, OUTPUT);
   digitalWrite(sticky_board::kPinPdmEn, LOW);
@@ -2149,6 +2247,8 @@ void recordAndSaveVoiceMemo(bool startedFromPureClock = false) {
   mdoc["note_type"] = "memo";
   mdoc["locale"] = sticky_i18n::localeCode(sticky_i18n::activeLocale());
   mdoc["duration_sec"] = static_cast<float>(wavBuf.pcmSamples()) / sticky_voice_core::kSampleRate;
+  if (!isnan(rtcState.cachedTempC)) mdoc["in_temp"] = rtcState.cachedTempC;
+  if (!isnan(rtcState.cachedHumPct)) mdoc["in_hum"] = rtcState.cachedHumPct;
   std::string metaJson;
   serializeJson(mdoc, metaJson);
 
@@ -2164,15 +2264,21 @@ void recordAndSaveVoiceMemo(bool startedFromPureClock = false) {
   }
 
   bool uploaded = false;
-  std::string aiTitle, aiSummary, aiTx;
-  if (!resolveNoteUrl().empty()) {
+  std::string aiTitle, aiSummary, aiTx, aiIntent = "memo";
+  const std::string voiceUrl = resolveVoiceCommandUrl();
+  if (!voiceUrl.empty()) {
     drawMemoOverlayCard(tr.title_memo_rec, tr.msg_memo_uploading);
     if (connectWifiForBurstSync()) {
       MultipartNoteStream stream;
       stream.chunkWav = &wavBuf;
       stream.wavSize = wavBuf.totalWavBytes();
       buildNoteEnvelope(metaJson, stream);
-      uploaded = uploadNoteMultipart(stream, aiTitle, aiSummary, aiTx);
+      uploaded = uploadNoteMultipart(stream, aiTitle, aiSummary, aiTx, voiceUrl.c_str(), &aiIntent);
+      if (!uploaded && !resolveNoteUrl().empty()) {
+        // Backward-compatible fallback if backend doesn't have /voice-command
+        uploaded = uploadNoteMultipart(stream, aiTitle, aiSummary, aiTx);
+        aiIntent = "memo";
+      }
       if (uploaded) {
         sticky_sd_bridge::archiveQueuePair(wavName);
         if (sticky_sd_bridge::countQueuedWavs() > 0) {
@@ -2184,60 +2290,43 @@ void recordAndSaveVoiceMemo(bool startedFromPureClock = false) {
   }
   wavBuf.clear();
 
-  sticky_sd_bridge::MemoItem item;
-  snprintf(item.id, sizeof(item.id), "%s", noteId);
-  snprintf(item.ts, sizeof(item.ts), "%s", createdTs);
-  snprintf(item.source, sizeof(item.source), "%s", "ota0");
-  item.uploaded = uploaded;
-  if (uploaded) {
-    snprintf(item.title, sizeof(item.title), "%s", aiTitle.empty() ? "語音備忘錄" : aiTitle.c_str());
-    snprintf(item.body, sizeof(item.body), "%s", aiSummary.empty() ? aiTx.c_str() : aiSummary.c_str());
-    sticky_sd_bridge::prependMemoToSd(item, monthYm, aiTx.c_str());
-    drawMemoOverlayCard(tr.title_memo_rec, tr.msg_memo_saved);
+  if (uploaded && (aiIntent == "home_control" || aiIntent == "qa")) {
+    const char* cardHdr = (aiIntent == "home_control") ? tr.msg_voice_home_ok : tr.msg_voice_exec_done;
+    const std::string showTitle = aiTitle.empty() ? std::string(cardHdr) : aiTitle;
+    const std::string showBody = aiSummary.empty() ? aiTx : aiSummary;
+    snprintf(noticeTitle, sizeof(noticeTitle), "%s", showTitle.c_str());
+    snprintf(noticeTime, sizeof(noticeTime), "%s", createdTs);
+    snprintf(noticeBody, sizeof(noticeBody), "%s", showBody.c_str());
+    drawMemoOverlayCard(showTitle.c_str(), showBody.c_str());
+    delay(aiIntent == "qa" ? 2400 : 1000);
+    rtcState.clockView = prevClockView;
   } else {
-    snprintf(item.title, sizeof(item.title), "%s", "語音備忘錄 (待AI轉錄)");
-    snprintf(item.body, sizeof(item.body), "%s — %s", createdTs, tr.msg_memo_queued);
-    sticky_sd_bridge::prependMemoToSd(item, monthYm, nullptr);
-    drawMemoOverlayCard(tr.title_memo_rec, tr.msg_memo_queued);
+    sticky_sd_bridge::MemoItem item;
+    snprintf(item.id, sizeof(item.id), "%s", noteId);
+    snprintf(item.ts, sizeof(item.ts), "%s", createdTs);
+    snprintf(item.source, sizeof(item.source), "%s", "ota0");
+    item.uploaded = uploaded;
+    if (uploaded) {
+      snprintf(item.title, sizeof(item.title), "%s", aiTitle.empty() ? "語音備忘錄" : aiTitle.c_str());
+      snprintf(item.body, sizeof(item.body), "%s", aiSummary.empty() ? aiTx.c_str() : aiSummary.c_str());
+      sticky_sd_bridge::prependMemoToSd(item, monthYm, aiTx.c_str());
+      drawMemoOverlayCard(tr.title_memo_rec, tr.msg_memo_saved);
+    } else {
+      snprintf(item.title, sizeof(item.title), "%s", "語音備忘錄 (待AI轉錄)");
+      snprintf(item.body, sizeof(item.body), "%s — %s", createdTs, tr.msg_memo_queued);
+      sticky_sd_bridge::prependMemoToSd(item, monthYm, nullptr);
+      drawMemoOverlayCard(tr.title_memo_rec, tr.msg_memo_queued);
+    }
+    reloadMemosFromSd();
+    rtcState.clockView = prevClockView;
+    cachedMemoIdx = 0;
+    delay(850);
   }
-
-  reloadMemosFromSd();
-  rtcState.clockView = 1;
-  sticky_prefs::setClockViewMode(sticky_prefs::ClockViewMode::MemoView);
-  cachedMemoIdx = 0;
-  delay(850);
   if (runMode == RunMode::BleDashboard) setupBle();
   dirtyScreen = true;
 }
 
 // ===== Dashboard Rendering =====
-
-// Clean 3-segment Mode A dithered bottom bar (pure 1-bit + G3 Pure Black labels)
-void drawBottomActionPills(const char* middleLabel) {
-  const auto& tr = sticky_i18n::trBundle();
-  const bool land = canvas.isLandscape();
-  const int barX = land ? 388 : 16;
-  const int barY = land ? 388 : 716;
-  const int barW = land ? 394 : 448;
-  const int barH = land ? 78 : 76;
-  const int gap = 6;
-  const int segW = (barW - gap * 2) / 3;
-  const int x1 = barX + segW + gap;
-  const int x2 = x1 + segW + gap;
-  const int seg2W = (barX + barW) - x2;
-
-  auto drawSeg = [&](int sx, int sw, const char* lbl) {
-    canvas.fillRoundRectDither1Bit(sx, barY, sw, barH, 12, 12);
-    canvas.drawRoundRectColor(sx, barY, sw, barH, 12, 1, sticky_ui_theme::G3);
-    const std::string c = sticky_ui_theme::clipTextUtf8(
-        lbl, sw - 10, [&](const char* s) { return canvas.measureText(kFont20, s); });
-    canvas.drawCenteredTextColor(kFont20, sx + sw / 2, barY + (barH - 22) / 2,
-                                 c.c_str(), sticky_ui_theme::G3, true);
-  };
-  drawSeg(barX, segW, tr.pill_rec_memo);
-  drawSeg(x1, segW, middleLabel);
-  drawSeg(x2, seg2W, tr.pill_voice_asst);
-}
 
 // ===== On-Device Local Settings Panel (Zero-Recompile Direct Toggles) =====
 constexpr int kLocalSettingsTotal = 16;
@@ -2594,69 +2683,86 @@ bool handleLocalSettingsInput(bool okShort, bool upPressed, bool downPressed,
   return false;
 }
 
-// Horology-inspired mechanical watch Day/Night & True Moon Phase aperture.
+// Horology-inspired mechanical watch Day/Night, Lunar Phase & Integrated Weather State aperture.
 // Supports Mode A (1-bit ordered dither, daytime zero-flash) and Mode B (4G Night Saver).
-void drawMechanicalWatchWindow(const sticky_astro::AstroSnapshot& astro, bool isEn,
-                               int cx = 240, int hy = 186, int outerR = 76, bool modeA = true) {
-  const auto& tr = sticky_i18n::trBundle();
+void drawSkyArchWindow(const sticky_astro::AstroSnapshot& astro, bool isEn,
+                       int cx, int hy, int outerR, bool modeA, uint8_t wmoCode) {
+  (void)isEn;
   const int innerR = outerR - 4;
 
-  // Semi-circular dome (G0 airy daytime dial; Mode A dither or Mode B G2 night sky)
-  for (int dy = -innerR; dy <= 0; ++dy) {
-    const int span = static_cast<int>(std::sqrt(static_cast<float>(innerR * innerR - dy * dy)));
-    if (!astro.isDay) {
+  // Dome background: daytime stays crisp white G0; night uses subtle 25% stipple (Mode A) or G2 (Mode B)
+  if (!astro.isDay) {
+    for (int dy = -innerR; dy <= 0; ++dy) {
+      const int span = static_cast<int>(std::sqrt(static_cast<float>(innerR * innerR - dy * dy)));
+      const int py = hy + dy;
       if (modeA) {
-        const int py = hy + dy;
         for (int px = cx - span; px <= cx + span; ++px) {
-          canvas.setPixelColor(px, py, sticky_ui_theme::isOrderedDitherDot(px, py, 50)
+          canvas.setPixelColor(px, py, sticky_ui_theme::isOrderedDitherDot(px, py, 25)
                                            ? sticky_ui_theme::G3
                                            : sticky_ui_theme::G0);
         }
       } else {
-        canvas.drawHLineColor(cx - span, hy + dy, span * 2 + 1, 1, sticky_ui_theme::G2);
+        canvas.drawHLineColor(cx - span, py, span * 2 + 1, 1, sticky_ui_theme::G2);
       }
     }
   }
-  // Crisp outer horology arc bezel (G3)
+
+  // Sharp double horology arch bezel (outer 2px + subtle inner ring) + cardinal ticks
   for (int r = innerR + 1; r <= outerR; ++r) {
+    if (r == innerR + 2) continue;
     for (int deg = 0; deg <= 180; ++deg) {
       const float rad = static_cast<float>(deg) * 0.0174532925f;
       const int px = cx - static_cast<int>(std::lround(std::cos(rad) * static_cast<float>(r)));
       const int py = hy - static_cast<int>(std::lround(std::sin(rad) * static_cast<float>(r)));
       canvas.setPixelColor(px, py, sticky_ui_theme::G3);
+      if (r == outerR) canvas.setPixelColor(px, py - 1, sticky_ui_theme::G3);
     }
   }
-  canvas.drawHLineColor(cx - outerR - 14, hy, (outerR + 14) * 2, 1, sticky_ui_theme::G3);
-  canvas.drawVLineColor(cx, hy - outerR - 6, 6, 1, sticky_ui_theme::G3);
+  for (int deg = 0; deg <= 180; deg += 45) {
+    const float rad = static_cast<float>(deg) * 0.0174532925f;
+    const int x0 = cx - static_cast<int>(std::lround(std::cos(rad) * static_cast<float>(innerR - 7)));
+    const int y0 = hy - static_cast<int>(std::lround(std::sin(rad) * static_cast<float>(innerR - 7)));
+    const int x1 = cx - static_cast<int>(std::lround(std::cos(rad) * static_cast<float>(innerR)));
+    const int y1 = hy - static_cast<int>(std::lround(std::sin(rad) * static_cast<float>(innerR)));
+    canvas.drawThickLineColor(x0, y0, x1, y1, 2, astro.isDay ? sticky_ui_theme::G3 : sticky_ui_theme::G0);
+  }
+  // Crisp horizon baseline (2px) + subtle zenith index
+  canvas.drawHLineColor(cx - outerR - 10, hy, (outerR + 10) * 2, 2, sticky_ui_theme::G3);
+  canvas.drawVLineColor(cx - 1, hy - outerR - 6, 6, 2, sticky_ui_theme::G3);
 
-  const float arcDeg = 22.0f + std::max(0.0f, std::min(1.0f, astro.arcPos)) * 136.0f;
+  // Upper orbital layer: Sun or true Moon phase along the upper arch (y strictly in upper zone)
+  const float arcDeg = 28.0f + std::max(0.0f, std::min(1.0f, astro.arcPos)) * 124.0f;
   const float arcRad = arcDeg * 0.0174532925f;
-  const float orbitR = static_cast<float>(outerR) * 0.605f;
+  const float orbitR = static_cast<float>(outerR) * 0.66f;
   const int bx = cx - static_cast<int>(std::lround(std::cos(arcRad) * orbitR));
   const int by = hy - static_cast<int>(std::lround(std::sin(arcRad) * orbitR));
+  const int vKind = (wmoCode != 255u) ? sticky_ui_theme::weatherVisualKind(wmoCode) : 0;
 
   if (astro.isDay) {
-    canvas.fillCircleColor(bx, by, 10, sticky_ui_theme::G3);
+    // Draw sharp enlarged Sun orb + 2px rays (visible in all clear/partly/cloudy daytime states cleanly above clouds)
+    const int sunR = (outerR >= 124) ? 14 : 12;
+    canvas.fillCircleColor(bx, by, sunR, sticky_ui_theme::G3);
+    canvas.fillCircleColor(bx, by, std::max(5, sunR - 3), sticky_ui_theme::G0);
+    canvas.fillCircleColor(bx, by, std::max(3, sunR - 6), sticky_ui_theme::G3);
     for (int k = 0; k < 8; ++k) {
       const float a = static_cast<float>(k) * 0.78539816f;
-      const int x0 = bx + static_cast<int>(std::lround(std::cos(a) * 13.0f));
-      const int y0 = by + static_cast<int>(std::lround(std::sin(a) * 13.0f));
-      const int x1 = bx + static_cast<int>(std::lround(std::cos(a) * 17.0f));
-      const int y1 = by + static_cast<int>(std::lround(std::sin(a) * 17.0f));
-      canvas.drawLineColor(x0, y0, x1, y1, sticky_ui_theme::G3);
+      const int x0 = bx + static_cast<int>(std::lround(std::cos(a) * static_cast<float>(sunR + 4)));
+      const int y0 = by + static_cast<int>(std::lround(std::sin(a) * static_cast<float>(sunR + 4)));
+      const int x1 = bx + static_cast<int>(std::lround(std::cos(a) * static_cast<float>(sunR + 9)));
+      const int y1 = by + static_cast<int>(std::lround(std::sin(a) * static_cast<float>(sunR + 9)));
+      canvas.drawThickLineColor(x0, y0, x1, y1, 2, sticky_ui_theme::G3);
     }
   } else {
     static constexpr int8_t kStars[][2] = {
-        {-46, -24}, {-28, -50}, {-10, -58}, {14, -56}, {36, -42}, {50, -20}, {-54, -10}, {26, -26}};
+        {-76, -34}, {-52, -72}, {-14, -84}, {26, -78}, {60, -56}, {82, -26}, {-84, -14}, {44, -36}};
     for (const auto& st : kStars) {
-      const int sx = cx + st[0];
-      const int sy = hy + st[1];
-      if ((sx - bx) * (sx - bx) + (sy - by) * (sy - by) > 260) {
-        canvas.setPixelColor(sx, sy, sticky_ui_theme::G0);
-        canvas.setPixelColor(sx + 1, sy, sticky_ui_theme::G0);
+      const int sx = cx + (st[0] * outerR) / 116;
+      const int sy = hy + (st[1] * outerR) / 116;
+      if ((sx - bx) * (sx - bx) + (sy - by) * (sy - by) > 784) {
+        canvas.fillCircleColor(sx, sy, 2, sticky_ui_theme::G0);
       }
     }
-    const int mr = (outerR >= 90) ? 17 : 13;
+    const int mr = (outerR >= 124) ? 20 : 17;
     const float ph = astro.moonPhase;
     const float cosTerm = std::cos(2.0f * 3.14159265f * ph);
     const bool waxing = (ph < 0.5f);
@@ -2666,36 +2772,212 @@ void drawMechanicalWatchWindow(const sticky_astro::AstroSnapshot& astro, bool is
       const float termX = halfW * cosTerm;
       for (int dx = -xLim; dx <= xLim; ++dx) {
         const bool lit = waxing ? (static_cast<float>(dx) >= termX) : (static_cast<float>(dx) <= -termX);
-        const uint8_t unlitClr = modeA ? sticky_ui_theme::G3 : sticky_ui_theme::G1;
-        canvas.setPixelColor(bx + dx, by + dy, lit ? sticky_ui_theme::G0 : unlitClr);
+        canvas.setPixelColor(bx + dx, by + dy, lit ? sticky_ui_theme::G0 : sticky_ui_theme::G3);
       }
     }
     canvas.drawCircleColor(bx, by, mr, sticky_ui_theme::G3);
+    canvas.drawCircleColor(bx, by, mr + 1, sticky_ui_theme::G0);
   }
 
-  char cap[56];
-  if (astro.isDay) {
-    snprintf(cap, sizeof(cap), tr.lbl_sun_fmt,
-             astro.sunriseMin / 60, astro.sunriseMin % 60,
-             astro.sunsetMin / 60, astro.sunsetMin % 60);
-  } else {
-    snprintf(cap, sizeof(cap), "%s (%d%%) · %02d:%02d",
-             sticky_astro::moonPhaseLabel(astro.moonPhaseIdx, isEn),
-             astro.moonIllumPct, astro.sunriseMin / 60, astro.sunriseMin % 60);
+  // Lower-middle horizon weather layer: strictly separated from upper celestial center (never overlaps orb!)
+  if (vKind >= 1) {
+    // Shift cloud to lower-right (or lower-left if orb itself sits right-low) near horizon
+    const int cCx = (bx > cx + outerR / 6 && by > hy - outerR / 2)
+                        ? (cx - (outerR * 30) / 100)
+                        : (cx + (outerR * 30) / 100);
+    const int cCy = hy - (outerR >= 124 ? 25 : 22);
+    const int rL = (outerR >= 124) ? 10 : 8;
+    const int rM = (outerR >= 124) ? 14 : 12;
+    const int rR = (outerR >= 124) ? 10 : 8;
+    const int clW = (outerR >= 124) ? 46 : 38;
+    const int lx = cCx - clW / 2 + rL;
+    const int rx = cCx + clW / 2 - rR;
+    // Bold 3px black cloud silhouette carved clean white inside
+    canvas.fillCircleColor(lx, cCy + 2, rL + 3, sticky_ui_theme::G3);
+    canvas.fillCircleColor(cCx - 2, cCy - 5, rM + 3, sticky_ui_theme::G3);
+    canvas.fillCircleColor(rx, cCy + 3, rR + 3, sticky_ui_theme::G3);
+    canvas.fillRectColor(lx, cCy - 2, rx - lx + 1, rL + 8, sticky_ui_theme::G3);
+
+    canvas.fillCircleColor(lx, cCy + 2, rL, sticky_ui_theme::G0);
+    canvas.fillCircleColor(cCx - 2, cCy - 5, rM, sticky_ui_theme::G0);
+    canvas.fillCircleColor(rx, cCy + 3, rR, sticky_ui_theme::G0);
+    canvas.fillRectColor(lx, cCy, rx - lx + 1, rL + 3, sticky_ui_theme::G0);
+
+    if (vKind == 3) {
+      const uint8_t dropClr = astro.isDay ? sticky_ui_theme::G3 : sticky_ui_theme::G0;
+      const int ry0 = cCy + rL + 7;
+      const int ry1 = std::min(hy - 2, ry0 + 9);
+      for (int d = -1; d <= 1; ++d) {
+        const int rx0 = cCx + d * 10;
+        canvas.drawThickLineColor(rx0, ry0, rx0 - 4, ry1, 2, dropClr);
+      }
+    } else if (vKind == 4) {
+      const uint8_t boltClr = astro.isDay ? sticky_ui_theme::G3 : sticky_ui_theme::G0;
+      const int ly = cCy + rL + 6;
+      const int lyBot = std::min(hy - 2, ly + 11);
+      const int lyMid = (ly + lyBot) / 2;
+      canvas.drawThickLineColor(cCx + 2, ly, cCx - 4, lyMid, 2, boltClr);
+      canvas.drawThickLineColor(cCx - 4, lyMid, cCx + 3, lyMid, 2, boltClr);
+      canvas.drawThickLineColor(cCx + 3, lyMid, cCx - 3, lyBot, 2, boltClr);
+    }
   }
-  canvas.drawCenteredTextColor(kFont20, cx, hy + 10, cap, sticky_ui_theme::G3);
+
+  // Zero Chinese captions! Keep only minimalist monospaced sunrise / sunset horizon times
+  char upTxt[16], dnTxt[16];
+  snprintf(upTxt, sizeof(upTxt), "↑%02d:%02d", astro.sunriseMin / 60, astro.sunriseMin % 60);
+  snprintf(dnTxt, sizeof(dnTxt), "↓%02d:%02d", astro.sunsetMin / 60, astro.sunsetMin % 60);
+  canvas.drawTextColor(kFont20, cx - outerR - 6, hy + 6, upTxt, sticky_ui_theme::G3, false);
+  canvas.drawRightTextColor(kFont20, cx + outerR + 6, hy + 6, dnTxt, sticky_ui_theme::G3, false);
 }
 
-void drawCompactBatteryHeader(int x, int y, uint16_t pct, bool hasPct, bool chg) {
-  // Minimalist horizontal battery icon + % (G3 Pure Black high contrast)
-  canvas.drawRectColor(x, y + 3, 26, 14, 1, sticky_ui_theme::G3);
-  canvas.fillRectColor(x + 26, y + 7, 3, 6, sticky_ui_theme::G3);
+void drawMinimalBatteryHeader(int x, int y, uint16_t pct, bool hasPct, bool chg, bool usb) {
+  // Pure horizontal battery shell: NO % text in 21..100% normal mode
+  canvas.drawRectColor(x, y, 30, 14, 2, sticky_ui_theme::G3);
+  canvas.fillRectColor(x + 30, y + 4, 3, 6, sticky_ui_theme::G3);
+  const int effPct = hasPct ? static_cast<int>(pct) : 0;
   if (hasPct) {
-    const int fillW = std::max(0, std::min(22, (static_cast<int>(pct) * 22) / 100));
-    if (fillW > 0) canvas.fillRectColor(x + 2, y + 5, fillW, 10, sticky_ui_theme::G3);
-    char bStr[20];
-    snprintf(bStr, sizeof(bStr), "%u%%%s", pct, chg ? "+" : "");
-    canvas.drawTextColor(kFont20, x + 34, y, bStr, sticky_ui_theme::G3, false);
+    const int fillW = std::max(0, std::min(24, (effPct * 24) / 100));
+    if (fillW > 0) canvas.fillRectColor(x + 3, y + 3, fillW, 8, sticky_ui_theme::G3);
+  }
+  if (usb || chg) {
+    // Overlay crisp lightning bolt inside battery with 1px white halo for contrast over filled bar
+    const int bx = x + 7;
+    const int by = y - 1;
+    for (int r = 0; r < 16; ++r) {
+      const uint16_t row = sticky_ui_theme::kIconBolt16.rows[r];
+      for (int c = 0; c < 16; ++c) {
+        if (row & (0x8000u >> c)) {
+          for (int dy = -1; dy <= 1; ++dy) {
+            for (int dx = -1; dx <= 1; ++dx) {
+              canvas.setPixelColor(bx + c + dx, by + r + dy, sticky_ui_theme::G0);
+            }
+          }
+        }
+      }
+    }
+    canvas.drawIcon16(sticky_ui_theme::kIconBolt16, bx, by, sticky_ui_theme::G3);
+  } else if (hasPct && effPct <= 20) {
+    char warn[12];
+    snprintf(warn, sizeof(warn), "! %u%%", pct);
+    canvas.drawTextColor(kFont20, x + 38, y - 5, warn, sticky_ui_theme::G3, true);
+  }
+}
+
+void drawMinimalistDateRow(int centerX, int rowY, const struct tm& loc, bool hasTime,
+                           const sticky_lunar::LunarDate& lunar, bool isEn) {
+  static constexpr const char* kWkZh[7] = {"日", "一", "二", "三", "四", "五", "六"};
+  static constexpr const char* kWkEn[7] = {"S", "M", "T", "W", "T", "F", "S"};
+  char mmdd[12];
+  char wk[8];
+  char lun[20] = "";
+  if (hasTime) {
+    snprintf(mmdd, sizeof(mmdd), "%02d/%02d", loc.tm_mon + 1, loc.tm_mday);
+    const int wd = std::max(0, std::min(6, loc.tm_wday));
+    snprintf(wk, sizeof(wk), "%s", isEn ? kWkEn[wd] : kWkZh[wd]);
+    if (lunar.valid) {
+      snprintf(lun, sizeof(lun), lunar.isLeap ? "農 閏%u/%u" : "農 %u/%u",
+               static_cast<unsigned>(lunar.month), static_cast<unsigned>(lunar.day));
+    }
+  } else {
+    snprintf(mmdd, sizeof(mmdd), "%s", rtcDateStr);
+    snprintf(wk, sizeof(wk), "--");
+  }
+  const bool isWeekend = hasTime && (loc.tm_wday == 0 || loc.tm_wday == 6);
+  const int mmddW = canvas.measureText(kFont26, mmdd);
+  constexpr int pillW = 36;
+  constexpr int pillH = 36;  // kFont26 CJK ink height=24px -> 6px top/bottom pad (>=5px)
+  const int lunW = lun[0] ? canvas.measureText(kFont26, lun) : 0;
+  constexpr int gap = 12;
+  const int totalW = mmddW + gap + pillW + (lunW > 0 ? (gap + lunW) : 0);
+  int x = centerX - totalW / 2;
+
+  canvas.drawTextCenteredInBox(kFont26, x, rowY, mmddW, pillH, mmdd, sticky_ui_theme::G3, false);
+  x += mmddW + gap;
+  if (isWeekend) {
+    canvas.fillRoundRectColor(x, rowY, pillW, pillH, 10, sticky_ui_theme::G3);
+    canvas.drawTextCenteredInBox(kFont26, x, rowY, pillW, pillH, wk, sticky_ui_theme::G0, false);
+  } else {
+    canvas.fillRoundRectColor(x, rowY, pillW, pillH, 10, sticky_ui_theme::G0);
+    canvas.drawRoundRectColor(x, rowY, pillW, pillH, 10, 2, sticky_ui_theme::G3);
+    canvas.drawTextCenteredInBox(kFont26, x, rowY, pillW, pillH, wk, sticky_ui_theme::G3, false);
+  }
+  if (lunW > 0) {
+    x += pillW + gap;
+    canvas.drawTextCenteredInBox(kFont26, x, rowY, lunW, pillH, lun, sticky_ui_theme::G3, false);
+  }
+}
+
+void drawNordicHouseWeather(int x, int peakY, int groundY, int totalW,
+                            bool hasEnv, float inTempC, float inHumPct,
+                            bool hasWeather, int outTMin, int outTMax, uint8_t outPop) {
+  // Architectural Nordic low-pitched roof house (no outer rectangular border, no 室內/室外 labels)
+  const int houseW = (totalW >= 400) ? 196 : 162;
+  const int houseX = x + 12;
+  const int eavePad = 10;
+  const int roofPeakX = houseX + houseW / 2;
+  const int eaveY = peakY + ((totalW >= 400) ? 48 : 44);
+
+  // Subtle 12.5% dither inside upper gable triangle ONLY; walls interior strictly pure G0 white
+  for (int py = peakY + 2; py < eaveY; ++py) {
+    const float t = static_cast<float>(py - peakY) / static_cast<float>(std::max(1, eaveY - peakY));
+    const int halfSpan = static_cast<int>(t * static_cast<float>(houseW / 2));
+    for (int px = roofPeakX - halfSpan; px <= roofPeakX + halfSpan; ++px) {
+      if (sticky_ui_theme::isOrderedDitherDot(px, py, 12)) {
+        canvas.setPixelColor(px, py, sticky_ui_theme::G3);
+      }
+    }
+  }
+  canvas.drawThickLineColor(houseX - eavePad, eaveY, roofPeakX, peakY, 3, sticky_ui_theme::G3);
+  canvas.drawThickLineColor(roofPeakX, peakY, houseX + houseW + eavePad, eaveY, 3, sticky_ui_theme::G3);
+  canvas.drawVLineColor(houseX - 1, eaveY - 4, groundY - eaveY + 4, 3, sticky_ui_theme::G3);
+  canvas.drawVLineColor(houseX + houseW - 1, eaveY - 4, groundY - eaveY + 4, 3, sticky_ui_theme::G3);
+  // Continuous ground baseline separating indoor & outdoor floor
+  canvas.drawHLineColor(x, groundY, totalW, 3, sticky_ui_theme::G3);
+
+  // Inside house: Big indoor temp + droplet humidity
+  char inTStr[16] = "--°";
+  char inHStr[12] = "--%";
+  if (hasEnv) {
+    snprintf(inTStr, sizeof(inTStr), "%.1f°", inTempC);
+    snprintf(inHStr, sizeof(inHStr), "%.0f%%", inHumPct);
+  }
+  const int inTempY = eaveY + ((totalW >= 400) ? 10 : 8);
+  canvas.drawCenteredTextColor(kFont42, roofPeakX, inTempY, inTStr, sticky_ui_theme::G3, false);
+
+  const int humW = canvas.measureText(kFont26, inHStr);
+  const int humGrpW = 18 + humW;
+  const int humX = roofPeakX - humGrpW / 2;
+  const int humY = groundY - 38;
+  canvas.drawIcon16(sticky_ui_theme::kIconDroplet16, humX, humY + 9, sticky_ui_theme::G3);
+  canvas.drawTextColor(kFont26, humX + 18, humY, inHStr, sticky_ui_theme::G3, false);
+
+  // Minimal geometric Nordic pine tree on far right ground
+  const int treeCx = x + totalW - 18;
+  canvas.drawVLineColor(treeCx - 1, groundY - 12, 12, 3, sticky_ui_theme::G3);
+  canvas.drawThickLineColor(treeCx - 11, groundY - 11, treeCx, groundY - 30, 2, sticky_ui_theme::G3);
+  canvas.drawThickLineColor(treeCx, groundY - 30, treeCx + 11, groundY - 11, 2, sticky_ui_theme::G3);
+  canvas.drawHLineColor(treeCx - 11, groundY - 11, 23, 2, sticky_ui_theme::G3);
+
+  // Outdoor open zone: Today's min–max temperature range + conditional rain POP (>= 10% only)
+  const int outLeft = houseX + houseW + 14;
+  const int outRight = treeCx - 16;
+  const int outW = std::max(80, outRight - outLeft);
+  const int outCx = outLeft + outW / 2;
+  char rngStr[20] = "--°–--°";
+  if (hasWeather) {
+    snprintf(rngStr, sizeof(rngStr), "%d°–%d°", outTMin, outTMax);
+  }
+  const StickyFont& rngFont = (canvas.measureText(kFont36, rngStr) <= outW) ? kFont36 : kFont30;
+  canvas.drawCenteredTextColor(rngFont, outCx, inTempY + 4, rngStr, sticky_ui_theme::G3, false);
+
+  if (hasWeather && outPop >= 10u) {
+    char popStr[12];
+    snprintf(popStr, sizeof(popStr), "%u%%", static_cast<unsigned>(outPop));
+    const int pw = canvas.measureText(kFont26, popStr);
+    const int pGrpW = 20 + pw;
+    const int px = outCx - pGrpW / 2;
+    canvas.drawIcon16(sticky_ui_theme::kIconUmbrella16, px, humY + 9, sticky_ui_theme::G3);
+    canvas.drawTextColor(kFont26, px + 20, humY, popStr, sticky_ui_theme::G3, false);
   }
 }
 
@@ -2704,22 +2986,13 @@ void drawClockPage(bool nightSaverMode) {
   const bool isEn = (sticky_i18n::activeLocale() == sticky_i18n::Locale::EnUs);
   const bool land = canvas.isLandscape();
   const int cw = canvas.width();
-  canvas.drawPageDots(cw - 74, 28, 0, 4);
-  canvas.drawDotsMenuIcon(cw - 32, 28, true);
+  canvas.drawHamburgerMenuIcon(cw - 28, land ? 20 : 23, true);
 
   uint16_t pct = 100;
   const bool hasPct = battery.readPercentageChecked(pct);
   const bool chg = battery.isCharging();
-  if (hasPct && pct < sticky_board::kLowBatteryPct && !chg && !cachedUsbAttached) {
-    char batWarn[24];
-    snprintf(batWarn, sizeof(batWarn), tr.lbl_low_bat_warn_fmt, pct);
-    canvas.drawTextColor(kFont20, 20, 18, batWarn, sticky_ui_theme::G3, true);
-  } else if (!nightSaverMode && rtcState.clockView == 0 && cachedQueuedCount > 0) {
-    char qTag[24];
-    snprintf(qTag, sizeof(qTag), tr.lbl_queued_short_fmt, static_cast<unsigned>(cachedQueuedCount));
-    canvas.drawTextColor(kFont20, 20, 18, qTag, sticky_ui_theme::G3, true);
-  } else if (rtcState.clockView == 0) {
-    drawCompactBatteryHeader(20, 18, pct, hasPct, chg);
+  if (rtcState.clockView == 0) {
+    drawMinimalBatteryHeader(20, land ? 12 : 16, pct, hasPct, chg, cachedUsbAttached);
   }
 
   if (interactiveInited) {
@@ -2734,248 +3007,137 @@ void drawClockPage(bool nightSaverMode) {
 
   struct tm loc{};
   const uint32_t nowEp = rtcNowEpoch(&loc);
+  const sticky_lunar::LunarDate lunar =
+      (nowEp > 0) ? sticky_lunar::gregorianToLunar(loc.tm_year + 1900, loc.tm_mon + 1, loc.tm_mday)
+                  : sticky_lunar::LunarDate{};
 
   char dateLine[64];
   if (nowEp > 0) {
-    const auto lunar = sticky_lunar::gregorianToLunar(loc.tm_year + 1900, loc.tm_mon + 1, loc.tm_mday);
     char lbuf[28] = "";
     if (isEn) sticky_lunar::formatLunarEn(lunar, lbuf, sizeof(lbuf));
     else sticky_lunar::formatLunarZh(lunar, lbuf, sizeof(lbuf));
-    if (lbuf[0] != '\0') {
-      snprintf(dateLine, sizeof(dateLine), "%s %s · %s", rtcDateStr, rtcWeekdayStr, lbuf);
-    } else {
-      snprintf(dateLine, sizeof(dateLine), "%s   %s", rtcDateStr, rtcWeekdayStr);
-    }
+    if (lbuf[0] != '\0') snprintf(dateLine, sizeof(dateLine), "%s %s · %s", rtcDateStr, rtcWeekdayStr, lbuf);
+    else snprintf(dateLine, sizeof(dateLine), "%s   %s", rtcDateStr, rtcWeekdayStr);
   } else {
     snprintf(dateLine, sizeof(dateLine), "%s   %s", rtcDateStr, rtcWeekdayStr);
   }
 
   if (rtcState.clockView == 0) {
-    const auto astro = (nowEp > 0)
-                           ? sticky_astro::computeAstro(static_cast<time_t>(nowEp), loc,
-                                                        rtcState.latDeg, rtcState.lonDeg)
-                           : sticky_astro::AstroSnapshot{};
-    const bool isEco = (rtcState.powerProfile == static_cast<uint8_t>(sticky_prefs::PowerProfile::Eco));
-
-    bool hasEnv = (!isnan(rtcState.cachedTempC) && !isnan(rtcState.cachedHumPct));
-    char envLine[64] = "";
-    if (hasEnv) {
-      const bool comp = shouldApplyThermalComp();
-      const float shownTempC = comp ? (rtcState.cachedTempC + sticky_board::kUsbThermalCompC) : rtcState.cachedTempC;
-      snprintf(envLine, sizeof(envLine), tr.lbl_indoor_env_fmt,
-               shownTempC, comp ? " ⚡" : "", rtcState.cachedHumPct);
+    sticky_astro::AstroSnapshot astro = (nowEp > 0)
+                                            ? sticky_astro::computeAstro(static_cast<time_t>(nowEp), loc,
+                                                                         rtcState.latDeg, rtcState.lonDeg)
+                                            : sticky_astro::AstroSnapshot{};
+    if (!astro.valid) {
+      astro.valid = true;
+      astro.isDay = (loc.tm_hour >= 6 && loc.tm_hour < 18) || (nowEp == 0);
+      astro.sunriseMin = 360;
+      astro.sunsetMin = 1080;
+      astro.arcPos = 0.45f;
+      astro.moonPhase = 0.25f;
     }
+
+    const bool hasEnv = (!isnan(rtcState.cachedTempC) && !isnan(rtcState.cachedHumPct));
+    const float shownTempC = hasEnv
+                                 ? (shouldApplyThermalComp() ? (rtcState.cachedTempC + sticky_board::kUsbThermalCompC)
+                                                             : rtcState.cachedTempC)
+                                 : NAN;
     sticky_prefs::WeatherCache wth{};
-    bool hasWeather = (nowEp > 0 && sticky_prefs::getWeatherCache(wth) &&
-                       nowEp >= wth.ts && (nowEp - wth.ts) <= sticky_sleep_calendar::kWeatherMaxAgeSec);
-    char wLine[64] = "";
-    if (hasWeather) {
-      const int tMin = (wth.tMin10 + (wth.tMin10 >= 0 ? 5 : -5)) / 10;
-      const int tMax = (wth.tMax10 + (wth.tMax10 >= 0 ? 5 : -5)) / 10;
-      const char* wLbl = sticky_sleep_calendar::detail::wmoLabel(wth.wmoCode, isEn);
-      if (wth.pop >= 20) snprintf(wLine, sizeof(wLine), tr.lbl_weather_outdoor_pop_fmt, wLbl, tMin, tMax, static_cast<unsigned>(wth.pop));
-      else snprintf(wLine, sizeof(wLine), tr.lbl_weather_outdoor_fmt, wLbl, tMin, tMax);
-    }
-
+    const bool hasWeather = (nowEp > 0 && sticky_prefs::getWeatherCache(wth) &&
+                             nowEp >= wth.ts && (nowEp - wth.ts) <= sticky_sleep_calendar::kWeatherMaxAgeSec);
+    const uint8_t effWmo = (hasWeather && wth.hasCur && wth.curWmoCode != 255u) ? wth.curWmoCode : wth.wmoCode;
+    const int outTMin = hasWeather ? ((wth.tMin10 + (wth.tMin10 >= 0 ? 5 : -5)) / 10) : 0;
+    const int outTMax = hasWeather ? ((wth.tMax10 + (wth.tMax10 >= 0 ? 5 : -5)) / 10) : 0;
+    const uint8_t outPop = hasWeather ? std::max(wth.hasCur ? wth.curPop : static_cast<uint8_t>(0), wth.pop) : 0u;
     const bool modeA = !nightSaverMode;
-    auto drawInfoSurface = [&](int x, int y, int w, int h, int r) {
-      if (modeA) {
-        canvas.fillRoundRectDither1Bit(x, y, w, h, r, 12);
-        canvas.drawRoundRectColor(x, y, w, h, r, 1, sticky_ui_theme::G3);
-      } else {
-        canvas.fillRoundRectColor(x, y, w, h, r, sticky_ui_theme::G1);
+
+    auto isNightHour = [&](uint8_t hr) -> bool {
+      const int mins = static_cast<int>(hr) * 60 + 30;
+      if (astro.sunriseMin > 0 && astro.sunsetMin > astro.sunriseMin) {
+        return (mins < astro.sunriseMin) || (mins >= astro.sunsetMin);
       }
+      return (hr < 6u || hr >= 18u);
     };
 
-    char memoBtn[24];
-    if (!cachedMemos.empty()) {
-      snprintf(memoBtn, sizeof(memoBtn), "%s(%u)", tr.pill_memos, static_cast<unsigned>(cachedMemos.size()));
-    } else {
-      snprintf(memoBtn, sizeof(memoBtn), "%s", tr.pill_memos);
-    }
-
-    auto formatMemoDigest = [&](size_t idx, char* out, size_t outSz) {
-      const auto& m = cachedMemos[idx];
-      const char* t = m.title;
-      const char* b = m.body;
-      if (b[0] != '\0' && strcmp(b, t) != 0) {
-        snprintf(out, outSz, "■ %s · %s", t, b);
+    // Borderless light 12.5% dither card with 42-44px huge vector weather icons & dynamic POP
+    auto drawUnboxedForecastStrip = [&](int fx, int fy, int fw, int fh, int iconSz) {
+      if (modeA) {
+        canvas.fillRoundRectDither1Bit(fx, fy, fw, fh, 14, 12);
       } else {
-        snprintf(out, outSz, "■ %s", t);
+        canvas.fillRoundRectColor(fx, fy, fw, fh, 14, sticky_ui_theme::G1);
+      }
+      const int colW = fw / 3;
+      for (int i = 0; i < 3; ++i) {
+        const int colX = fx + i * colW;
+        const int colCx = colX + colW / 2;
+        if (i > 0) canvas.drawVLineColor(colX, fy + 14, fh - 28, 1, sticky_ui_theme::G3);
+        const auto& sl = wth.slots[i];
+        char hrTxt[12];
+        if (hasWeather && sl.hour <= 23u && sl.wmoCode != 255u) {
+          snprintf(hrTxt, sizeof(hrTxt), "%02u:00", static_cast<unsigned>(sl.hour));
+          canvas.drawCenteredTextColor(kFont20, colCx, fy + 6, hrTxt, sticky_ui_theme::G3, false);
+          const int vK = sticky_ui_theme::weatherVisualKind(sl.wmoCode);
+          canvas.drawWeatherVectorIcon(colCx, fy + 58, iconSz, vK, isNightHour(sl.hour));
+          char tTxt[12];
+          snprintf(tTxt, sizeof(tTxt), "%d°", static_cast<int>(sl.tempC));
+          const StickyFont& tf = (fh >= 168) ? kFont28 : kFont30;
+          canvas.drawCenteredTextColor(tf, colCx, fy + fh - 68, tTxt, sticky_ui_theme::G3, false);
+          if (sl.pop >= 10u) {
+            char pTxt[12];
+            snprintf(pTxt, sizeof(pTxt), "%u%%", static_cast<unsigned>(sl.pop));
+            const int pw = canvas.measureText(kFont20, pTxt);
+            const int grpW = 18 + pw;
+            const int px = colCx - grpW / 2;
+            const int py = fy + fh - 32;
+            canvas.drawIcon16(sticky_ui_theme::kIconUmbrella16, px, py + 4, sticky_ui_theme::G3);
+            canvas.drawTextColor(kFont20, px + 18, py, pTxt, sticky_ui_theme::G3, false);
+          }
+        } else {
+          snprintf(hrTxt, sizeof(hrTxt), "+%dh", (i + 1) * 3);
+          canvas.drawCenteredTextColor(kFont20, colCx, fy + 10, hrTxt, sticky_ui_theme::G3, false);
+          canvas.drawWeatherVectorIcon(colCx, fy + 64, iconSz, 2, isNightHour(static_cast<uint8_t>((loc.tm_hour + (i + 1) * 3) % 24)));
+          canvas.drawCenteredTextColor(kFont28, colCx, fy + fh - 56, "--°", sticky_ui_theme::G3, false);
+        }
       }
     };
 
     if (!land) {
+      // Portrait (480 x 800): Balanced 3-band minimalist Time-First composition
       if (nightSaverMode) {
-        if (astro.valid) {
-          sticky_astro::AstroSnapshot nightAstro = astro;
-          nightAstro.isDay = false;
-          drawMechanicalWatchWindow(nightAstro, isEn, 240, 260, 108, false);
-        }
-        drawInfoSurface(56, 318, 368, 52, 12);
-        canvas.drawCenteredTextColor(kFont20, 240, 333, tr.lbl_night_saver, sticky_ui_theme::G3, true);
-        canvas.drawCenteredTextColor(kFont26, 240, 392, dateLine, sticky_ui_theme::G3, true);
-        canvas.drawHLineColor(80, 438, 320, 1, sticky_ui_theme::G3);
-        int infoY = 458;
-        if (hasEnv) {
-          drawInfoSurface(36, infoY, 408, 46, 10);
-          canvas.drawCenteredTextColor(kFont20, 240, infoY + 12, envLine, sticky_ui_theme::G3);
-          infoY += 56;
-        }
-        if (hasWeather) {
-          drawInfoSurface(36, infoY, 408, 46, 10);
-          canvas.drawCenteredTextColor(kFont20, 240, infoY + 12, wLine, sticky_ui_theme::G3);
-        }
-        drawBottomActionPills(memoBtn);
-        return;
-      }
-
-      if (astro.valid) {
-        drawMechanicalWatchWindow(astro, isEn, 240, 174, 72, true);
-        canvas.drawCenteredTextColor(kFont120, 240, 218, rtcHmStr, sticky_ui_theme::G3, false);
-        int curY = 374;
-        if (isEco) {
-          drawInfoSurface(140, curY, 200, 32, 10);
-          canvas.drawCenteredTextColor(kFont20, 240, curY + 5, tr.lbl_eco_approx, sticky_ui_theme::G3, true);
-          curY += 42;
-        }
-        canvas.drawCenteredTextColor(kFont20, 240, curY, dateLine, sticky_ui_theme::G3, true);
-        canvas.drawHLineColor(110, curY + 32, 260, 1, sticky_ui_theme::G3);
+        sticky_astro::AstroSnapshot nightAstro = astro;
+        nightAstro.isDay = false;
+        drawSkyArchWindow(nightAstro, isEn, 240, 200, 132, false, hasWeather ? effWmo : 255);
+        canvas.fillRoundRectColor(80, 254, 320, 48, 12, sticky_ui_theme::G1);
+        canvas.drawCenteredTextColor(kFont20, 240, 267, tr.lbl_night_saver, sticky_ui_theme::G3, true);
+        drawMinimalistDateRow(240, 344, loc, nowEp > 0, lunar, isEn);
       } else {
-        canvas.drawCenteredTextColor(kFont120, 240, 162, rtcHmStr, sticky_ui_theme::G3, false);
-        int curY = 320;
-        if (isEco) {
-          drawInfoSurface(140, curY, 200, 32, 10);
-          canvas.drawCenteredTextColor(kFont20, 240, curY + 5, tr.lbl_eco_approx, sticky_ui_theme::G3, true);
-          curY += 42;
-        }
-        canvas.drawCenteredTextColor(kFont26, 240, curY, dateLine, sticky_ui_theme::G3, true);
-        canvas.drawHLineColor(110, curY + 40, 260, 1, sticky_ui_theme::G3);
+        drawSkyArchWindow(astro, isEn, 240, 178, 132, true, hasWeather ? effWmo : 255);
+        canvas.drawCenteredTextColor(kFont156, 240, 222, rtcHmStr, sticky_ui_theme::G3, false);
+        drawMinimalistDateRow(240, 354, loc, nowEp > 0, lunar, isEn);
       }
-
-      int infoY = astro.valid ? (isEco ? 464 : 426) : (isEco ? 426 : 388);
-      if (hasEnv || hasWeather) {
-        const int cardH = (hasEnv && hasWeather) ? 84 : 46;
-        drawInfoSurface(28, infoY, 424, cardH, 12);
-        int ty = infoY + 12;
-        if (hasEnv) {
-          canvas.drawCenteredTextColor(kFont20, 240, ty, envLine, sticky_ui_theme::G3);
-          ty += 34;
-        }
-        if (hasWeather) {
-          const auto& wIco = sticky_ui_theme::weatherIcon16(wth.wmoCode);
-          const int ww = canvas.measureText(kFont20, wLine);
-          const int wx0 = 240 - (24 + ww) / 2;
-          canvas.drawIcon16(wIco, wx0, ty + 2, sticky_ui_theme::G3);
-          canvas.drawTextColor(kFont20, wx0 + 24, ty, wLine, sticky_ui_theme::G3);
-        }
-        infoY += cardH + 12;
-      }
-
-      // Fill lower blank space neatly with 1-2 recent memo summaries and/or agenda items
-      if (!cachedMemos.empty() && infoY + 54 <= 704) {
-        const int maxLines = (cachedMemos.size() >= 2 && infoY + 96 <= 704) ? 2 : 1;
-        const int cardH = (maxLines == 2) ? 94 : 62;
-        drawInfoSurface(28, infoY, 424, cardH, 12);
-        int ly = infoY + 10;
-        canvas.drawTextColor(kFont20, 44, ly, tr.pill_memos, sticky_ui_theme::G3, true);
-        ly += 24;
-        for (int m = 0; m < maxLines && m < static_cast<int>(cachedMemos.size()); ++m) {
-          char mLine[96];
-          formatMemoDigest(static_cast<size_t>(m), mLine, sizeof(mLine));
-          const std::string c = sticky_ui_theme::clipTextUtf8(
-              mLine, 392, [&](const char* s) { return canvas.measureText(kFont20, s); });
-          canvas.drawTextColor(kFont20, 44, ly, c.c_str(), sticky_ui_theme::G3, false);
-          ly += 26;
-        }
-        infoY += cardH + 10;
-      }
-      if (!cachedAgenda.empty() && infoY + 46 <= 704) {
-        const auto& a = cachedAgenda[0];
-        char agLine[96];
-        if (a.time[0] != '\0') snprintf(agLine, sizeof(agLine), "● %s  %s", a.time, a.title);
-        else snprintf(agLine, sizeof(agLine), "● %s", a.title);
-        drawInfoSurface(28, infoY, 424, 46, 12);
-        const std::string c = sticky_ui_theme::clipTextUtf8(
-            agLine, 392, [&](const char* s) { return canvas.measureText(kFont20, s); });
-        canvas.drawTextColor(kFont20, 44, infoY + 12, c.c_str(), sticky_ui_theme::G3, false);
-      }
-      drawBottomActionPills(memoBtn);
+      drawNordicHouseWeather(24, 412, 565, 432, hasEnv, shownTempC, rtcState.cachedHumPct,
+                             hasWeather, outTMin, outTMax, outPop);
+      drawUnboxedForecastStrip(24, 590, 432, 166, 44);
+      canvas.drawPageCapsule(240, 780, 0, 4);
       return;
     }
 
-    // Landscape 2-Column Design Clock (800x480)
-    canvas.drawVLineColor(372, 48, 408, 1, sticky_ui_theme::G3);
+    // Landscape (800 x 480): Time-First Hero Top (~55%) + Aligned Bottom Companion (~45%)
     if (nightSaverMode) {
-      if (astro.valid) {
-        sticky_astro::AstroSnapshot nightAstro = astro;
-        nightAstro.isDay = false;
-        drawMechanicalWatchWindow(nightAstro, isEn, 192, 236, 98, false);
-      }
-      drawInfoSurface(26, 294, 332, 50, 12);
-      canvas.drawCenteredTextColor(kFont20, 192, 308, tr.lbl_night_saver, sticky_ui_theme::G3, true);
-      canvas.drawCenteredTextColor(kFont20, 192, 366, dateLine, sticky_ui_theme::G3, true);
+      sticky_astro::AstroSnapshot nightAstro = astro;
+      nightAstro.isDay = false;
+      drawSkyArchWindow(nightAstro, isEn, 154, 178, 116, false, hasWeather ? effWmo : 255);
+      canvas.fillRoundRectColor(380, 78, 300, 54, 12, sticky_ui_theme::G1);
+      canvas.drawCenteredTextColor(kFont26, 530, 92, tr.lbl_night_saver, sticky_ui_theme::G3, true);
+      drawMinimalistDateRow(530, 180, loc, nowEp > 0, lunar, isEn);
     } else {
-      if (astro.valid) {
-        drawMechanicalWatchWindow(astro, isEn, 192, 134, 62, true);
-        canvas.drawCenteredTextColor(kFont120, 192, 168, rtcHmStr, sticky_ui_theme::G3, false);
-        canvas.drawCenteredTextColor(kFont20, 192, 326, dateLine, sticky_ui_theme::G3, true);
-        if (isEco) {
-          drawInfoSurface(92, 366, 200, 34, 10);
-          canvas.drawCenteredTextColor(kFont20, 192, 372, tr.lbl_eco_approx, sticky_ui_theme::G3, true);
-        }
-      } else {
-        canvas.drawCenteredTextColor(kFont120, 192, 106, rtcHmStr, sticky_ui_theme::G3, false);
-        canvas.drawCenteredTextColor(kFont26, 192, 276, dateLine, sticky_ui_theme::G3, true);
-        if (isEco) {
-          drawInfoSurface(92, 336, 200, 34, 10);
-          canvas.drawCenteredTextColor(kFont20, 192, 342, tr.lbl_eco_approx, sticky_ui_theme::G3, true);
-        }
-      }
+      drawSkyArchWindow(astro, isEn, 154, 178, 116, true, hasWeather ? effWmo : 255);
+      canvas.drawCenteredTextColor(kFont168, 538, 48, rtcHmStr, sticky_ui_theme::G3, false);
+      drawMinimalistDateRow(538, 196, loc, nowEp > 0, lunar, isEn);
     }
-
-    int rY = 72;
-    if (hasEnv) {
-      drawInfoSurface(388, rY, 394, 48, 12);
-      canvas.drawTextColor(kFont20, 404, rY + 13, envLine, sticky_ui_theme::G3, false, 362);
-      rY += 56;
-    }
-    if (hasWeather) {
-      drawInfoSurface(388, rY, 394, 48, 12);
-      const auto& wIco16 = sticky_ui_theme::weatherIcon16(wth.wmoCode);
-      canvas.drawIcon16(wIco16, 404, rY + 16, sticky_ui_theme::G3);
-      canvas.drawTextColor(kFont20, 428, rY + 13, wLine, sticky_ui_theme::G3, false, 338);
-      rY += 56;
-    }
-    if ((!cachedMemos.empty() || !cachedAgenda.empty()) && rY + 56 <= 378) {
-      const int boxH = 376 - rY;
-      drawInfoSurface(388, rY, 394, boxH, 12);
-      canvas.drawTextColor(kFont20, 404, rY + 10,
-                           !cachedMemos.empty() ? tr.pill_memos : tr.title_agenda,
-                           sticky_ui_theme::G3, true);
-      int lineY = rY + 38;
-      for (size_t i = 0; i < cachedMemos.size() && i < 2 && lineY + 24 < rY + boxH; ++i) {
-        char mLine[96];
-        formatMemoDigest(i, mLine, sizeof(mLine));
-        const std::string c = sticky_ui_theme::clipTextUtf8(
-            mLine, 362, [&](const char* s) { return canvas.measureText(kFont20, s); });
-        canvas.drawTextColor(kFont20, 404, lineY, c.c_str(), sticky_ui_theme::G3, false);
-        lineY += 26;
-      }
-      for (size_t i = 0; i < cachedAgenda.size() && lineY + 24 < rY + boxH; ++i) {
-        char agLine[96];
-        if (cachedAgenda[i].time[0] != '\0') {
-          snprintf(agLine, sizeof(agLine), "● %s  %s", cachedAgenda[i].time, cachedAgenda[i].title);
-        } else {
-          snprintf(agLine, sizeof(agLine), "● %s", cachedAgenda[i].title);
-        }
-        const std::string c = sticky_ui_theme::clipTextUtf8(
-            agLine, 362, [&](const char* s) { return canvas.measureText(kFont20, s); });
-        canvas.drawTextColor(kFont20, 404, lineY, c.c_str(), sticky_ui_theme::G3, false);
-        lineY += 26;
-      }
-    }
-    drawBottomActionPills(memoBtn);
+    drawNordicHouseWeather(24, 262, 433, 352, hasEnv, shownTempC, rtcState.cachedHumPct,
+                           hasWeather, outTMin, outTMax, outPop);
+    drawUnboxedForecastStrip(394, 260, 382, 174, 42);
+    canvas.drawPageCapsule(400, 462, 0, 4);
     return;
   }
 
@@ -3095,7 +3257,6 @@ void drawClockPage(bool nightSaverMode) {
   if (memoDeleteConfirmOpen && isDeletableMemo) {
     const int dx = (cw - 392) / 2;
     const int dy = land ? 120 : 270;
-    canvas.drawBackdropScrim1Bit();
     canvas.fillRoundRectColor(dx - 6, dy - 6, 404, 236, 16, sticky_ui_theme::G0);
     canvas.fillRoundRectDither1Bit(dx + 4, dy + 4, 392, 224, 14, 25);
     canvas.fillRoundRectColor(dx, dy, 392, 224, 14, sticky_ui_theme::G0);
@@ -3162,15 +3323,14 @@ void drawStockPage(int pageIdx) {
   const int cw = canvas.width();
   const bool land = canvas.isLandscape();
 
-  // Compact icon-only Refresh button (44x40) leaving wide title room
-  const int refW = 44;
-  const int refH = 40;
-  const int refX = cw - 122 - refW;
+  // Compact icon-only Refresh button (40x36) safely outside 76x64 top-right menu hitbox
+  const int refW = 40;
+  const int refH = 36;
+  const int refX = cw - 122;
   canvas.drawTextColor(kFont26, 24, 14, pg.title, sticky_ui_theme::G3, true, refX - 32);
-  canvas.drawRoundRectColor(refX, 10, refW, refH, 8, 2, sticky_ui_theme::G3);
-  canvas.drawIcon16(sticky_ui_theme::kIconRefresh16, refX + 14, 22, sticky_ui_theme::G3);
-  canvas.drawPageDots(cw - 74, 30, pageIdx + 1, 4);
-  canvas.drawDotsMenuIcon(cw - 32, 30, true);
+  canvas.drawRoundRectColor(refX, 8, refW, refH, 8, 2, sticky_ui_theme::G3);
+  canvas.drawIcon16(sticky_ui_theme::kIconRefresh16, refX + 12, 18, sticky_ui_theme::G3);
+  canvas.drawHamburgerMenuIcon(cw - 28, land ? 20 : 23, true);
 
   char subBuf[96];
   if (pg.subtitle[0] != '\0') snprintf(subBuf, sizeof(subBuf), "%s · %s", pg.updatedAt, pg.subtitle);
@@ -3251,12 +3411,14 @@ void drawStockPage(int pageIdx) {
     }
   }
 
-  const int footY = land ? 444 : 740;
-  if (!land) canvas.drawHLineColor(24, 726, cw - 48, 1, sticky_ui_theme::G3);
-  char foot[64];
-  snprintf(foot, sizeof(foot), isEn ? "%s Updated  ·  UP/DOWN Page" : "%s 已更新  ·  UP/DOWN 換頁",
-           pg.updatedAt[0] ? pg.updatedAt : rtcHmStr);
-  canvas.drawCenteredTextColor(kFont20, cw / 2, footY, foot, sticky_ui_theme::G3, false);
+  if (!land) {
+    canvas.drawHLineColor(24, 726, cw - 48, 1, sticky_ui_theme::G3);
+    char foot[64];
+    snprintf(foot, sizeof(foot), isEn ? "%s Updated · UP/DOWN Page" : "%s 已更新 · UP/DOWN 換頁",
+             pg.updatedAt[0] ? pg.updatedAt : rtcHmStr);
+    canvas.drawCenteredTextColor(kFont20, cw / 2, 738, foot, sticky_ui_theme::G3, false);
+  }
+  canvas.drawPageCapsule(cw / 2, land ? 462 : 780, pageIdx + 1, 4);
 }
 
 void renderDashboardFrame() {
@@ -3283,9 +3445,10 @@ void renderDashboardFrame() {
   const bool menuJustClosed = (wasSysMenuOpen && !sysMenu.open);
   const bool curPageModeB = (!localSettingsOpen && currentPage >= 1);
   const bool drawAsModeB = (!sysMenu.open && curPageModeB);
-  const bool scrubDue = (rtcState.refreshCounter >= 15) || (canvas.partialCount() >= 15);
+  const bool scrubDue = (rtcState.refreshCounter >= 60) || (canvas.partialCount() >= 60);
   const bool leftModeB = (!sysMenu.open && wasPageModeB && !curPageModeB);
 
+  bool didPanelPush = true;
   if (drawAsModeB && (forceFullRefreshOnce || !wasPageModeB || menuJustClosed ||
                       lastRenderedPage != currentPage || useHalfRefresh)) {
     canvas.present4G();
@@ -3300,16 +3463,26 @@ void renderDashboardFrame() {
     rtcState.refreshCounter = 0;
     if (epNow > 0 && dueHourlyFull) rtcState.lastFullRefreshHour = static_cast<uint8_t>(locNow.tm_hour);
   } else {
-    canvas.presentFast();
-    ++rtcState.refreshCounter;
+    didPanelPush = canvas.presentFastSmart(true);
+    if (didPanelPush) {
+      ++rtcState.refreshCounter;
+    }
   }
+  rtcState.epdMsTotal += canvas.consumeEpdMs();
+  rtcState.epdWindowCnt += canvas.consumeEpdWindowCnt();
+  rtcState.epdFullCnt += canvas.consumeEpdFullCnt();
+  rtcState.epdSkipCnt += canvas.consumeEpdSkipCnt();
   if (!sysMenu.open) wasPageModeB = curPageModeB;
   lastRenderedPage = currentPage;
   wasSysMenuOpen = sysMenu.open;
   sticky_prefs::setGlassOwner(0u);
-  sticky_frame_cache::saveLastFrame(display.getFrameBuffer(), kFrame1BitSize);
+  if (didPanelPush && !sysMenu.open) frameCacheDirty = true;
   dirtyScreen = false;
-  setCpuFrequencyMhz(80);
+  if (timerBleOnlyMode || (millis() - lastActivityMs) >= 10000UL) {
+    setCpuFrequencyMhz(80);
+  } else {
+    setCpuFrequencyMhz(160);
+  }
 }
 
 void publishTelemetry() {
@@ -3318,18 +3491,43 @@ void publishTelemetry() {
   battery.readPercentageChecked(pct);
   const uint16_t mv = battery.readMillivolts();
   const bool chg = battery.isCharging();
+  readBq27220Extras(rtcState.lastCurMa, rtcState.lastRemMah);
   float t = 0.0f, h = 0.0f;
   const bool hasEnv = envSensor.present() && envSensor.read(t, h);
 
-  char buf[160];
+  char buf[240];
   if (hasEnv) {
     snprintf(buf, sizeof(buf),
-             "{\"bat\":%u,\"chg\":%s,\"mv\":%u,\"temp\":%.1f,\"hum\":%.0f,\"page\":%d}",
-             pct, chg ? "true" : "false", mv, t, h, currentPage);
+             "{\"bat\":%u,\"chg\":%s,\"usb\":%d,\"mv\":%u,\"ma\":%d,\"mah\":%u,"
+             "\"temp\":%.1f,\"hum\":%.0f,\"page\":%d,"
+             "\"wt\":%lu,\"wb\":%lu,\"wi\":%lu,\"aw\":%lu,\"em\":%lu,\"ew\":%lu,\"ef\":%lu,\"es\":%lu}",
+             pct, chg ? "true" : "false", cachedUsbAttached ? 1 : 0, mv,
+             static_cast<int>(rtcState.lastCurMa), static_cast<unsigned>(rtcState.lastRemMah),
+             t, h, currentPage,
+             static_cast<unsigned long>(rtcState.wakeTimerCnt),
+             static_cast<unsigned long>(rtcState.wakeBtnCnt),
+             static_cast<unsigned long>(rtcState.wakeImuCnt),
+             static_cast<unsigned long>(rtcState.awakeMsTotal),
+             static_cast<unsigned long>(rtcState.epdMsTotal),
+             static_cast<unsigned long>(rtcState.epdWindowCnt),
+             static_cast<unsigned long>(rtcState.epdFullCnt),
+             static_cast<unsigned long>(rtcState.epdSkipCnt));
   } else {
     snprintf(buf, sizeof(buf),
-             "{\"bat\":%u,\"chg\":%s,\"mv\":%u,\"page\":%d}",
-             pct, chg ? "true" : "false", mv, currentPage);
+             "{\"bat\":%u,\"chg\":%s,\"usb\":%d,\"mv\":%u,\"ma\":%d,\"mah\":%u,"
+             "\"page\":%d,"
+             "\"wt\":%lu,\"wb\":%lu,\"wi\":%lu,\"aw\":%lu,\"em\":%lu,\"ew\":%lu,\"ef\":%lu,\"es\":%lu}",
+             pct, chg ? "true" : "false", cachedUsbAttached ? 1 : 0, mv,
+             static_cast<int>(rtcState.lastCurMa), static_cast<unsigned>(rtcState.lastRemMah),
+             currentPage,
+             static_cast<unsigned long>(rtcState.wakeTimerCnt),
+             static_cast<unsigned long>(rtcState.wakeBtnCnt),
+             static_cast<unsigned long>(rtcState.wakeImuCnt),
+             static_cast<unsigned long>(rtcState.awakeMsTotal),
+             static_cast<unsigned long>(rtcState.epdMsTotal),
+             static_cast<unsigned long>(rtcState.epdWindowCnt),
+             static_cast<unsigned long>(rtcState.epdFullCnt),
+             static_cast<unsigned long>(rtcState.epdSkipCnt));
   }
   txChar->setValue(reinterpret_cast<const uint8_t*>(buf), strlen(buf));
   txChar->notify();
@@ -3770,7 +3968,8 @@ void setup() {
     rtcState = {kRtcMagic, 0, -1, 0, 0, 0, 0, 0, 0, 0, 0, 20, 22, 7, false, false, false, NAN, NAN, 0, "",
                 0, 0, false, 1, 0, 0, false, (STICKY_VAD_AUTO_STOP != 0),
                 static_cast<float>(STICKY_LAT), static_cast<float>(STICKY_LON),
-                0, 0, true, true, false, 255, false};
+                0, 0, true, true, false, 255, false,
+                0, 0, 0, 0, 0, 0, 0, 0, 0, 0};
     sticky_time::bootInitTimezone(STICKY_TIMEZONE, rtcState.posixTz, sizeof(rtcState.posixTz));
   } else {
     sticky_time::bootInitTimezone(rtcState.posixTz[0] ? rtcState.posixTz : STICKY_TIMEZONE,
@@ -3834,6 +4033,7 @@ void setup() {
   // Fast battery-saving timer wake path: no Touch/SD power-on, skip NimBLE on intermediate clock ticks
   if (!cachedUsbAttached && wakeCause == ESP_SLEEP_WAKEUP_TIMER) {
     rtcState.wakeSeq++;
+    rtcState.wakeTimerCnt++;
     const bool dueForBleSync = (currentPage > 0) || ((rtcState.wakeSeq % 3) == 0);
 
     struct tm loc{};
@@ -3885,12 +4085,18 @@ void setup() {
     const uint64_t extMask = esp_sleep_get_ext1_wakeup_status();
     if (extMask & (1ULL << sticky_board::kPinBtnUp)) {
       currentPage = (currentPage + 3) % 4;
+      rtcState.wakeBtnCnt++;
     } else if (extMask & (1ULL << sticky_board::kPinBtnDown)) {
       currentPage = (currentPage + 1) % 4;
+      rtcState.wakeBtnCnt++;
     } else if (extMask & sticky_multiboot::kWakeMaskImuInt) {
       currentPage = (currentPage + 1) % 4;
+      rtcState.wakeImuCnt++;
     } else if (extMask & (1ULL << sticky_board::kPinBtnOk)) {
       wokeByOkShortCandidate = true;
+      rtcState.wakeBtnCnt++;
+    } else {
+      rtcState.wakeBtnCnt++;
     }
     rtcState.wakeSeq = 0;
   }
@@ -4300,49 +4506,36 @@ void loop() {
         lastCarouselMs = nowMs;
         dirtyScreen = true;
       }
-    } else if (hasTap && (tapX >= cw - 80 && tapY <= 84)) {
+    } else if (hasTap && (tapX >= cw - 76 && tapY <= 64)) {
       sysMenu.toggle(0);
       dirtyScreen = true;
     } else if (hasTap && currentPage == 0 && rtcState.clockView == 1 &&
                tapX >= (land ? (cw - 252) : 210) && tapX <= (land ? (cw - 110) : 352) && tapY <= 72) {
       triggerFastPttToOta1();
       return;
-    } else if (hasTap && currentPage == 0 && tapY >= bottomYMin && tapX >= bottomXMin && tapX <= bottomXMax) {
-      const int relX = tapX - bottomXMin;
-      const int totalW = bottomXMax - bottomXMin;
-      if (rtcState.clockView == 0) {
-        const int seg = (relX * 3) / totalW;
-        if (seg == 0) {
-          recordAndSaveVoiceMemo(true);
-          renderDashboardFrame();
-          publishTelemetry();
-          saveRtcState();
-          return;
-        } else if (seg == 1) {
-          beepShort(1800, 25);
-          rtcState.clockView = 1;
-          sticky_prefs::setClockViewMode(sticky_prefs::ClockViewMode::MemoView);
-          syncOta0PrefsToSd();
-          cachedMemoIdx = 0;
-          dirtyScreen = true;
-        } else {
-          triggerFastPttToOta1();
-          return;
-        }
+    } else if (hasTap && currentPage == 0 && rtcState.clockView == 0 &&
+               (!cachedMemos.empty() || !cachedAgenda.empty()) &&
+               tapY >= (land ? 268 : 576) && tapX >= (land ? 424 : 24) && tapX <= (cw - 16)) {
+      beepShort(1800, 25);
+      rtcState.clockView = 1;
+      sticky_prefs::setClockViewMode(sticky_prefs::ClockViewMode::MemoView);
+      syncOta0PrefsToSd();
+      cachedMemoIdx = 0;
+      dirtyScreen = true;
+    } else if (hasTap && currentPage == 0 && rtcState.clockView == 1 &&
+               tapY >= bottomYMin && tapX >= 16 && tapX <= bottomXMax) {
+      if (tapX <= cw / 2) {
+        recordAndSaveVoiceMemo(false);
+        renderDashboardFrame();
+        publishTelemetry();
+        saveRtcState();
+        return;
       } else {
-        if (tapX <= cw / 2) {
-          recordAndSaveVoiceMemo(false);
-          renderDashboardFrame();
-          publishTelemetry();
-          saveRtcState();
-          return;
-        } else {
-          beepShort(1800, 25);
-          rtcState.clockView = 0;
-          sticky_prefs::setClockViewMode(sticky_prefs::ClockViewMode::PureClock);
-          syncOta0PrefsToSd();
-          dirtyScreen = true;
-        }
+        beepShort(1800, 25);
+        rtcState.clockView = 0;
+        sticky_prefs::setClockViewMode(sticky_prefs::ClockViewMode::PureClock);
+        syncOta0PrefsToSd();
+        dirtyScreen = true;
       }
     } else if (hasTap && currentPage == 0 && rtcState.clockView == 1 &&
                tapY >= (land ? 310 : 634) && tapY <= (land ? 378 : 704) &&
@@ -4384,7 +4577,7 @@ void loop() {
           performBurstWifiSync(true, true);
         }
       }
-    } else if (hasTap && currentPage >= 1 && tapX >= cw - 178 && tapX < cw - 110 && tapY <= 84) {
+    } else if (hasTap && currentPage >= 1 && tapX >= cw - 134 && tapX < cw - 76 && tapY <= 64) {
       beepShort(2000, 35);
       performBurstWifiSync(true, true);
     } else if (hasSwipeLeft || downPressed || (hasTap && tapX > cw - 92 && tapY > 92)) {
@@ -4488,5 +4681,8 @@ void loop() {
     enterBoardDeepSleep(false);
   }
 
-  delay(20);
+  const bool isHot = (nowMs - lastActivityMs) < 10000UL || sysMenu.open || bleConnected;
+  if (isHot && getCpuFrequencyMhz() < 160) setCpuFrequencyMhz(160);
+  else if (!isHot && getCpuFrequencyMhz() > 80) setCpuFrequencyMhz(80);
+  delay(isHot ? 5 : 20);
 }
