@@ -6,11 +6,11 @@ on:
       crosspoint_repo:
         description: "Upstream crosspoint-reader Git URL (with freeink-sdk submodule)"
         required: true
-        default: "https://github.com/Seeed-Projects/crosspoint-reader.git"
+        default: "https://github.com/crosspoint-reader/crosspoint-reader.git"
       crosspoint_ref:
         description: "Optional branch/tag/commit for crosspoint-reader (leave empty for default)"
         required: false
-        default: ""
+        default: "fed03d62df85b9b542a81f5c35e9c73a32a681f6"
       release_tag:
         description: "Publish compiled generic .bin files to a GitHub Release tag (e.g. v2.6.0-generic; leave empty for artifact-only)"
         required: false
@@ -30,11 +30,10 @@ jobs:
       - name: Checkout reTerminal_Sticky_v2
         uses: actions/checkout@v4
 
-      - name: Setup Python 3.11
+      - name: Setup Python 3.12
         uses: actions/setup-python@v5
         with:
-          python-version: "3.11"
-          cache: "pip"
+          python-version: "3.12"
 
       - name: Install system packages & Noto CJK fonts (for ota_1)
         run: |
@@ -56,8 +55,8 @@ jobs:
 
       - name: Clone crosspoint-reader & apply ota_2 custom patches
         env:
-          CP_REPO: ${{ github.event.inputs.crosspoint_repo || 'https://github.com/Seeed-Projects/crosspoint-reader.git' }}
-          CP_REF: ${{ github.event.inputs.crosspoint_ref || '' }}
+          CP_REPO: ${{ github.event.inputs.crosspoint_repo || 'https://github.com/crosspoint-reader/crosspoint-reader.git' }}
+          CP_REF: ${{ github.event.inputs.crosspoint_ref || 'fed03d62df85b9b542a81f5c35e9c73a32a681f6' }}
         run: |
           mkdir -p repos
           git clone --recursive "$CP_REPO" repos/crosspoint-reader
