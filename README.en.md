@@ -1,12 +1,16 @@
 # reTerminal Sticky — 32MB Tri-Boot E-Paper Dashboard, AI Voice Terminal & E-Reader
 
-[繁體中文](./README.md) | **English**
+**Languages**: [繁體中文](./README.md) | [简体中文](./README.zh-CN.md) | [English](./README.en.md) | [日本語](./README.ja.md) | [한국어](./README.ko.md) | [Español](./README.es.md) | [Deutsch](./README.de.md) | [Français](./README.fr.md)
+
+[![StickyUI Studio Simulator](https://img.shields.io/badge/Live_Simulator-StickyUI_Studio-8A2BE2?logo=github)](https://taurus-agent-hw.github.io/reTerminal_Sticky_v2/)
+[![Web USB Flasher](https://img.shields.io/badge/Web_Flasher-USB_One--Click-ff6f00?logo=espressif)](https://taurus-agent-hw.github.io/reTerminal_Sticky_v2/flash/)
+[![Buy Me A Coffee](https://img.shields.io/badge/Buy%20Me%20A%20Coffee-taurus.lhw-FFDD00?logo=buy-me-a-coffee&logoColor=black)](https://buymeacoffee.com/taurus.lhw)
 
 [![Target Hardware](https://img.shields.io/badge/Hardware-Seeed%20reTerminal%20Sticky%20(ESP32--S3R8)-2ea44f)](https://www.seeedstudio.com/sticky/docs/zh/device-guide/hardware-overview/)
 [![Flash Layout](https://img.shields.io/badge/Flash-32MB%20DIO%20%40%2080MHz%20(Tri--Boot)-blue)](./config/partitions.csv)
 [![PSRAM](https://img.shields.io/badge/PSRAM-8MB%20Octal%20PSRAM-orange)](./docs/03_%E7%B3%BB%E7%B5%B1%E6%9E%B6%E6%A7%8B%E8%88%87%E8%85%B3%E6%9C%AC%E7%B8%BD%E8%A1%A8.md)
 
-A custom **Tri-Boot (`v2.6`)** firmware suite and **Raspberry Pi (Home Assistant / Gemini / OpenClaw AI / Caddy HTTPS / BLE)** full-stack integration for the **Seeed Studio reTerminal Sticky** (`ESP32-S3R8`, 512KB SRAM / 8MB Octal PSRAM, 32MB QSPI Flash, 3.97" 800×480 4-grayscale e-paper display, GT911 capacitive touch, LSM6DS3TR-C IMU, CH343P USB-UART0, 750mAh battery).
+A custom **Tri-Boot (`v2.7`)** firmware suite and **Raspberry Pi (Home Assistant / Gemini / OpenClaw AI / Caddy HTTPS / BLE)** full-stack integration for the **Seeed Studio reTerminal Sticky** (`ESP32-S3R8`, 512KB SRAM / 8MB Octal PSRAM, 32MB QSPI Flash, 3.97" 800×480 4-grayscale e-paper display, GT911 capacitive touch, LSM6DS3TR-C IMU, CH343P USB-UART0, 750mAh battery).
 
 ---
 
@@ -20,6 +24,11 @@ All application partitions and `coredump` are 64KB-aligned and **strictly constr
 | **`ota_1`**<br>`0x420000` · `4.81 MB` | **Wi-Fi Real-Time AI Voice & Smart Home Terminal** (ESPHome) | 2.4GHz Wi-Fi (`fast_connect`) + Noise-encrypted API + reversible Captive Portal; direct Pi `gemini-2.5-flash-lite` (zero-thinking, compact code schema) voice router + **Home Lock** dedicated panel sleep | `seeed-reterminal-sticky-gray4` **`20MHz` SPI** + no-scrim `monochrome_partial_updates` + `15ms` deduplication | Page 0: live recording timer + "Text-only reply" toggle; Page 1: **4 large tiles per page** (`1/2 ▶`), dynamic NVS HA entities, optimistic instant inversion & Layer 2 sliders; unified `≡` + `▬ • •` shell; HA `Awake Seconds` / `EPD Refresh` / `Home Lock` diagnostic sensors |
 | **`ota_2`**<br>`0x8F0000` · `7.00 MB` | **CrossMux E-Reader + 60s Voice Reading Notes** | Radios off by default; temporary Wi-Fi burst via private Root CA HTTPS to upload notes; queues to `/notes/queue/`, moves to `/notes/archive/` (retains 50), and syncs summaries to `ota_0` / `sticky_memos.json` | 4-grayscale anti-aliased text (CFF `.otf`) + 4-grayscale `.xtch` | Built-in **`en,ZH_TW` bilingual UI** (`674` Traditional Chinese strings); reads `.epub` / `.txt` / `.xtch`; **short-press `OK` or double-tap top-right** for **60s PSRAM chunked (`30 × 64 KB`) zero-SPI2 recording**; `≡` menu supports queue flush & `fast_switch` |
 
+> **v2.7 StickyUI Studio, Web USB Flasher & Multilingual Docs Upgrade**:
+> - **StickyUI Studio & GitHub Pages Simulator**: Added [`stickyui_studio/`](./stickyui_studio/README.md) — WYSIWYG atomic UI editor, 1:1 `ota_0..2` firmware simulator, 235 PPI UX linter, 6-framework code generator, and Pi `/ui-studio/` hosting & cloud project sync.
+> - **Web USB One-Click Flasher & Zero-Secret CI**: Added [`web_flasher/`](./web_flasher/index.html) (ESP Web Tools) and GitHub Actions workflows for automated generic Tri-Boot firmware builds & GitHub Pages deployment.
+> - **Firmware Polish & Flash Longevity**: Updated `OK` long-press thresholds to `800ms / 3000ms / 4200ms` (with `ota_1` on-screen feedback pill), converted `sticky_frame_cache.h` invalidation to O(1) single-tombstone writes, added `ota_0` RTC BSSID/channel fast Wi-Fi reconnect & `15dBm` TxPower surge cap, consolidated USB sub-display into `ota_0` (removing standalone `ota_3_usb_display`), and added 8-language README navigation.
+
 > **v2.6 Responsiveness & Power Telemetry Overhaul**:
 > - **Zero-Stall E-Ink UX**: Eliminated full-screen dot scrims across modals, deferred 48KB Flash frame cache writes until deep sleep, maintained `160–240 MHz` interactive CPU windows on `ota_0`, raised `ota_1` `epaper_spi` clock to `20MHz`, and deduplicated HA state repaints.
 > - **Zero-Wake-Overhead Telemetry**: `ota_0` collects `BQ27220` (`mV`/`mA`/`mAh`) + `RTC_DATA_ATTR` wakeup/awake/EPD counts piggybacked on existing BLE pushes into `pi_services/data/sticky_metrics.jsonl`; `/studio` adds a **Telemetry & Battery** tab (`/api/studio/metrics`) tracking `%/hr` drain and Gemini/HA pipeline latencies.
@@ -27,8 +36,8 @@ All application partitions and `coredump` are 64KB-aligned and **strictly constr
 
 ### Hardware Safety & Unified Cross-System Gestures
 - **Two-Stage `GPIO4 (OK/AI)` Long Press & Release Debounce**:
-  1. Hold **`600ms`** → single short beep (`2000Hz 20ms`) → release between `600ms–3499ms` to open the 4-row `•••` system menu.
-  2. Hold to **`3000ms`** → triple warning beep → at **`3500ms`** enters safe deep sleep; runs `waitForWakeButtonsRelease()` (`GPIO4` stable `HIGH` for `50ms`, `3s` timeout) before arming `EXT1 (ANY_LOW)` to prevent instant accidental wakeups.
+  1. Hold **`800ms`** → single short beep (`2000Hz 20ms`) → release between `800ms–4199ms` to open the 4-row `•••` system menu.
+  2. Hold to **`3000ms`** → triple warning beep → at **`4200ms`** enters safe deep sleep; runs `waitForWakeButtonsRelease()` (`GPIO4` stable `HIGH` for `50ms`, `3s` timeout) before arming `EXT1 (ANY_LOW)` to prevent instant accidental wakeups.
 - **Boot Escape Hatch**: Hold **`UP (GPIO5)` + `DOWN (GPIO6)` for `300ms`** at boot/reset to force-switch back to `ota_0`.
 - **Conditional IMU Double-Tap Wake**: `LSM6DS3TR-C (GPIO7)` wake is enabled only on USB power (Dock Mode) or when explicitly enabled in `/sticky/ota0_config.json`, preserving microamp-level battery standby.
 
@@ -38,9 +47,13 @@ All application partitions and `coredump` are 64KB-aligned and **strictly constr
 
 ```text
 reTerminal_Sticky/
-├── README.md                          # Traditional Chinese overview & quickstart
+├── README.md                          # Traditional Chinese overview & quickstart (plus README.*.md translations)
 ├── README.en.md                       # English overview & quickstart
+├── LICENSE                            # GNU AGPL-3.0 License
 ├── .gitignore                         # Excludes real credentials, personal stocks, runtime caches, build artifacts
+├── .github/
+│   ├── FUNDING.yml                    # GitHub Sponsor metadata
+│   └── workflows/                     # CI generic firmware builds & GitHub Pages deployment
 ├── config/
 │   ├── partitions.csv                 # 32MB Tri-Boot asymmetric partition table (App + Coredump <= 16MB)
 │   ├── stocks.example.json            # Watchlist template (copy to config/stocks.json, gitignored)
@@ -54,7 +67,6 @@ reTerminal_Sticky/
 │   ├── ota_0_ble_board/               # ota_0: BLE dashboard + USB secondary display + AP/STA Web Studio (PlatformIO)
 │   ├── ota_1_voice/                   # ota_1: ESPHome voice & HA Layer 2 control YAML, helpers & CJK glyph table
 │   ├── ota_2_crosspoint_custom/       # ota_2: CrossMux i18n/patches & 60s PSRAM chunked voice-note module
-│   ├── ota_3_usb_display/             # Standalone USB display firmware (PlatformIO)
 │   ├── partitions.bin                 # Compiled partition table binary (3,072 B)
 │   └── otadata_*.bin                  # OTA boot slot pointer images (otadata_initial / ota0..2)
 ├── pi_services/
@@ -74,6 +86,8 @@ reTerminal_Sticky/
 │   ├── gen_sticky_calendar_font.py    # Generate Style-2 perpetual calendar bitmap font header
 │   ├── gen_sticky_fonts.py            # Generate ota_0 20/26/28/30/36/42/88/120/142/156/168px bitmap font headers
 │   └── gen_sticky_note_font.py        # Generate ota_2 20px voice-banner font subset
+├── stickyui_studio/                   # StickyUI Studio visual UI editor & Tri-Boot simulator (React + Vite)
+├── web_flasher/                       # Browser Web USB flasher page & manifest.json (ESP Web Tools)
 └── systemd/
     ├── caddy_sticky.snippet           # Caddy HTTPS/WSS reverse proxy snippet
     ├── sticky-ble-publisher.service
@@ -178,3 +192,12 @@ This project is licensed under the **GNU Affero General Public License v3.0 (AGP
 If you find this project helpful, consider buying me a coffee to support ongoing development:
 
 [![Buy Me A Coffee](https://img.shields.io/badge/Buy%20Me%20A%20Coffee-taurus.lhw-FFDD00?style=for-the-badge&logo=buy-me-a-coffee&logoColor=black)](https://buymeacoffee.com/taurus.lhw)
+
+## StickyUI Studio — Browser UI Designer & v2 Firmware Simulator
+- Full trilingual documentation: [stickyui_studio/README.md](./stickyui_studio/README.md)
+- **Live Browser Simulation (GitHub Pages)**: Includes [`.github/workflows/deploy-stickyui-pages.yml`](./.github/workflows/deploy-stickyui-pages.yml) to publish the interactive Tri-Boot simulator automatically on GitHub Pages.
+- **Local / Raspberry Pi Hosting** (Node.js 20.19+): Run `cd stickyui_studio && npm install && npm run build`, then open `/ui-studio/` on your Pi webhook server.
+
+## Browser Web USB Flasher (ESP Web Tools)
+- Pre-configured [`web_flasher/index.html`](./web_flasher/index.html) and [`web_flasher/manifest.json`](./web_flasher/manifest.json) published automatically to `/flash/` via GitHub Pages.
+- Plug in via USB-C using desktop Chrome/Edge to flash generic Tri-Boot binaries without installing local toolchains, then configure Wi-Fi via `ota_0` Web Studio AP or `ota_1` Improv Serial.

@@ -8,7 +8,10 @@ from pathlib import Path
 from PIL import Image, ImageDraw, ImageFont
 
 _BASE_DIR = Path(__file__).resolve().parent.parent
-FONT_PATH = os.environ.get("STICKY_FONT_PATH", str(_BASE_DIR / "firmware/ota_1_voice/fonts/NotoSansTC-Regular.otf"))
+_DEFAULT_REGULAR = _BASE_DIR / "firmware/ota_1_voice/fonts/NotoSansTC-Regular.otf"
+_DEFAULT_MEDIUM = _BASE_DIR / "firmware/ota_1_voice/fonts/NotoSansTC-Medium.otf"
+_FALLBACK_FONT = _DEFAULT_REGULAR if _DEFAULT_REGULAR.is_file() else _DEFAULT_MEDIUM
+FONT_PATH = os.environ.get("STICKY_FONT_PATH", str(_FALLBACK_FONT))
 OUT_H = Path(os.environ.get("STICKY_NOTE_FONT_OUT", str(_BASE_DIR / "firmware/common/sticky_note_font.h")))
 
 CHARS = (

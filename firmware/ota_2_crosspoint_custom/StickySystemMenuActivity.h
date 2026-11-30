@@ -22,6 +22,7 @@ class StickySystemMenuActivity final : public Activity {
   GfxRenderer::Orientation prevOrientation = GfxRenderer::Portrait;
   std::string statusMsg;
   bool menuLayoutReady = false;
+  bool autoFlushChecked = false;
   int cardX = 36;
   int cardY = 156;
   int cardW = 408;

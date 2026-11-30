@@ -1,0 +1,6 @@
+{
+  "name": "StickyUI Studio",
+  "description": "reTerminal Sticky 3.97 吋電子紙視覺化 UI 編輯器、4G/1-bit 雙顯示模式模擬器與多框架程式碼產生器",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

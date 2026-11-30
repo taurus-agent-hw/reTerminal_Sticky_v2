@@ -1,12 +1,15 @@
 # reTerminal Sticky — 32MB Tri-Boot E-Paper Dashboard, AI Voice Terminal & E-Reader
 
-**繁體中文** | [English](./README.en.md)
+**Languages**: [繁體中文](./README.md) | [简体中文](./README.zh-CN.md) | [English](./README.en.md) | [日本語](./README.ja.md) | [한국어](./README.ko.md) | [Español](./README.es.md) | [Deutsch](./README.de.md) | [Français](./README.fr.md)
 
 [![Target Hardware](https://img.shields.io/badge/Hardware-Seeed%20reTerminal%20Sticky%20(ESP32--S3R8)-2ea44f)](https://www.seeedstudio.com/sticky/docs/zh/device-guide/hardware-overview/)
 [![Flash Layout](https://img.shields.io/badge/Flash-32MB%20DIO%20%40%2080MHz%20(Tri--Boot)-blue)](./config/partitions.csv)
 [![PSRAM](https://img.shields.io/badge/PSRAM-8MB%20Octal%20PSRAM-orange)](./docs/03_%E7%B3%BB%E7%B5%B1%E6%9E%B6%E6%A7%8B%E8%88%87%E8%85%B3%E6%9C%AC%E7%B8%BD%E8%A1%A8.md)
+[![StickyUI Studio Simulator](https://img.shields.io/badge/Live_Simulator-StickyUI_Studio-8A2BE2?logo=github)](https://taurus-agent-hw.github.io/reTerminal_Sticky_v2/)
+[![Web USB Flasher](https://img.shields.io/badge/Web_Flasher-USB_One--Click-ff6f00?logo=espressif)](https://taurus-agent-hw.github.io/reTerminal_Sticky_v2/flash/)
+[![Buy Me A Coffee](https://img.shields.io/badge/Buy%20Me%20A%20Coffee-taurus.lhw-FFDD00?logo=buy-me-a-coffee&logoColor=black)](https://buymeacoffee.com/taurus.lhw)
 
-針對 **Seeed Studio reTerminal Sticky**（`ESP32-S3R8`, 512KB SRAM / 8MB Octal PSRAM, 32MB QSPI Flash, 3.97" 800×480 4 灰階電子紙, GT911 電容觸控, LSM6DS3TR-C IMU, CH343P USB-UART0, 750mAh 電池）打造的 **三系統雙模（Tri-Boot `v2.6`）** 客製化韌體與 **Raspberry Pi（Home Assistant / Gemini / OpenClaw AI / Caddy HTTPS / BLE）** 全端整合方案。
+針對 **Seeed Studio reTerminal Sticky**（`ESP32-S3R8`, 512KB SRAM / 8MB Octal PSRAM, 32MB QSPI Flash, 3.97" 800×480 4 灰階電子紙, GT911 電容觸控, LSM6DS3TR-C IMU, CH343P USB-UART0, 750mAh 電池）打造的 **三系統雙模（Tri-Boot `v2.7`）** 客製化韌體與 **Raspberry Pi（Home Assistant / Gemini / OpenClaw AI / Caddy HTTPS / BLE）** 全端整合方案。
 
 ---
 
@@ -20,6 +23,11 @@
 | **`ota_1`**<br>`0x420000` · `4.81 MB` | **Wi-Fi 即時 AI 語音與家電控制終端** (ESPHome) | 2.4GHz Wi-Fi（`fast_connect`）＋ Noise 加密 API ＋ 可逆式 Captive Portal；直連 Pi 單次 `gemini-2.5-flash-lite`（零思考＋精簡代碼 JSON）分流家電／備忘／問答；支援 **純家電面板鎖定（Home Lock）** | `seeed-reterminal-sticky-gray4` **`20MHz` SPI** ＋ 去遮罩 `monochrome_partial_updates: true` ＋ `15ms` 狀態去重 | 頁 0 錄音即時秒數 ＋「純文字回覆」靜音切換 ＋ 底部語音按鈕；頁 1 **每頁 4 格大字開關**（`1/2 ▶` 翻頁）＋ 動態 NVS 家電實體（免重編）＋ 樂觀即時翻色＋ Layer 2 滑桿；統一右上 `≡` ＋底部 `▬ • •` 頁次；新增 `Awake` / `EPD Refresh` / `Home Lock` 診斷感測器 |
 | **`ota_2`**<br>`0x8F0000` · `7.00 MB` | **CrossMux 繁中電子書 ＋ 60s 語音筆記** | 平時無線全關；傳筆記暫開 Wi-Fi 走私有 Root CA HTTPS；佇列優先落盤 `/notes/queue/`，成功搬移 `/notes/archive/`（保留 50 筆）並同步摘要給 `ota_0`／`sticky_memos.json` | 4 灰階文字抗鋸齒 (CFF `.otf`) ＋ 4 灰階 `.xtch` | 內建 **`en,ZH_TW` 雙語**（完整 `674` 個繁中 UI 詞條）；閱讀 `.epub` / `.txt` / `.xtch`；**短按 `OK` 或雙擊右上** 啟動 **60 秒 PSRAM 非連續 64 KB 分塊（`30 × 64 KB`）零 SPI2 錄音**；`≡` 選單支援一鍵補傳與極速切槽（`fast_switch`） |
 
+> **v2.7 StickyUI Studio、Web USB 線上刷機與多語系整合升級**：
+> - **StickyUI Studio 與 GitHub Pages 線上模擬器**：新增 [`stickyui_studio/`](./stickyui_studio/README.md) 原子化自由畫布 UI 編輯器、1:1 三系統互動模擬器、235 PPI 硬體防呆檢查與 6 大框架匯出工具，並透過 Pi `/ui-studio/` 託管與專案雲端同步。
+> - **Web USB 一鍵刷機與零機密 CI**：新增 [`web_flasher/`](./web_flasher/index.html)（ESP Web Tools）與 GitHub Actions 自動化建置通用版三系統韌體及發布 Pages。
+> - **韌體手感與快取強化**：調整 `OK` 長按門檻為 `800ms / 3000ms / 4200ms`（搭配 `ota_1` 視覺提示膠囊）、`sticky_frame_cache.h` 改為 O(1) 單筆墓碑失效減少 Flash 抹寫、新增 `ota_0` RTC BSSID/Channel 快速重連與 `15dBm` 省電發射功率、整併 USB 副屏至 `ota_0` 並移除舊版獨立 `ota_3_usb_display`，同時補齊 8 國語言 README 導覽。
+
 > **v2.6 極致響應與電量監控升級**：
 > - **零卡頓互動體驗**：移除全螢幕 `drawBackdropScrim1Bit()` 網點遮罩、延後 `ota_0` 48KB 幀快取寫入至休眠前、`ota_0` 互動窗口維持 `160–240 MHz`，並將 `ota_1` 電子紙 SPI 時脈提升至 `20MHz` 與啟用 `Home Control` 狀態指紋去重。
 > - **零額外耗電全鏈路遙測**：`ota_0` 透過 `BQ27220`（`mV`/`mA`/`mAh`）與 `RTC_DATA_ATTR` 累計喚醒／清醒／局刷計數，於既有 BLE 推播順便回傳至 `pi_services/data/sticky_metrics.jsonl`；`/studio` 新增「**系統監控與電量**」分頁與 `/api/studio/metrics`，同步統計耗電率 `%/hr` 與 Gemini／HA 語音管線毫秒延遲。
@@ -27,8 +35,8 @@
 
 ### 硬體安全與跨系統統一手勢
 - **兩段式 `GPIO4 (OK/AI)` 長按與放鍵防彈跳**：
-  1. 按滿 **`600ms`** 當下立即短嗶 1 聲（`2000Hz 20ms`）→ 於 `600ms–3499ms` 放開展開 4 列 `•••` 系統選單。
-  2. 持續按住於 **`3000ms`** 連嗶 3 聲預警 → 滿 **`3500ms`** 直接安全深睡；掛載 `EXT1 (ANY_LOW)` 前強制執行 `waitForWakeButtonsRelease()`（等待 `GPIO4` 回到 `HIGH` 穩定 **`50ms`**，附 `3s` 逾時保護），杜絕手指未放開導致睡下瞬間秒醒。
+  1. 按滿 **`800ms`** 當下立即短嗶 1 聲（`2000Hz 20ms`）→ 於 `800ms–4199ms` 放開展開 4 列 `•••` 系統選單。
+  2. 持續按住於 **`3000ms`** 連嗶 3 聲預警 → 滿 **`4200ms`** 直接安全深睡；掛載 `EXT1 (ANY_LOW)` 前強制執行 `waitForWakeButtonsRelease()`（等待 `GPIO4` 回到 `HIGH` 穩定 **`50ms`**，附 `3s` 逾時保護），杜絕手指未放開導致睡下瞬間秒醒。
 - **硬體逃生艙（Boot Escape Hatch）**：開機／重置瞬間同時按住 **`UP (GPIO5)` ＋ `DOWN (GPIO6)` 滿 `300ms`**，強制切回 `ota_0`。
 - **條件式 IMU 雙擊喚醒**：`LSM6DS3TR-C (GPIO7)` 僅於 USB 插電（Dock Mode）或 `/sticky/ota0_config.json` 明確開啟時啟用，確保純電池待機維持微安培級續航。
 
@@ -38,8 +46,12 @@
 
 ```text
 reTerminal_Sticky/
-├── README.md                          # 專案入口總覽、快速部署、編譯與燒錄指南
+├── README.md                          # 專案入口總覽、快速部署、編譯與燒錄指南（另附多語系 README.*.md）
+├── LICENSE                            # GNU AGPL-3.0 授權條款
 ├── .gitignore                         # 排除憑證實值、個人股票檔、執行期快取、編譯產物與備份
+├── .github/
+│   ├── FUNDING.yml                    # GitHub Sponsor 贊助設定
+│   └── workflows/                     # CI 通用韌體建置與 GitHub Pages 自動部署工作流
 ├── config/
 │   ├── partitions.csv                 # 32MB Tri-Boot 非對稱分區表 (App + Coredump <= 16MB)
 │   ├── stocks.example.json            # 自選股看板範例範本（複製為 config/stocks.json 使用，不進版控）
@@ -76,6 +88,8 @@ reTerminal_Sticky/
 │   ├── gen_sticky_calendar_font.py    # 產生 Style-2 萬年日曆休眠畫面專用點陣字庫 (sticky_calendar_font.h)
 │   ├── gen_sticky_fonts.py            # 產生 ota_0 20/26/28/30/36/42/88/120/142/156/168px 點陣字庫
 │   └── gen_sticky_note_font.py        # 產生 ota_2 錄音橫幅 20px 輕量字庫
+├── stickyui_studio/                   # StickyUI Studio 瀏覽器視覺化 UI 編輯器與三系統模擬器 (React + Vite)
+├── web_flasher/                       # 瀏覽器 Web USB 線上刷機頁面與 manifest.json (ESP Web Tools)
 └── systemd/
     ├── caddy_sticky.snippet           # Caddy HTTPS/WSS 反向代理範本
     ├── sticky-ble-publisher.service
@@ -220,3 +234,16 @@ ${STICKY_VENV_PYTHON} scripts/set_sleep_image.py --clear --usb /dev/ttyACM0
 如果這個專案對你有幫助，歡迎請我喝杯咖啡，支持持續開發與維護：
 
 [![Buy Me A Coffee](https://img.shields.io/badge/Buy%20Me%20A%20Coffee-taurus.lhw-FFDD00?style=for-the-badge&logo=buy-me-a-coffee&logoColor=black)](https://buymeacoffee.com/taurus.lhw)
+
+## StickyUI Studio 視覺化編輯器與三系統模擬器（整合版）
+- **完整三語說明**：請見 [stickyui_studio/README.md](./stickyui_studio/README.md)（含繁體中文／简体中文／English、235 PPI 硬體防呆與 6 種框架匯出規格）。
+- **線上免安裝模擬（GitHub Pages）**：已內建 [`.github/workflows/deploy-stickyui-pages.yml`](./.github/workflows/deploy-stickyui-pages.yml)，於 GitHub 開啟 **Settings → Pages → Source: GitHub Actions** 後，即可透過 `https://taurus-agent-hw.github.io/reTerminal_Sticky_v2/` 直接在瀏覽器互動模擬 `ota_0`～`ota_2` 三系統畫面。
+- **本機建置與樹莓派託管**（需 Node.js 20.19+）：
+  ```bash
+  cd stickyui_studio && npm install && npm run build
+  ```
+  建置完成後，啟動 `pi_services/sticky_notes_webhook.py` 即可由 `/ui-studio/` 開啟（或從 `/studio` 導覽列一鍵進入），並在匯出視窗直接推送 480×800 休眠圖（`/api/studio/sleep-image`）或雲端同步專案（`/api/ui-studio/project`）。
+
+## 瀏覽器 Web USB 線上刷機（ESP Web Tools）
+- 已內建 [`web_flasher/index.html`](./web_flasher/index.html) 與 [`web_flasher/manifest.json`](./web_flasher/manifest.json)，並由 GitHub Actions 自動發布至 `/flash/`。
+- 使用者使用桌面版 Chrome / Edge 接上 USB-C 即可免安裝工具鏈刷入無密碼通用版 Tri-Boot 韌體，再透過 `ota_0` AP 熱點或 `ota_1` Improv Serial 設定個人 Wi-Fi。

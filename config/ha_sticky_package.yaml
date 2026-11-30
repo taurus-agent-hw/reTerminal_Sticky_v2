@@ -197,10 +197,6 @@ input_boolean:
     name: "Sticky 嗶嗶提示音（三系統共用）"
     initial: true
     icon: mdi:volume-high
-  sticky_flip_180:
-    name: "Sticky 螢幕 180° 倒置"
-    initial: false
-    icon: mdi:screen-rotation
   sticky_vad_auto_stop:
     name: "Sticky 錄音靜音自動結束 (VAD)"
     initial: false

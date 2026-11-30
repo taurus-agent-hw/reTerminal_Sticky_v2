@@ -1081,7 +1081,7 @@ index 30cd81b..d6c52e4 100644
 +      }
 +    };
 +    const auto holdEvt = sOkHold.update(okLow && !gpio.isPressed(HalGPIO::BTN_DOWN), loopStartTime);
-+    if (holdEvt == sticky_multiboot::OkHoldEvent::MenuBeep600) {
++    if (holdEvt == sticky_multiboot::OkHoldEvent::MenuBeep800) {
 +      mappedInputManager.consumePowerGesture();
 +      okTone(2000, 20);
 +    } else if (holdEvt == sticky_multiboot::OkHoldEvent::MenuRelease) {
@@ -1096,7 +1096,7 @@ index 30cd81b..d6c52e4 100644
 +        okTone(1800, 55);
 +        if (b < 2) delay(45);
 +      }
-+    } else if (holdEvt == sticky_multiboot::OkHoldEvent::SleepCommit3500) {
++    } else if (holdEvt == sticky_multiboot::OkHoldEvent::SleepCommit4200) {
 +      mappedInputManager.consumePowerGesture();
 +      APP_STATE.saveToFile();
 +      sticky_multiboot::waitForWakeButtonsRelease(sticky_multiboot::kWakeMaskOkOnly);

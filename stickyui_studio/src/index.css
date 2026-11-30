@@ -1,0 +1,165 @@
+@import "tailwindcss";
+
+:root {
+  --font-sans: "Plus Jakarta Sans", "Noto Sans TC", -apple-system, BlinkMacSystemFont, sans-serif;
+  --font-mono: "JetBrains Mono", "Noto Sans TC", monospace;
+
+  /* Studio Workbench Tokens */
+  --studio-canvas-bg: #eef1f5;
+  --studio-surface: #ffffff;
+  --studio-surface-subtle: #f7f9fb;
+  --studio-border: #d9e0e8;
+  --studio-border-strong: #bfc8d4;
+  --studio-ink: #111827;
+  --studio-ink-muted: #526071;
+  --studio-accent: #1d4ed8;
+  --studio-accent-hover: #1e40af;
+
+  /* Authentic reTerminal Sticky Cool-White E-Paper 4-Grayscale Palette (matched to hardware photo) */
+  --epd-g0: #eceeed;
+  --epd-g1: #cfd4d1;
+  --epd-g2: #666c68;
+  --epd-g3: #161817;
+
+  /* Hardware Casing Palette (pure white matte body + cool light-gray flush front glass) */
+  --shell-body: #f8f9f8;
+  --shell-faceplate: #d8dbda;
+  --shell-rim: #c4c8c7;
+  --shell-screen-edge: #9da29f;
+  --shell-key-ok: #979c9b;
+  --shell-key-nav: #f4f5f4;
+}
+
+@layer base {
+  html,
+  body,
+  #root {
+    height: 100%;
+    margin: 0;
+    padding: 0;
+    font-family: var(--font-sans);
+    overflow: hidden;
+  }
+}
+
+.font-mono-tabular {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+}
+
+/* Studio drafting grid backdrop */
+.studio-stage-backdrop {
+  background-color: var(--studio-canvas-bg);
+  background-image: radial-gradient(circle, rgba(71, 85, 105, 0.2) 1px, transparent 1px);
+  background-size: 20px 20px;
+}
+
+/* 1-bit Ordered Bayer Dithering Patterns (authentic cool-white + black pixel dots) */
+.epd-dither-12-5 {
+  background-color: var(--epd-g0);
+  background-image: radial-gradient(var(--epd-g3) 0.8px, transparent 0.8px);
+  background-size: 4px 4px;
+}
+
+.epd-dither-25 {
+  background-color: var(--epd-g0);
+  background-image:
+    linear-gradient(45deg, var(--epd-g3) 25%, transparent 25%),
+    linear-gradient(-45deg, var(--epd-g3) 25%, transparent 25%),
+    linear-gradient(45deg, transparent 75%, var(--epd-g3) 75%),
+    linear-gradient(-45deg, transparent 75%, var(--epd-g3) 75%);
+  background-size: 4px 4px;
+  background-position: 0 0, 0 2px, 2px -2px, -2px 0;
+}
+
+.epd-dither-50 {
+  background-color: var(--epd-g0);
+  background-image:
+    linear-gradient(45deg, var(--epd-g3) 50%, transparent 50%),
+    linear-gradient(-45deg, var(--epd-g3) 50%, transparent 50%);
+  background-size: 3px 3px;
+}
+
+/* Crisp 1-bit rendering mode: sharp edges, no smooth gray fade */
+.epd-mode-1bit {
+  -webkit-font-smoothing: none;
+  -moz-osx-font-smoothing: grayscale;
+  text-rendering: geometricPrecision;
+  image-rendering: pixelated;
+}
+
+.epd-mode-4g {
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+}
+
+/* Hardware E-Ink Refresh Animations (ONLY triggered in Preview / explicit simulation) */
+@keyframes epd-full-refresh {
+  0% {
+    filter: none;
+  }
+  18% {
+    filter: invert(1) contrast(2);
+  }
+  42% {
+    filter: brightness(0.15) contrast(2);
+  }
+  66% {
+    filter: brightness(1.35) contrast(1.4);
+  }
+  84% {
+    filter: invert(0.85) contrast(1.6);
+  }
+  100% {
+    filter: none;
+  }
+}
+
+@keyframes epd-partial-refresh {
+  0% {
+    filter: none;
+  }
+  35% {
+    filter: invert(1) contrast(1.8);
+  }
+  70% {
+    filter: contrast(1.2);
+  }
+  100% {
+    filter: none;
+  }
+}
+
+.animate-epd-full {
+  animation: epd-full-refresh 0.8s steps(5, end) forwards;
+}
+
+.animate-epd-partial {
+  animation: epd-partial-refresh 0.25s steps(3, end) forwards;
+}
+
+/* Custom sleek scrollbars */
+.studio-scroll::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+.studio-scroll::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+.studio-scroll::-webkit-scrollbar-thumb {
+  background: rgba(100, 116, 139, 0.28);
+  border-radius: 3px;
+}
+
+.studio-scroll::-webkit-scrollbar-thumb:hover {
+  background: rgba(100, 116, 139, 0.48);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .animate-epd-full,
+  .animate-epd-partial {
+    animation-duration: 0.05s;
+  }
+}

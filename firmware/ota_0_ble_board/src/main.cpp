@@ -29,6 +29,7 @@
 #include <time.h>
 
 #include <algorithm>
+#include <atomic>
 #include <cmath>
 #include <cstdlib>
 #include <cstring>
@@ -308,8 +309,8 @@ bool useHalfRefresh = false;
 bool carouselPaused = false;
 bool cachedUsbAttached = true;
 
-unsigned long lastActivityMs = 0;
-unsigned long bleConnectMs = 0;
+std::atomic<unsigned long> lastActivityMs{0};
+std::atomic<unsigned long> bleConnectMs{0};
 unsigned long lastUsbPollMs = 0;
 unsigned long lastMarketCheckMs = 0;
 unsigned long lastCarouselMs = 0;
@@ -321,7 +322,7 @@ bool thermalTimingActive = false;
 int currentPage = 0;  // 0=Clock+Notice, 1..3=Stock pages 1..3
 int refreshCounter = 0;
 bool dirtyScreen = true;
-bool bleConnected = false;
+std::atomic<bool> bleConnected{false};
 char statusHeaderLine[64] = "BLE: 等待樹莓派連線推播";
 
 sticky_menu::MenuConfig makeOta0MenuCfg() {
@@ -1296,6 +1297,7 @@ sticky_sleep_calendar::CalendarFooterTelemetry buildOta0CalTelem() {
       }
       if (renderedCustom) {
         display.displayBuffer(freeink::FreeInkDisplay::FULL_REFRESH);
+        sticky_frame_cache::invalidate();
         sticky_prefs::setGlassOwner(0xFEu);  // Clear artwork cleanly on wake
       } else {
         const auto& tr = sticky_i18n::trBundle();
@@ -1397,16 +1399,23 @@ sticky_sleep_calendar::CalendarFooterTelemetry buildOta0CalTelem() {
 class ServerCallbacks final : public NimBLEServerCallbacks {
  public:
   void onConnect(NimBLEServer*, NimBLEConnInfo&) override {
-    bleConnected = true;
-    bleConnectMs = millis();
-    lastActivityMs = bleConnectMs;
-    snprintf(statusHeaderLine, sizeof(statusHeaderLine), "%s", sticky_i18n::trBundle().msg_ble_connected);
+    bleConnected.store(true, std::memory_order_relaxed);
+    const unsigned long now = millis();
+    bleConnectMs.store(now, std::memory_order_relaxed);
+    lastActivityMs.store(now, std::memory_order_relaxed);
+    if (bleMutex && xSemaphoreTake(bleMutex, pdMS_TO_TICKS(20)) == pdTRUE) {
+      snprintf(statusHeaderLine, sizeof(statusHeaderLine), "%s", sticky_i18n::trBundle().msg_ble_connected);
+      xSemaphoreGive(bleMutex);
+    }
   }
   void onDisconnect(NimBLEServer*, NimBLEConnInfo&, int) override {
-    bleConnected = false;
+    bleConnected.store(false, std::memory_order_relaxed);
     const auto& tr = sticky_i18n::trBundle();
-    snprintf(statusHeaderLine, sizeof(statusHeaderLine), "%s",
-             lastBleSyncMs > 0 ? tr.msg_ble_standby : tr.msg_ble_waiting);
+    if (bleMutex && xSemaphoreTake(bleMutex, pdMS_TO_TICKS(20)) == pdTRUE) {
+      snprintf(statusHeaderLine, sizeof(statusHeaderLine), "%s",
+               lastBleSyncMs > 0 ? tr.msg_ble_standby : tr.msg_ble_waiting);
+      xSemaphoreGive(bleMutex);
+    }
     if (!timerBleOnlyMode && bleActive) {
       NimBLEDevice::startAdvertising();
     }
@@ -1668,6 +1677,25 @@ bool connectWifiForBurstSync() {
   WiFi.persistent(false);
   WiFi.mode(WIFI_STA);
   WiFi.setSleep(false);
+  WiFi.setTxPower(WIFI_POWER_15dBm);  // Reduce RF peak surge on low battery
+
+  // Fast-connect using cached RTC BSSID + channel when available (skips ~2s full-channel scan)
+  static RTC_DATA_ATTR uint8_t sFastBssid[6] = {0};
+  static RTC_DATA_ATTR int32_t sFastChannel = 0;
+  static RTC_DATA_ATTR int8_t sFastCandIdx = -1;
+  if (sFastChannel > 0 && sFastCandIdx >= 0 && static_cast<size_t>(sFastCandIdx) < cands.size()) {
+    const auto& fc = cands[static_cast<size_t>(sFastCandIdx)];
+    WiFi.disconnect(true, false);
+    delay(20);
+    WiFi.begin(fc.first.c_str(), fc.second.c_str(), sFastChannel, sFastBssid, true);
+    const unsigned long t0 = millis();
+    while (WiFi.status() != WL_CONNECTED && (millis() - t0) < 1800UL) {
+      delay(40);
+    }
+    if (WiFi.status() == WL_CONNECTED) return true;
+    sFastChannel = 0;
+    sFastCandIdx = -1;
+  }
 
   const int found = WiFi.scanNetworks(false, false, false, 120);
   bool connected = false;
@@ -2690,20 +2718,13 @@ void drawSkyArchWindow(const sticky_astro::AstroSnapshot& astro, bool isEn,
   (void)isEn;
   const int innerR = outerR - 4;
 
-  // Dome background: daytime stays crisp white G0; night uses subtle 25% stipple (Mode A) or G2 (Mode B)
+  // Dome background: daytime stays crisp white G0; night uses high-contrast solid black G3 horology window
+  (void)modeA;
   if (!astro.isDay) {
     for (int dy = -innerR; dy <= 0; ++dy) {
       const int span = static_cast<int>(std::sqrt(static_cast<float>(innerR * innerR - dy * dy)));
       const int py = hy + dy;
-      if (modeA) {
-        for (int px = cx - span; px <= cx + span; ++px) {
-          canvas.setPixelColor(px, py, sticky_ui_theme::isOrderedDitherDot(px, py, 25)
-                                           ? sticky_ui_theme::G3
-                                           : sticky_ui_theme::G0);
-        }
-      } else {
-        canvas.drawHLineColor(cx - span, py, span * 2 + 1, 1, sticky_ui_theme::G2);
-      }
+      canvas.drawHLineColor(cx - span, py, span * 2 + 1, 1, sticky_ui_theme::G3);
     }
   }
 
@@ -2726,8 +2747,9 @@ void drawSkyArchWindow(const sticky_astro::AstroSnapshot& astro, bool isEn,
     const int y1 = hy - static_cast<int>(std::lround(std::sin(rad) * static_cast<float>(innerR)));
     canvas.drawThickLineColor(x0, y0, x1, y1, 2, astro.isDay ? sticky_ui_theme::G3 : sticky_ui_theme::G0);
   }
-  // Crisp horizon baseline (2px) + subtle zenith index
-  canvas.drawHLineColor(cx - outerR - 10, hy, (outerR + 10) * 2, 2, sticky_ui_theme::G3);
+  // Crisp 320px-class horizon baseline (2px) + subtle zenith index
+  const int horizW = std::max(320, (outerR + 28) * 2);
+  canvas.drawHLineColor(cx - horizW / 2, hy, horizW, 2, sticky_ui_theme::G3);
   canvas.drawVLineColor(cx - 1, hy - outerR - 6, 6, 2, sticky_ui_theme::G3);
 
   // Upper orbital layer: Sun or true Moon phase along the upper arch (y strictly in upper zone)
@@ -2759,7 +2781,10 @@ void drawSkyArchWindow(const sticky_astro::AstroSnapshot& astro, bool isEn,
       const int sx = cx + (st[0] * outerR) / 116;
       const int sy = hy + (st[1] * outerR) / 116;
       if ((sx - bx) * (sx - bx) + (sy - by) * (sy - by) > 784) {
-        canvas.fillCircleColor(sx, sy, 2, sticky_ui_theme::G0);
+        // Crisp 4-point white star on solid black night dome
+        canvas.drawHLineColor(sx - 4, sy, 9, 1, sticky_ui_theme::G0);
+        canvas.drawVLineColor(sx, sy - 4, 9, 1, sticky_ui_theme::G0);
+        canvas.fillCircleColor(sx, sy, 1, sticky_ui_theme::G0);
       }
     }
     const int mr = (outerR >= 124) ? 20 : 17;
@@ -2893,14 +2918,9 @@ void drawMinimalistDateRow(int centerX, int rowY, const struct tm& loc, bool has
 
   canvas.drawTextCenteredInBox(kFont26, x, rowY, mmddW, pillH, mmdd, sticky_ui_theme::G3, false);
   x += mmddW + gap;
-  if (isWeekend) {
-    canvas.fillRoundRectColor(x, rowY, pillW, pillH, 10, sticky_ui_theme::G3);
-    canvas.drawTextCenteredInBox(kFont26, x, rowY, pillW, pillH, wk, sticky_ui_theme::G0, false);
-  } else {
-    canvas.fillRoundRectColor(x, rowY, pillW, pillH, 10, sticky_ui_theme::G0);
-    canvas.drawRoundRectColor(x, rowY, pillW, pillH, 10, 2, sticky_ui_theme::G3);
-    canvas.drawTextCenteredInBox(kFont26, x, rowY, pillW, pillH, wk, sticky_ui_theme::G3, false);
-  }
+  (void)isWeekend;
+  canvas.fillRoundRectColor(x, rowY, pillW, pillH, 10, sticky_ui_theme::G3);
+  canvas.drawTextCenteredInBox(kFont26, x, rowY, pillW, pillH, wk, sticky_ui_theme::G0, true);
   if (lunW > 0) {
     x += pillW + gap;
     canvas.drawTextCenteredInBox(kFont26, x, rowY, lunW, pillH, lun, sticky_ui_theme::G3, false);
@@ -2931,8 +2951,8 @@ void drawNordicHouseWeather(int x, int peakY, int groundY, int totalW,
   canvas.drawThickLineColor(roofPeakX, peakY, houseX + houseW + eavePad, eaveY, 3, sticky_ui_theme::G3);
   canvas.drawVLineColor(houseX - 1, eaveY - 4, groundY - eaveY + 4, 3, sticky_ui_theme::G3);
   canvas.drawVLineColor(houseX + houseW - 1, eaveY - 4, groundY - eaveY + 4, 3, sticky_ui_theme::G3);
-  // Continuous ground baseline separating indoor & outdoor floor
-  canvas.drawHLineColor(x, groundY, totalW, 3, sticky_ui_theme::G3);
+  // Continuous 2px ground baseline linking Nordic house & right pine tree
+  canvas.drawHLineColor(x, groundY, totalW, 2, sticky_ui_theme::G3);
 
   // Inside house: Big indoor temp + droplet humidity
   char inTStr[16] = "--°";
@@ -3058,13 +3078,11 @@ void drawClockPage(bool nightSaverMode) {
       return (hr < 6u || hr >= 18u);
     };
 
-    // Borderless light 12.5% dither card with 42-44px huge vector weather icons & dynamic POP
+    // Pure white high-contrast 3-slot forecast card (G0 fill + 2px G3 border, 12px radius)
     auto drawUnboxedForecastStrip = [&](int fx, int fy, int fw, int fh, int iconSz) {
-      if (modeA) {
-        canvas.fillRoundRectDither1Bit(fx, fy, fw, fh, 14, 12);
-      } else {
-        canvas.fillRoundRectColor(fx, fy, fw, fh, 14, sticky_ui_theme::G1);
-      }
+      (void)modeA;
+      canvas.fillRoundRectColor(fx, fy, fw, fh, 12, sticky_ui_theme::G0);
+      canvas.drawRoundRectColor(fx, fy, fw, fh, 12, 2, sticky_ui_theme::G3);
       const int colW = fw / 3;
       for (int i = 0; i < 3; ++i) {
         const int colX = fx + i * colW;
@@ -3116,7 +3134,7 @@ void drawClockPage(bool nightSaverMode) {
       }
       drawNordicHouseWeather(24, 412, 565, 432, hasEnv, shownTempC, rtcState.cachedHumPct,
                              hasWeather, outTMin, outTMax, outPop);
-      drawUnboxedForecastStrip(24, 590, 432, 166, 44);
+      drawUnboxedForecastStrip(24, 586, 432, 156, 44);
       canvas.drawPageCapsule(240, 780, 0, 4);
       return;
     }
@@ -3136,7 +3154,7 @@ void drawClockPage(bool nightSaverMode) {
     }
     drawNordicHouseWeather(24, 262, 433, 352, hasEnv, shownTempC, rtcState.cachedHumPct,
                            hasWeather, outTMin, outTMax, outPop);
-    drawUnboxedForecastStrip(394, 260, 382, 174, 42);
+    drawUnboxedForecastStrip(394, 260, 382, 164, 42);
     canvas.drawPageCapsule(400, 462, 0, 4);
     return;
   }
@@ -4200,17 +4218,33 @@ void loop() {
   const bool downPressed = swapButtons ? rawUp : rawDown;
   const auto okEvt = okTracker.update(digitalRead(sticky_board::kPinBtnOk) == LOW, nowMs);
 
-  // Unified 2-stage GPIO4 auditory & sleep handling
-  if (okEvt == sticky_multiboot::OkHoldEvent::MenuBeep600) {
+  // Unified 2-stage GPIO4 auditory + visual partial-refresh feedback (for silent/night mode)
+  auto showHoldHintPill = [&](const char* zhText, const char* enText) {
+    if (!displayInited || runMode != RunMode::BleDashboard) return;
+    const int cw = canvas.width();
+    const int pillW = 240;
+    const int pillH = 36;
+    const int px = sticky_ui_theme::align4((cw - pillW) / 2);
+    const int py = 8;
+    canvas.fillRoundRectColor(px - 4, py - 4, pillW + 8, pillH + 8, 14, sticky_ui_theme::G0);
+    canvas.fillRoundRectColor(px, py, pillW, pillH, 12, sticky_ui_theme::G3);
+    canvas.drawCenteredTextColor(kFont20, cw / 2, py + 8,
+                                 sticky_i18n::isEnglish() ? enText : zhText,
+                                 sticky_ui_theme::G0, false);
+    display.displayBuffer(freeink::FreeInkDisplay::FAST_REFRESH);
+  };
+  if (okEvt == sticky_multiboot::OkHoldEvent::MenuBeep800) {
     lastActivityMs = nowMs;
     beepShort(2000, 20);
+    showHoldHintPill("[ ••• 放開開選單 ]", "[ ... Release for Menu ]");
   } else if (okEvt == sticky_multiboot::OkHoldEvent::SleepWarn3000) {
     lastActivityMs = nowMs;
+    showHoldHintPill("[ ☾ 繼續按住休眠 ]", "[ Hold to Sleep ]");
     for (int i = 0; i < 3; ++i) {
       beepShort(2400, 35);
       delay(65);
     }
-  } else if (okEvt == sticky_multiboot::OkHoldEvent::SleepCommit3500) {
+  } else if (okEvt == sticky_multiboot::OkHoldEvent::SleepCommit4200) {
     sysMenu.open = false;
     const auto& tr = sticky_i18n::trBundle();
     sticky_menu::SystemMenu::drawTransitionBox(
@@ -4583,6 +4617,10 @@ void loop() {
     } else if (hasSwipeLeft || downPressed || (hasTap && tapX > cw - 92 && tapY > 92)) {
       currentPage = (currentPage + 1) % 4;
       lastCarouselMs = nowMs;
+      dirtyScreen = true;
+    } else if (upPressed && currentPage == 0 && rtcState.clockView == 1 && cachedMemos.size() > 1) {
+      beepShort(1700, 20);
+      cachedMemoIdx = (cachedMemoIdx + 1) % static_cast<int>(cachedMemos.size());
       dirtyScreen = true;
     } else if (hasSwipeRight || upPressed || (hasTap && tapX < 92 && tapY > 92)) {
       currentPage = (currentPage + 3) % 4;

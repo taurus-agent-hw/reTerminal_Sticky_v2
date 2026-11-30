@@ -155,7 +155,24 @@ if wants_slot 0; then
   PLATFORMIO_CORE_DIR="$STICKY_OTA0_PIO_DIR" "$PIO" run -d "$ROOT/firmware/ota_0_ble_board" -e sticky
 fi
 
+sync_ota2_overlay() {
+  local custom_dir="$ROOT/firmware/ota_2_crosspoint_custom"
+  if [[ ! -d "$CROSSPOINT_DIR" ]]; then
+    echo "Missing CrossPoint directory: $CROSSPOINT_DIR" >&2
+    exit 1
+  fi
+  echo "[OTA2-SYNC] Syncing 6 custom overlay files into $CROSSPOINT_DIR..."
+  mkdir -p "$CROSSPOINT_DIR/src/activities/util" "$CROSSPOINT_DIR/src/util" "$CROSSPOINT_DIR/lib/I18n/translations"
+  cp -f "$custom_dir/platformio.local.ini" "$CROSSPOINT_DIR/platformio.local.ini"
+  cp -f "$custom_dir/StickySystemMenuActivity.h" "$CROSSPOINT_DIR/src/activities/util/StickySystemMenuActivity.h"
+  cp -f "$custom_dir/StickySystemMenuActivity.cpp" "$CROSSPOINT_DIR/src/activities/util/StickySystemMenuActivity.cpp"
+  cp -f "$custom_dir/StickyVoiceNote.h" "$CROSSPOINT_DIR/src/util/StickyVoiceNote.h"
+  cp -f "$custom_dir/StickyVoiceNote.cpp" "$CROSSPOINT_DIR/src/util/StickyVoiceNote.cpp"
+  cp -f "$custom_dir/traditional-chinese.yaml" "$CROSSPOINT_DIR/lib/I18n/translations/traditional-chinese.yaml"
+}
+
 if wants_slot 2; then
+  sync_ota2_overlay
   echo "=== Building ota_2 (CrossPoint @ $CROSSPOINT_DIR) ==="
   "$PIO" run -d "$CROSSPOINT_DIR" -e sticky
 fi

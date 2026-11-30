@@ -34,6 +34,14 @@ STUDIO_HTML = r"""<!doctype html>
   .hidden{display:none}
   table{width:100%;border-collapse:collapse;font-size:14px}
   th,td{padding:8px 6px;border-bottom:1px solid var(--line);text-align:left}
+  .top-grid{display:grid;grid-template-columns:1fr 252px;gap:14px;align-items:start}
+  @media(max-width:740px){.top-grid{grid-template-columns:1fr}}
+  .sc-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;margin:8px 0 16px}
+  @media(max-width:540px){.sc-grid{grid-template-columns:1fr}}
+  .sc-card{border:2px solid #161817;border-radius:12px;padding:10px 12px;background:#fafaf7;cursor:pointer;transition:background .15s}
+  .sc-card:hover{background:#eceeed}
+  .sc-code{font-family:ui-monospace,monospace;font-weight:700;font-size:15px}
+  .sc-price{font-family:ui-monospace,monospace;font-weight:700;font-size:18px;margin-top:4px}
 </style>
 </head>
 <body>
@@ -45,19 +53,28 @@ STUDIO_HTML = r"""<!doctype html>
     <button class="tab" onclick="showTab('memos',this)">AI 語音備忘錄</button>
     <button class="tab" onclick="showTab('stocks',this)">台美股清單</button>
     <button class="tab" onclick="showTab('metrics',this);loadMetrics()">系統監控與電量</button>
+    <a class="tab" href="/ui-studio/" style="text-decoration:none;border-color:#777">UI 視覺化編輯器 ↗</a>
+    <a class="tab" href="https://buymeacoffee.com/taurus.lhw" target="_blank" rel="noopener noreferrer" style="text-decoration:none;background:#FFDD00;color:#111;border-color:#FFDD00;font-weight:700">☕ 贊助作者</a>
   </div>
 </header>
 
 <div class="wrap">
-  <div class="card" id="authCard">
-    <div class="row">
-      <label>存取權杖 (Bearer Token)</label>
-      <div class="bar" style="margin:0">
-        <input id="tok" type="password" placeholder="若由本機 127.0.0.1 開啟可留空；遠端請輸入 STICKY_SYNC_TOKEN">
-        <button onclick="saveTok()">套用並載入</button>
+  <div class="top-grid">
+    <div class="card" id="authCard">
+      <div class="row">
+        <label>存取權杖 (Bearer Token)</label>
+        <div class="bar" style="margin:0">
+          <input id="tok" type="password" placeholder="掃碼 #token=... 自動登入；本機可留空">
+          <button onclick="saveTok()">套用並載入</button>
+        </div>
       </div>
+      <div class="status" id="msg"></div>
+      <div class="meta" style="margin-top:6px">提示：網址支援 <code>#token=您的權杖</code> 片段自動登入（不會寫入伺服器存取日誌）。</div>
     </div>
-    <div class="status" id="msg"></div>
+    <div class="card" style="padding:12px;text-align:center">
+      <div class="meta" style="font-weight:700;margin-bottom:6px;color:#161817">目前螢幕即時快照 (240×400)</div>
+      <canvas id="liveSnapCanvas" width="240" height="400" class="epd" style="margin:0 auto"></canvas>
+    </div>
   </div>
 
   <div class="card pane" id="pane-prefs">
@@ -166,6 +183,7 @@ STUDIO_HTML = r"""<!doctype html>
   <div class="card pane hidden" id="pane-memos">
     <h2>語音備忘錄與閱讀 AI 筆記（SD 卡 / Nextcloud / OpenClaw 同步）</h2>
     <div class="bar"><button class="sec" onclick="loadState()">重新整理清單</button></div>
+    <div class="bar" style="margin:0 0 10px"><button class="sec" onclick="exportNotesMd()">⬇ 依書名匯出 Markdown 筆記 (.md)</button></div>
     <div id="memoList"></div>
   </div>
 
@@ -183,11 +201,12 @@ STUDIO_HTML = r"""<!doctype html>
       </select>
     </div>
     <div class="row"><label>欄位 (1~4)</label><input id="st_s" type="number" min="1" max="4" value="1"></div>
-    <div class="row"><label>代號 (如 2330 / NVDA / USD/TWD)</label><input id="st_c" type="text" placeholder="2330"></div>
+    <div class="row"><label>代號 (如 2330 / NVDA / USD/TWD)</label><input id="st_c" type="text" list="stockSuggestList" oninput="searchStockSuggest(this.value)" placeholder="2330 / NVDA"><datalist id="stockSuggestList"></datalist></div>
     <div class="row"><label>名稱 (可留空自動查)</label><input id="st_n" type="text" placeholder=""></div>
     <div class="bar">
       <button onclick="saveStockSlot()">更新並推送</button>
       <button class="sec" onclick="testStock()">即時試抓驗證</button>
+      <button class="sec" onclick="swapDay3UsNight()">⇄ 互換日間第 3 頁 ↔ 夜間美股頁</button>
     </div>
   </div>
 
@@ -201,6 +220,13 @@ STUDIO_HTML = r"""<!doctype html>
 
 <script>
 const el = id => document.getElementById(id);
+(function(){
+  const m = /(?:#|&)token=([^&]+)/.exec(window.location.hash || '');
+  if (m && m[1]) {
+    try { localStorage.setItem('sticky_tok', decodeURIComponent(m[1]).trim()); } catch(e) {}
+    try { history.replaceState(null, '', window.location.pathname + window.location.search); } catch(e) {}
+  }
+})();
 el('tok').value = localStorage.getItem('sticky_tok') || '';
 function hdrs(json=true){
   const h = {}; const t = el('tok').value.trim();
@@ -244,6 +270,7 @@ async function loadState(){
     el('agendaTxt').value = (d.agenda || []).map(a => (a.t ? (a.t + ' ') : '') + (a.s || '')).join('\n');
     renderMemos(d.memos || []);
     renderStocks(d.pages || [], d.us_night_page || null);
+    renderLiveSnapshot(d);
     el('fetchInfo').textContent = '抓取狀態：' + (d.fetch_status || 'OK') + ' | 更新時間：' + (d.cached_at || '');
     refreshArtPreview();
     note('已載入最新狀態 (' + (d.cached_at||'') + ')');
@@ -328,17 +355,71 @@ async function delMemo(id){
   try{ await api('/api/studio/memos/' + encodeURIComponent(id), {method:'DELETE', headers:hdrs(false)}); loadState(); }
   catch(e){ note('刪除失敗: ' + e.message, true); }
 }
+function pickStockSlot(page, slot, code, name){
+  el('st_p').value = String(page);
+  el('st_s').value = String(slot);
+  el('st_c').value = code || '';
+  el('st_n').value = name || '';
+  el('st_c').focus();
+  note(`已選取第 ${page} 頁第 ${slot} 格 (${code || '空'})，修改後按「更新並推送」即可生效。`);
+}
+async function searchStockSuggest(q){
+  try{
+    const d = await api('/api/studio/stock-search?q=' + encodeURIComponent(q || ''), {headers: hdrs(false)});
+    const dl = el('stockSuggestList');
+    if(!dl) return;
+    dl.innerHTML = (d.items || []).map(it => `<option value="${escA(it.code)}">${esc(it.code)} · ${esc(it.name)}</option>`).join('');
+  }catch(_e){}
+}
+function renderLiveSnapshot(d){
+  const cv = el('liveSnapCanvas'); if(!cv) return;
+  const ctx = cv.getContext('2d'); if(!ctx) return;
+  ctx.fillStyle = '#eceeed'; ctx.fillRect(0,0,240,400);
+  ctx.fillStyle = '#161817'; ctx.strokeStyle = '#161817';
+  const now = new Date();
+  const hhmm = now.toTimeString().slice(0,5);
+  ctx.font = '700 11px sans-serif'; ctx.fillText((d.timezone||'Asia/Taipei') + ' · ' + (d.locale||'zh-TW'), 10, 18);
+  ctx.fillRect(10, 24, 220, 1.5);
+  ctx.font = '800 54px ui-monospace,monospace'; ctx.fillText(hhmm, 14, 86);
+  const env = d.env || {};
+  const wTxt = (env.weather_tmin !== undefined) ? `屋外 ${env.weather_tmin}°~${env.weather_tmax}°C  降雨 ${env.weather_pop||0}%` : '等待氣象更新';
+  ctx.font = '600 12px sans-serif'; ctx.fillText(wTxt, 12, 108);
+  ctx.fillRect(10, 118, 220, 1);
+  const p1 = (d.pages && d.pages[0] && d.pages[0].items) ? d.pages[0].items : [];
+  ctx.font = '700 11px sans-serif'; ctx.fillText('看板股市預覽 (P1)', 12, 134);
+  p1.slice(0,4).forEach((it, idx)=>{
+    const cx = 10 + (idx % 2) * 112, cy = 142 + Math.floor(idx / 2) * 66;
+    ctx.strokeRect(cx, cy, 106, 58);
+    ctx.font = '700 11px ui-monospace,monospace'; ctx.fillText(String(it[0]||''), cx+6, cy+16);
+    ctx.font = '700 14px ui-monospace,monospace'; ctx.fillText(String(it[2]||'--'), cx+6, cy+36);
+    ctx.font = '600 11px sans-serif'; ctx.fillText(String(it[3]||''), cx+6, cy+51);
+  });
+  ctx.fillRect(10, 280, 220, 1);
+  ctx.font = '700 11px sans-serif'; ctx.fillText('最新語音備忘錄', 12, 296);
+  const memos = d.memos || [];
+  if(memos.length === 0){
+    ctx.font = '11px sans-serif'; ctx.fillText('(尚無備忘錄)', 12, 316);
+  } else {
+    memos.slice(0,3).forEach((m, i)=>{
+      const line = String(m.title || m.body || '').slice(0, 18);
+      ctx.font = '11px sans-serif'; ctx.fillText('• ' + line, 12, 316 + i*22);
+    });
+  }
+}
 function renderStocks(pages, usNight){
   const box = el('stockTables'); box.innerHTML = '';
   pages.forEach(p=>{
-    const rows = (p.items||[]).map((it,idx)=>`<tr><td>${idx+1}</td><td><b>${esc(it[0])}</b></td><td>${esc(it[1])}</td><td>${esc(it[2])}</td><td>${esc(it[3])}</td></tr>`).join('');
-    box.innerHTML += `<h3>第 ${p.p} 頁：${esc(p.title||'')} (${esc(p.ts||'')})</h3><table><tr><th>#</th><th>代號</th><th>名稱</th><th>報價</th><th>漲跌</th></tr>${rows}</table>`;
+    const cards = (p.items||[]).map((it,idx)=>`<div class="sc-card" onclick="pickStockSlot(${p.p},${idx+1},'${escA(it[0])}','${escA(it[1])}')"><div style="display:flex;justify-content:space-between"><span class="sc-code">${esc(it[0])}</span><span><button class="sec" style="padding:2px 6px;font-size:11px" onclick="moveStockSlot(event,${p.p},${idx+1},-1)">▲</button> <button class="sec" style="padding:2px 6px;font-size:11px" onclick="moveStockSlot(event,${p.p},${idx+1},1)">▼</button></span></div><div class="meta">${esc(it[1])}</div><div class="sc-price">${esc(it[2])} <span style="font-size:13px">${esc(it[3])}</span></div></div>`).join('');
+    box.innerHTML += `<h3>第 ${p.p} 頁：${esc(p.title||'')} <span class="meta">(${esc(p.ts||'')})</span></h3><div class="sc-grid">${cards}</div>`;
   });
   if(usNight && Array.isArray(usNight.items)){
-    const rows = usNight.items.map((it,idx)=>`<tr><td>${idx+1}</td><td><b>${esc(it.code||'')}</b></td><td>${esc(it.name||'')}</td><td colspan="2" class="meta">YF: ${esc(it.yf||'')}</td></tr>`).join('');
-    box.innerHTML += `<h3>夜間美股替換清單（自動取代第 3 頁）：${esc(usNight.title||'')}</h3><table><tr><th>#</th><th>代號</th><th>名稱</th><th colspan="2">報價來源</th></tr>${rows}</table>`;
+    const cards = usNight.items.map((it,idx)=>`<div class="sc-card" onclick="pickStockSlot(4,${idx+1},'${escA(it.code||'')}','${escA(it.name||'')}')"><div style="display:flex;justify-content:space-between"><span class="sc-code">${esc(it.code||'')}</span><span><button class="sec" style="padding:2px 6px;font-size:11px" onclick="moveStockSlot(event,4,${idx+1},-1)">▲</button> <button class="sec" style="padding:2px 6px;font-size:11px" onclick="moveStockSlot(event,4,${idx+1},1)">▼</button></span></div><div class="meta">${esc(it.name||'')}</div><div class="meta" style="margin-top:4px">YF: ${esc(it.yf||'')}</div></div>`).join('');
+    box.innerHTML += `<h3>夜間美股替換清單（自動取代第 3 頁）：${esc(usNight.title||'')}</h3><div class="sc-grid">${cards}</div>`;
   }
 }
+function exportNotesMd(){ const t = el('tok').value.trim(); const u = '/api/studio/export-notes.md' + (t ? ('?token=' + encodeURIComponent(t)) : ''); window.open(u, '_blank'); }
+function swapDay3UsNight(){ postCtrl({action:'swap_day3_us_night'}); }
+function moveStockSlot(e, page, slot, dir){ e.stopPropagation(); postCtrl({action:'move_stock_slot', page, slot, dir}); }
 function saveStockSlot(){
   postCtrl({action:'update_stock_slot', page:Number(el('st_p').value), slot:Number(el('st_s').value), code:el('st_c').value, name:el('st_n').value});
 }

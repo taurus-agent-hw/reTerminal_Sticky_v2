@@ -1,0 +1,56 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>reTerminal Sticky v2 — Web USB 線上刷機工具 (ESP Web Tools)</title>
+  <script type="module" src="https://unpkg.com/esp-web-tools@10/dist/web/install-button.js?module"></script>
+  <style>
+    :root { --bg:#f4f4f1; --card:#fff; --ink:#161817; --muted:#5c6360; --line:#d8dcd9; --acc:#111; }
+    * { box-sizing:border-box; }
+    body { margin:0; background:var(--bg); color:var(--ink); font:15px/1.6 -apple-system,BlinkMacSystemFont,"Noto Sans TC",sans-serif; }
+    .wrap { max-width:760px; margin:36px auto; padding:0 18px; display:grid; gap:18px; }
+    .card { background:var(--card); border:1px solid var(--line); border-radius:14px; padding:22px 24px; }
+    h1 { margin:0 0 8px; font-size:22px; }
+    h2 { margin:0 0 10px; font-size:16px; }
+    p, li { color:var(--muted); }
+    .badge { display:inline-block; background:#161817; color:#fff; font-size:12px; padding:2px 10px; border-radius:999px; margin-bottom:10px; }
+    .cta { margin:18px 0 8px; display:flex; flex-wrap:wrap; gap:12px; align-items:center; }
+    a.btn { display:inline-block; text-decoration:none; border:1px solid var(--line); color:var(--ink); padding:8px 14px; border-radius:8px; font-size:14px; font-weight:600; background:#fff; }
+    table { width:100%; border-collapse:collapse; font-size:13px; margin-top:8px; }
+    th, td { text-align:left; padding:8px 6px; border-bottom:1px solid var(--line); }
+    code { background:#eceeed; padding:1px 5px; border-radius:4px; font-size:12.5px; color:#111; }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <div class="card">
+      <span class="badge">ESP32-S3R8 · 32MB DIO/80MHz · WebSerial</span>
+      <h1>reTerminal Sticky v2 — 瀏覽器 USB 直接刷機</h1>
+      <p>透過 Chrome / Edge 瀏覽器的 <strong>WebSerial API (ESP Web Tools)</strong>，插上 USB-C 傳輸線即可免安裝工具鏈直接將 Tri-Boot 通用韌體刷入 Seeed Studio reTerminal Sticky。</p>
+      <div class="cta">
+        <esp-web-install-button manifest="./manifest.json"></esp-web-install-button>
+        <a class="btn" href="../">← 返回 StickyUI Studio 線上模擬器</a>
+        <a class="btn" href="https://buymeacoffee.com/taurus.lhw" target="_blank" rel="noopener noreferrer" style="background:#FFDD00;border-color:#e5c700;color:#111">☕ 請作者喝杯咖啡 (Buy Me a Coffee)</a>
+      </div>
+      <p style="font-size:13px">※ 若按鈕顯示不支援，請改用桌面版 <strong>Google Chrome</strong> 或 <strong>Microsoft Edge</strong>（需 HTTPS 連線，並已安裝 CH343P USB-UART 驅動）。</p>
+    </div>
+
+    <div class="card">
+      <h2>Tri-Boot 32MB 燒錄位址對照（manifest.json）</h2>
+      <table>
+        <thead><tr><th>偏移位址</th><th>檔案</th><th>用途說明</th></tr></thead>
+        <tbody>
+          <tr><td><code>0x0</code></td><td><code>firmware/bootloader.bin</code></td><td>DIO / 80MHz / 32MB Bootloader</td></tr>
+          <tr><td><code>0x8000</code></td><td><code>firmware/partitions.bin</code></td><td>Tri-Boot 非對稱分區表（App ≤ 16MB）</td></tr>
+          <tr><td><code>0xf000</code></td><td><code>firmware/otadata_ota0.bin</code></td><td>預設開機指向 <code>ota_0</code></td></tr>
+          <tr><td><code>0x20000</code></td><td><code>firmware/ota_0_ble_board.bin</code></td><td>BLE 看板＋USB 副屏（內建 AP 配網）</td></tr>
+          <tr><td><code>0x420000</code></td><td><code>firmware/ota_1_voice.bin</code></td><td>ESPHome AI 語音與家電控制（支援 Improv Wi-Fi 配網）</td></tr>
+          <tr><td><code>0x8F0000</code></td><td><code>firmware/ota_2_crosspoint.bin</code></td><td>CrossMux 繁中電子書＋60s 語音筆記</td></tr>
+        </tbody>
+      </table>
+      <p style="font-size:13px;margin-top:12px">維護者發布前請將不含個人密碼的通用版編譯產物放入 <code>web_flasher/firmware/</code>（或指向 GitHub Releases 資產 URL）後推送即可生效。</p>
+    </div>
+  </div>
+</body>
+</html>

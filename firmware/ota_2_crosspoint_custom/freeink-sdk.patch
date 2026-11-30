@@ -170,7 +170,7 @@ index 5bd8743..1505946 100644
    static constexpr unsigned long DEBOUNCE_DELAY = 5;
    static constexpr unsigned long CONFIRM_BACK_HOLD_MS = 650;
 -  static constexpr unsigned long CONFIRM_POWER_HOLD_MS = 400;
-+  static constexpr unsigned long CONFIRM_POWER_HOLD_MS = 600;
++  static constexpr unsigned long CONFIRM_POWER_HOLD_MS = 800;
    static constexpr unsigned long TWO_BUTTON_HOLD_MS = 650;
  
    // Touch timing / protocol constants (ported from the Murphy M3 CHSC6x

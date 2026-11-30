@@ -41,25 +41,28 @@ enum class BootIntent : uint8_t {
 enum class OkHoldEvent : uint8_t {
   None = 0,
   ShortRelease,
-  MenuBeep600,
+  MenuBeep800,
   MenuRelease,
   SleepWarn3000,
-  SleepCommit3500,
+  SleepCommit4200,
+  // Legacy aliases retained for compatibility
+  MenuBeep600 = MenuBeep800,
+  SleepCommit3500 = SleepCommit4200,
 };
 
 // Unified 2-stage GPIO4 hold state machine:
-//   - <600ms release -> ShortRelease
-//   - >=600ms held -> immediate MenuBeep600 (2000Hz 20ms); release before 3500ms -> MenuRelease
+//   - <800ms release -> ShortRelease
+//   - >=800ms held -> immediate MenuBeep800 (2000Hz 20ms); release before 4200ms -> MenuRelease
 //   - >=3000ms held -> immediate SleepWarn3000 (3 warning beeps)
-//   - >=3500ms held -> immediate SleepCommit3500 (direct safe deep sleep without opening menu)
+//   - >=4200ms held -> immediate SleepCommit4200 (direct safe deep sleep without opening menu)
 class OkHoldTracker {
  public:
   void reset(bool currentlyLow = false, unsigned long nowMs = 0) {
     pressing_ = false;
     suppressUntilRelease_ = currentlyLow;
-    beeped600_ = false;
+    beeped800_ = false;
     warned3000_ = false;
-    committed3500_ = false;
+    committed4200_ = false;
     pressStartMs_ = nowMs;
   }
 
@@ -73,30 +76,30 @@ class OkHoldTracker {
       if (!pressing_) {
         pressing_ = true;
         pressStartMs_ = nowMs;
-        beeped600_ = false;
+        beeped800_ = false;
         warned3000_ = false;
-        committed3500_ = false;
+        committed4200_ = false;
         return OkHoldEvent::None;
       }
       const unsigned long held = nowMs - pressStartMs_;
-      if (!committed3500_ && held >= OK_SLEEP_COMMIT_MS) {
-        committed3500_ = true;
-        return OkHoldEvent::SleepCommit3500;
+      if (!committed4200_ && held >= OK_SLEEP_COMMIT_MS) {
+        committed4200_ = true;
+        return OkHoldEvent::SleepCommit4200;
       }
       if (!warned3000_ && held >= OK_SLEEP_WARN_MS) {
         warned3000_ = true;
         return OkHoldEvent::SleepWarn3000;
       }
-      if (!beeped600_ && held >= OK_LONG_PRESS_MS) {
-        beeped600_ = true;
-        return OkHoldEvent::MenuBeep600;
+      if (!beeped800_ && held >= OK_LONG_PRESS_MS) {
+        beeped800_ = true;
+        return OkHoldEvent::MenuBeep800;
       }
       return OkHoldEvent::None;
     }
 
     if (!pressing_) return OkHoldEvent::None;
     const unsigned long totalHeld = nowMs - pressStartMs_;
-    const bool wasCommitted = committed3500_;
+    const bool wasCommitted = committed4200_;
     pressing_ = false;
     if (wasCommitted) return OkHoldEvent::None;
     if (totalHeld >= OK_LONG_PRESS_MS) return OkHoldEvent::MenuRelease;
@@ -107,9 +110,9 @@ class OkHoldTracker {
  private:
   bool pressing_ = false;
   bool suppressUntilRelease_ = false;
-  bool beeped600_ = false;
+  bool beeped800_ = false;
   bool warned3000_ = false;
-  bool committed3500_ = false;
+  bool committed4200_ = false;
   unsigned long pressStartMs_ = 0;
 };
 
@@ -146,6 +149,7 @@ inline BootIntent consumeBootIntent() {
   nvs_close(h);
   if (raw == static_cast<uint8_t>(BootIntent::PttFastStart)) return BootIntent::PttFastStart;
   if (raw == static_cast<uint8_t>(BootIntent::IdleReturnSleep)) return BootIntent::IdleReturnSleep;
+  if (raw == static_cast<uint8_t>(BootIntent::OpenWebStudio)) return BootIntent::OpenWebStudio;
   return BootIntent::Normal;
 }
 
@@ -415,6 +419,27 @@ inline void checkBootRecovery() {
         switchToSlot(target, BootIntent::Normal);
       }
     }
+  }
+}
+
+
+inline void formatAllSlotVersions(char* outBuf, size_t outSz) {
+  if (!outBuf || outSz == 0) return;
+  static constexpr esp_partition_subtype_t kSubs[3] = {
+      ESP_PARTITION_SUBTYPE_APP_OTA_0,
+      ESP_PARTITION_SUBTYPE_APP_OTA_1,
+      ESP_PARTITION_SUBTYPE_APP_OTA_2,
+  };
+  size_t pos = 0;
+  outBuf[0] = '\0';
+  for (int i = 0; i < 3; ++i) {
+    const esp_partition_t* p = esp_partition_find_first(ESP_PARTITION_TYPE_APP, kSubs[i], nullptr);
+    esp_app_desc_t desc{};
+    const bool ok = (p && esp_ota_get_partition_description(p, &desc) == ESP_OK);
+    const int n = snprintf(outBuf + pos, outSz - pos, "%sota_%d:%s",
+                           i > 0 ? " | " : "", i, ok ? desc.version : "n/a");
+    if (n <= 0 || static_cast<size_t>(n) >= outSz - pos) break;
+    pos += static_cast<size_t>(n);
   }
 }
 

@@ -112,7 +112,8 @@ inline bool findLatestSlot(const esp_partition_t* part, size_t& outSlot, SlotHea
   for (size_t s = 0; s < kRingSlots; ++s) {
     SlotHeader h{};
     if (esp_partition_read(part, kBaseOffset + s * kSlotSpan, &h, sizeof(h)) != ESP_OK) continue;
-    if (h.magic != kMagic || h.seq == 0 || h.payloadLen == 0 ||
+    // Accept payloadLen == 0 tombstones written by O(1) invalidate()
+    if (h.magic != kMagic || h.seq == 0 ||
         sizeof(SlotHeader) + h.payloadLen > kSlotSpan) {
       continue;
     }
@@ -133,7 +134,7 @@ inline bool loadLastFrame(uint8_t* dst48k, size_t maxBytes = kFrameBytes) {
   const esp_partition_t* part = sticky_sleep_image::findStoragePartition();
   size_t slot = 0;
   SlotHeader hdr{};
-  if (!detail::findLatestSlot(part, slot, hdr)) return false;
+  if (!detail::findLatestSlot(part, slot, hdr) || hdr.payloadLen == 0) return false;
 
   const size_t slotOff = kBaseOffset + slot * kSlotSpan;
   if (hdr.format == kFmtRaw && hdr.payloadLen == kFrameBytes) {
@@ -162,7 +163,7 @@ inline bool saveLastFrame(const uint8_t* fb48k, size_t len = kFrameBytes) {
   size_t curSlot = 0;
   SlotHeader curHdr{};
   const bool hasCur = detail::findLatestSlot(part, curSlot, curHdr);
-  if (hasCur && curHdr.rawCrc32 == crc) {
+  if (hasCur && curHdr.payloadLen > 0 && curHdr.rawCrc32 == crc) {
     return true;  // Identical framebuffer already cached; zero flash wear
   }
 
@@ -195,12 +196,16 @@ inline bool saveLastFrame(const uint8_t* fb48k, size_t len = kFrameBytes) {
 inline void invalidate() {
   const esp_partition_t* part = sticky_sleep_image::findStoragePartition();
   if (!part || part->size < kBaseOffset + kRingSlots * kSlotSpan) return;
-  for (size_t s = 0; s < kRingSlots; ++s) {
-    SlotHeader h{};
-    const size_t off = kBaseOffset + s * kSlotSpan;
-    if (esp_partition_read(part, off, &h, sizeof(h)) == ESP_OK && h.magic == kMagic) {
-      esp_partition_erase_range(part, off, 4096u);
-    }
+  size_t curSlot = 0;
+  SlotHeader curHdr{};
+  if (!detail::findLatestSlot(part, curSlot, curHdr)) return;
+  if (curHdr.payloadLen == 0) return;  // Already invalidated (zero flash erase!)
+  // O(1) tombstone: write a single 0-length header at next ring slot instead of erasing all 64 slots
+  const size_t nextSlot = (curSlot + 1u) % kRingSlots;
+  const size_t slotOff = kBaseOffset + nextSlot * kSlotSpan;
+  if (esp_partition_erase_range(part, slotOff, 4096u) == ESP_OK) {
+    const SlotHeader tomb{kMagic, curHdr.seq + 1u, 0u, 0u, 0u, 0u};
+    esp_partition_write(part, slotOff, &tomb, sizeof(tomb));
   }
 }
 

@@ -1,0 +1,19 @@
+{
+  "name": "reTerminal Sticky v2 (Tri-Boot Generic)",
+  "version": "2.7.0",
+  "new_install_prompt_erase": true,
+  "new_install_improv_wait_time": 15,
+  "builds": [
+    {
+      "chipFamily": "ESP32-S3",
+      "parts": [
+        { "path": "./firmware/bootloader.bin", "offset": 0 },
+        { "path": "./firmware/partitions.bin", "offset": 32768 },
+        { "path": "./firmware/otadata_ota0.bin", "offset": 61440 },
+        { "path": "./firmware/ota_0_ble_board.bin", "offset": 131072 },
+        { "path": "./firmware/ota_1_voice.bin", "offset": 4325376 },
+        { "path": "./firmware/ota_2_crosspoint.bin", "offset": 9371648 }
+      ]
+    }
+  ]
+}

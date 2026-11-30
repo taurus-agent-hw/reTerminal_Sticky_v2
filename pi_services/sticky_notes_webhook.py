@@ -301,13 +301,13 @@ def _load_weather_context_snippet() -> str:
 
 
 _DEV_CODE_MAP = {
-    "L0": ("light", "light.yeelink_color3_c6d5_light"),
-    "L1": ("light", "light.yeelink_color5_8693_light"),
-    "L2": ("light", "light.yeelight_lamp1_ce50_light"),
-    "L3": ("light", "light.wiz_light"),
-    "F": ("fan", "fan.dyson_9hr_tw_uja0900a"),
-    "S": ("media_player", "media_player.xiaomi_l09a_f6b7_play_control"),
-    "V": ("vacuum", "vacuum.dreame_p2149o_9e7f_robot_cleaner"),
+    "L0": ("light", "light.living_desk_lamp"),
+    "L1": ("light", "light.dining_room_light"),
+    "L2": ("light", "light.bedroom_desk_lamp"),
+    "L3": ("light", "light.room_ceiling_light"),
+    "F": ("fan", "fan.smart_air_circulator"),
+    "S": ("media_player", "media_player.smart_voice_speaker"),
+    "V": ("vacuum", "vacuum.smart_robot_cleaner"),
     "M": ("script", "script.play_smart_music"),
     "M0": ("script", "script.stop_smart_music"),
 }
@@ -692,6 +692,39 @@ class NoteServer:
                 pkt = save_notice_packet(title or fallback_title, body or title)
                 ctrl = bump_control_stocks_rev()
                 return web.json_response({"ok": True, "action": action, "notice": pkt, "control": ctrl})
+
+            if action == "move_stock_slot":
+                page = self._parse_int(payload.get("page"), 0)
+                slot = self._parse_int(payload.get("slot"), 0)
+                direction = self._parse_int(payload.get("dir"), 0)
+                cfg = load_stocks_config()
+                if page == 4:
+                    target_pg = cfg.get("us_night_page")
+                else:
+                    target_pg = next((pg for pg in cfg.get("pages", []) if int(pg.get("p", 0)) == page), None)
+                items = target_pg.get("items", []) if isinstance(target_pg, dict) else []
+                idx = slot - 1
+                nxt = idx + (-1 if direction < 0 else 1)
+                if not items or idx < 0 or idx >= len(items) or nxt < 0 or nxt >= len(items):
+                    return web.json_response({"ok": False, "error": "slot out of range"}, status=400)
+                items[idx], items[nxt] = items[nxt], items[idx]
+                save_stocks_config(cfg)
+                ctrl = bump_control_stocks_rev()
+                return web.json_response({"ok": True, "action": action, "control": ctrl})
+
+            if action == "swap_day3_us_night":
+                cfg = load_stocks_config()
+                pages = cfg.get("pages", [])
+                us_night = cfg.get("us_night_page")
+                p3 = next((pg for pg in pages if int(pg.get("p", 0)) == 3), None)
+                if not p3 or not isinstance(us_night, dict):
+                    return web.json_response({"ok": False, "error": "missing page 3 or us_night_page"}, status=400)
+                p3_items = p3.get("items", [])
+                us_items = us_night.get("items", [])
+                p3["items"], us_night["items"] = us_items, p3_items
+                save_stocks_config(cfg)
+                ctrl = bump_control_stocks_rev()
+                return web.json_response({"ok": True, "action": action, "swapped": True, "control": ctrl})
 
             if action == "update_stock_slot":
                 raw_page = str(payload.get("page") or "").strip().lower()
@@ -1168,6 +1201,153 @@ class NoteServer:
             return web.json_response({"ok": False, "error": "unauthorized"}, status=401)
         return web.json_response(summarize_metrics())
 
+    async def handle_ui_studio_static(self, request: web.Request) -> web.StreamResponse:
+        dist_dir = Path(__file__).resolve().parent.parent / "stickyui_studio" / "dist"
+        if not dist_dir.is_dir():
+            html = (
+                "<!doctype html><meta charset='utf-8'><title>StickyUI Studio 尚未建置</title>"
+                "<body style='font-family:sans-serif;max-width:640px;margin:48px auto;line-height:1.6'>"
+                "<h2>StickyUI Studio 尚未建置</h2>"
+                "<p>請先在專案目錄執行以下指令編譯前端靜態檔：</p>"
+                "<pre style='background:#f4f4f1;padding:12px;border-radius:8px'>"
+                "cd stickyui_studio &amp;&amp; npm install &amp;&amp; npm run build</pre>"
+                "<p><a href='/studio'>← 返回 Sticky 控制中心</a></p></body>"
+            )
+            return web.Response(text=html, content_type="text/html", charset="utf-8", status=503)
+        subpath = request.match_info.get("subpath", "").lstrip("/")
+        if not subpath:
+            target = dist_dir / "index.html"
+        else:
+            candidate = (dist_dir / subpath).resolve()
+            try:
+                candidate.relative_to(dist_dir.resolve())
+            except ValueError:
+                return web.Response(status=403, text="Forbidden")
+            target = candidate if candidate.is_file() else (dist_dir / "index.html")
+        if not target.is_file():
+            return web.Response(status=404, text="Not Found")
+        return web.FileResponse(target)
+
+    async def handle_ui_studio_project_get(self, request: web.Request) -> web.Response:
+        if not self._authorized(request, self.sync_token):
+            return web.json_response({"ok": False, "error": "unauthorized"}, status=401)
+        proj_file = SLEEP_BIN_FILE.parent / "stickyui_project.json"
+        if not proj_file.is_file():
+            return web.json_response({"ok": False, "error": "project not saved yet"}, status=404)
+        try:
+            project = json.loads(proj_file.read_text(encoding="utf-8"))
+        except Exception as exc:
+            return web.json_response({"ok": False, "error": f"read failed: {exc}"}, status=500)
+        return web.json_response({"ok": True, "project": project})
+
+
+
+    async def handle_studio_export_notes_md(self, request: web.Request) -> web.Response:
+        if not self._authorized(request, self.sync_token, allow_query_token=True):
+            return web.json_response({"ok": False, "error": "unauthorized"}, status=401)
+        memos = load_recent_memos(limit=200)
+        grouped: dict[str, list[dict[str, Any]]] = {}
+        for m in memos:
+            book = str(m.get("book") or m.get("source") or "語音備忘錄").strip() or "語音備忘錄"
+            grouped.setdefault(book, []).append(m)
+        lines = ["# reTerminal Sticky 讀書筆記與語音備忘錄匯出", ""]
+        for book, items in grouped.items():
+            lines.append(f"## {book}")
+            lines.append("")
+            for m in items:
+                ts = str(m.get("ts") or "")
+                title = str(m.get("title") or "").strip()
+                body = str(m.get("body") or "").strip()
+                hdr = f"- **[{ts}] {title}**" if title else f"- **[{ts}]**"
+                lines.append(hdr)
+                if body and body != title:
+                    lines.append(f"  {body}")
+            lines.append("")
+        md = "\n".join(lines)
+        return web.Response(
+            text=md,
+            content_type="text/markdown",
+            charset="utf-8",
+            headers={"Content-Disposition": 'attachment; filename="sticky_reading_notes.md"'},
+        )
+
+    async def handle_studio_stock_search(self, request: web.Request) -> web.Response:
+        if not self._authorized(request, self.sync_token):
+            return web.json_response({"ok": False, "error": "unauthorized"}, status=401)
+        q = (request.query.get("q") or "").strip().lower()
+        catalog = [
+            ("TWII", "加權指數"), ("0050", "元大台灣50"), ("0056", "元大高股息"), ("00878", "國泰永續高股息"),
+            ("2330", "台積電"), ("2317", "鴻海"), ("2454", "聯發科"), ("2308", "台達電"),
+            ("2881", "富邦金"), ("2882", "國泰金"), ("2891", "中信金"), ("2382", "廣達"),
+            ("3231", "緯創"), ("2303", "聯電"), ("2603", "長榮"), ("006208", "富邦台50"),
+            ("SPY", "標普500 ETF"), ("QQQ", "那斯達克100"), ("VOO", "Vanguard S&P 500"),
+            ("NVDA", "輝達"), ("AAPL", "蘋果"), ("MSFT", "微軟"), ("GOOGL", "Google"),
+            ("AMZN", "亞馬遜"), ("META", "Meta"), ("TSLA", "特斯拉"), ("AMD", "超微"),
+            ("TSM", "台積電 ADR"), ("AVGO", "博通"), ("USD/TWD", "美元/台幣"), ("BTC-USD", "比特幣"),
+        ]
+        seen = {c[0].upper() for c in catalog}
+        cfg = load_stocks_config()
+        for pg in cfg.get("pages", []):
+            for it in pg.get("items", []):
+                c = str(it.get("code") or "").strip()
+                n = str(it.get("name") or c).strip()
+                if c and c.upper() not in seen:
+                    catalog.append((c, n))
+                    seen.add(c.upper())
+        matches = [
+            {"code": c, "name": n}
+            for c, n in catalog
+            if not q or q in c.lower() or q in n.lower()
+        ][:12]
+        return web.json_response({"ok": True, "items": matches})
+
+    async def handle_ui_studio_project_save(self, request: web.Request) -> web.Response:
+        if not self._authorized(request, self.sync_token):
+            return web.json_response({"ok": False, "error": "unauthorized"}, status=401)
+        try:
+            body = await request.json()
+        except Exception:
+            return web.json_response({"ok": False, "error": "invalid json"}, status=400)
+        if not isinstance(body, dict) or not isinstance(body.get("pages"), list):
+            return web.json_response({"ok": False, "error": "invalid project IR"}, status=400)
+        proj_file = SLEEP_BIN_FILE.parent / "stickyui_project.json"
+        proj_file.parent.mkdir(parents=True, exist_ok=True)
+        tmp = proj_file.with_suffix(".json.tmp")
+        tmp.write_text(json.dumps(body, ensure_ascii=False, indent=2), encoding="utf-8")
+        tmp.replace(proj_file)
+        return web.json_response({"ok": True, "pages": len(body.get("pages", []))})
+
+
+
+def build_cors_middleware(env: dict[str, str]):
+    raw = clean_env_val(
+        "STICKY_CORS_ORIGINS",
+        "https://taurus-agent-hw.github.io,http://localhost:3000,http://127.0.0.1:3000",
+        env,
+    )
+    allowed = {o.strip().rstrip("/") for o in raw.split(",") if o.strip()}
+
+    @web.middleware
+    async def cors_middleware(request: web.Request, handler):
+        origin = (request.headers.get("Origin") or "").rstrip("/")
+        allow_origin = origin if (origin and ("*" in allowed or origin in allowed)) else ""
+        if request.method == "OPTIONS":
+            resp = web.Response(status=204)
+        else:
+            try:
+                resp = await handler(request)
+            except web.HTTPException as exc:
+                resp = exc
+        if allow_origin:
+            resp.headers["Access-Control-Allow-Origin"] = allow_origin
+            resp.headers["Vary"] = "Origin"
+            resp.headers["Access-Control-Allow-Methods"] = "GET,POST,PUT,DELETE,OPTIONS"
+            resp.headers["Access-Control-Allow-Headers"] = "Authorization,Content-Type"
+            resp.headers["Access-Control-Max-Age"] = "600"
+        return resp
+
+    return cors_middleware
+
 
 def main() -> None:
     env = load_env(ENV_PATH, populate_environ=True)
@@ -1175,7 +1355,7 @@ def main() -> None:
     port_raw = clean_env_val("STICKY_NOTES_LISTEN_PORT", "8765", env)
     port = int(port_raw) if port_raw.isdigit() else 8765
     srv = NoteServer(env)
-    app = web.Application(client_max_size=12 * 1024 * 1024)
+    app = web.Application(client_max_size=12 * 1024 * 1024, middlewares=[build_cors_middleware(env)])
     app.on_startup.append(srv.on_startup)
     app.on_cleanup.append(srv.on_cleanup)
     app.router.add_get("/reading-note/health", srv.health)
@@ -1194,6 +1374,13 @@ def main() -> None:
     app.router.add_put("/api/studio/memos/{memo_id}", srv.handle_studio_update_memo)
     app.router.add_delete("/api/studio/memos/{memo_id}", srv.handle_studio_delete_memo)
     app.router.add_get("/api/studio/audio/{filename}", srv.handle_studio_audio)
+    app.router.add_get("/ui-studio", lambda _r: web.HTTPFound("/ui-studio/"))
+    app.router.add_get("/ui-studio/", srv.handle_ui_studio_static)
+    app.router.add_get("/ui-studio/{subpath:.*}", srv.handle_ui_studio_static)
+    app.router.add_get("/api/ui-studio/project", srv.handle_ui_studio_project_get)
+    app.router.add_post("/api/ui-studio/project", srv.handle_ui_studio_project_save)
+    app.router.add_get("/api/studio/stock-search", srv.handle_studio_stock_search)
+    app.router.add_get("/api/studio/export-notes.md", srv.handle_studio_export_notes_md)
     tz_name, _ = active_tz_info()
     print(
         f"Starting Sticky Webhook & Sync Server on http://{host}:{port} (locale={active_locale()}, TZ={tz_name})",

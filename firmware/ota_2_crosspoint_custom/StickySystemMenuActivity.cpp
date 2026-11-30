@@ -32,6 +32,7 @@ void StickySystemMenuActivity::onEnter() {
   statusMsg.clear();
   openedAtMs = millis();
   menuLayoutReady = false;
+  autoFlushChecked = false;
   requestUpdate();
 }
 
@@ -66,9 +67,6 @@ void StickySystemMenuActivity::triggerQueueFlush() {
   requestUpdateAndWait();
   const auto rep = sticky_note::voiceNoteManager().flushOfflineQueueDetailed(renderer);
   queuedNotesCount = rep.remaining;
-  if (selectedIndex >= 4) {
-    selectedIndex = 2;
-  }
   if (rep.status == sticky_note::FlushStatus::Ok && rep.remaining == 0) {
     statusMsg = tr.msg_flush_done;
   } else if (rep.sent > 0) {
@@ -93,10 +91,6 @@ void StickySystemMenuActivity::triggerQueueFlush() {
 
 void StickySystemMenuActivity::executeSelection(const int idx) {
   const auto& tr = sticky_i18n::trBundle();
-  if (idx == 4 && queuedNotesCount > 0) {
-    triggerQueueFlush();
-    return;
-  }
   if (idx == 2) {
     finish();
     return;
@@ -135,16 +129,24 @@ void StickySystemMenuActivity::executeSelection(const int idx) {
 
 void StickySystemMenuActivity::loop() {
   const bool acceptTap = menuLayoutReady && (millis() - openedAtMs > 250);
+  if (menuLayoutReady && !autoFlushChecked) {
+    autoFlushChecked = true;
+    if (queuedNotesCount > 0 && (gpio.isUsbConnected() || WiFi.status() == WL_CONNECTED)) {
+      triggerQueueFlush();
+      return;
+    }
+  }
   constexpr int kItemCount = 4;
 
+  constexpr int kFocusCount = kItemCount + 1;  // 0..3 rows + 4=Close Menu
   if (mappedInput.wasPressed(MappedInputManager::Button::Up)) {
-    selectedIndex = (selectedIndex + kItemCount - 1) % kItemCount;
+    selectedIndex = (selectedIndex + kFocusCount - 1) % kFocusCount;
     statusMsg.clear();
     requestUpdate();
     return;
   }
   if (mappedInput.wasPressed(MappedInputManager::Button::Down)) {
-    selectedIndex = (selectedIndex + 1) % kItemCount;
+    selectedIndex = (selectedIndex + 1) % kFocusCount;
     statusMsg.clear();
     requestUpdate();
     return;
@@ -155,6 +157,7 @@ void StickySystemMenuActivity::loop() {
   }
   if (acceptTap &&
       (mappedInput.wasReleased(MappedInputManager::Button::Confirm) || mappedInput.wasShortPowerReleased())) {
+    if (selectedIndex >= kItemCount) { finish(); return; }
     executeSelection(selectedIndex);
     return;
   }
@@ -168,12 +171,12 @@ void StickySystemMenuActivity::loop() {
       const int closeX = cardX + cardW - 54;
       const int webW = land ? 92 : 84;
       const int webX = closeX - 8 - webW;
-      if (tx >= closeX - 4 && tx <= cardX + cardW && ty >= cardY && ty <= listTop) {
+      if (tx >= closeX - 4 && tx <= cardX + cardW && ty >= cardY - 12 && ty <= listTop) {
         haptic_feedback::touchAction();
         finish();
         return;
       }
-      if (tx >= webX - 4 && tx < closeX && ty >= cardY && ty <= listTop) {
+      if (tx >= webX - 4 && tx < closeX && ty >= cardY - 12 && ty <= listTop) {
         haptic_feedback::touchAction();
         openWebStudio();
         return;
@@ -181,13 +184,17 @@ void StickySystemMenuActivity::loop() {
       if (queuedNotesCount > 0) {
         const int qW = 92;
         const int qX = webX - 8 - qW;
-        if (tx >= qX - 4 && tx <= qX + qW + 4 && ty >= cardY && ty <= listTop) {
+        if (tx >= qX - 4 && tx <= qX + qW + 4 && ty >= cardY - 12 && ty <= listTop) {
           haptic_feedback::touchAction();
           triggerQueueFlush();
           return;
         }
       }
-      if (tx < cardX || tx > cardX + cardW || ty < cardY || ty > cardY + cardH || ty >= footerTop) {
+      // 12px top buffer safety zone prevents accidental dismiss on single-hand header taps
+      if (ty >= cardY - 12 && ty < cardY && tx >= cardX && tx <= cardX + cardW) {
+        return;
+      }
+      if (tx < cardX || tx > cardX + cardW || ty < cardY - 12 || ty > cardY + cardH || ty >= footerTop) {
         haptic_feedback::touchAction();
         finish();
         return;
@@ -236,12 +243,11 @@ void StickySystemMenuActivity::render(RenderLock&&) {
   cardX = (screenW - cardW) / 2;
   cardH = land ? std::min(428, screenH - 36) : 492;
   cardY = std::max(18, (screenH - cardH) / 2);
-  listTop = cardY + (land ? 76 : 92);
+  listTop = cardY + (land ? 84 : 98);
   const int footerTop = cardY + cardH - (land ? 48 : 54);
   menuLayoutReady = true;
 
-  // Mode A: 25% 1-bit scrim + 6px white halo + 4px shadow + crisp card border
-  renderer.fillRectDither(0, 0, screenW, screenH, Color::LightGray, GfxRenderer::DitherMode::PreserveInk);
+  // Unified Mode A floating card: 6px white halo + 4px shadow + 12px radius 2px border (no full-screen scrim)
   renderer.fillRoundedRect(cardX - 6, cardY - 6, cardW + 12, cardH + 12, 16, Color::White);
   renderer.fillRoundedRect(cardX + 4, cardY + 4, cardW, cardH, 12, Color::LightGray);
   renderer.fillRoundedRect(cardX, cardY, cardW, cardH, 12, Color::White);
@@ -252,11 +258,11 @@ void StickySystemMenuActivity::render(RenderLock&&) {
   const bool usb = gpio.isUsbConnected();
   const bool wifiOn = (WiFi.status() == WL_CONNECTED);
 
-  const int closeSize = 44;
+  const int closeSize = 50;
   const int closeX = cardX + cardW - 10 - closeSize;
   const int closeY = cardY + 10;
-  const int btnH = 38;
-  const int btnY = cardY + 12;
+  const int btnH = 50;
+  const int btnY = cardY + 10;
   const int webW = land ? 92 : 84;
   const int webX = closeX - 8 - webW;
   int leftLimit = webX;
@@ -267,22 +273,22 @@ void StickySystemMenuActivity::render(RenderLock&&) {
     leftLimit = qX;
     char qLbl[24];
     snprintf(qLbl, sizeof(qLbl), tr.lbl_queued_short_fmt, static_cast<unsigned>(queuedNotesCount));
-    renderer.drawRoundedRect(qX, btnY, qW, btnH, 2, 8, true);
+    renderer.drawRoundedRect(qX, btnY, qW, btnH, 2, 12, true);
     const std::string qClip = renderer.truncatedText(UI_10_FONT_ID, qLbl, qW - 12);
     const int qTxtW = renderer.getTextWidth(UI_10_FONT_ID, qClip.c_str());
-    renderer.drawText(UI_10_FONT_ID, qX + std::max(4, (qW - qTxtW) / 2), btnY + 9, qClip.c_str(), true);
+    renderer.drawText(UI_10_FONT_ID, qX + std::max(4, (qW - qTxtW) / 2), btnY + 15, qClip.c_str(), true);
   }
 
-  renderer.drawRoundedRect(webX, btnY, webW, btnH, 2, 8, true);
+  renderer.drawRoundedRect(webX, btnY, webW, btnH, 2, 12, true);
   const std::string wClip = renderer.truncatedText(UI_10_FONT_ID, tr.pill_web_short, webW - 8);
   const int wTxtW = renderer.getTextWidth(UI_10_FONT_ID, wClip.c_str());
-  renderer.drawText(UI_10_FONT_ID, webX + std::max(4, (webW - wTxtW) / 2), btnY + 9, wClip.c_str(), true);
+  renderer.drawText(UI_10_FONT_ID, webX + std::max(4, (webW - wTxtW) / 2), btnY + 15, wClip.c_str(), true);
 
   // Explicit X close button (36x36 pill inside 44x44 touch area, unified hairline border)
-  renderer.fillRoundedRect(closeX + 4, closeY + 4, 36, 36, 8, Color::LightGray);
-  renderer.drawRoundedRect(closeX + 4, closeY + 4, 36, 36, 1, 8, true);
-  const int xcx = closeX + 22;
-  const int xcy = closeY + 22;
+  renderer.fillRoundedRect(closeX + 7, closeY + 7, 36, 36, 8, Color::LightGray);
+  renderer.drawRoundedRect(closeX + 7, closeY + 7, 36, 36, 1, 8, true);
+  const int xcx = closeX + 25;
+  const int xcy = closeY + 25;
   renderer.drawLine(xcx - 6, xcy - 6, xcx + 6, xcy + 6, 2, true);
   renderer.drawLine(xcx + 6, xcy - 6, xcx - 6, xcy + 6, 2, true);
 
@@ -333,9 +339,18 @@ void StickySystemMenuActivity::render(RenderLock&&) {
   }
 
   renderer.fillRect(cardX + 14, footerTop, cardW - 28, 1, true);
-  const char* footTxt = !statusMsg.empty() ? statusMsg.c_str() : tr.btn_close_menu_back;
-  const std::string fClip = renderer.truncatedText(UI_10_FONT_ID, footTxt, cardW - 24);
-  renderer.drawCenteredText(UI_10_FONT_ID, footerTop + 14, fClip.c_str(), true);
+  if (selectedIndex >= kItemCount) {
+    const int pillW = std::min(cardW - 64, 240);
+    const int pillX = cardX + (cardW - pillW) / 2;
+    const int pillY = footerTop + 6;
+    renderer.fillRoundedRect(pillX, pillY, pillW, 38, 12, Color::Black);
+    const char* closeLbl = sticky_i18n::isEnglish() ? "[ X  Close Menu ]" : "[ X  關閉選單 ]";
+    renderer.drawCenteredText(UI_10_FONT_ID, pillY + 9, closeLbl, false);
+  } else {
+    const char* footTxt = !statusMsg.empty() ? statusMsg.c_str() : tr.btn_close_menu_back;
+    const std::string fClip = renderer.truncatedText(UI_10_FONT_ID, footTxt, cardW - 24);
+    renderer.drawCenteredText(UI_10_FONT_ID, footerTop + 14, fClip.c_str(), true);
+  }
 
   renderer.displayBuffer(HalDisplay::FAST_REFRESH);
 }

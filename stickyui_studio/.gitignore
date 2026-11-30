@@ -1,0 +1,15 @@
+node_modules/
+dist/
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+*.crt
+.aistudio/
+.playwright-cli/
+playwright-report/
+test-results/
+coverage/
+*.local
+.DS_Store

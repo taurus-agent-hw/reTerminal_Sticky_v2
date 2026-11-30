@@ -1,18 +1,27 @@
-# Secrets & user-specific configs (keep *.example templates tracked)
+# Secrets, credentials & private keys (keep *.example templates tracked)
+.env
+.env.*
+!.env.example
+!*.env.example
 secrets.yaml
 **/secrets.yaml
 sticky_wifi_secrets.h
 **/sticky_wifi_secrets.h
 firmware/ota_2_config/
 config/stocks.json
-.env
-pi_services/.env
+*.pem
+*.key
+*.crt
+*.p12
+*.pfx
+*.jks
 
-# Runtime state, caches & keys
+# Runtime state, data, logs & caches
 sticky_control_state.json
 pi_services/sticky_control_state.json
 pi_services/reading_notes/
 pi_services/data/
+pi_services/.env
 sticky_notice.txt
 sticky_notice_latest.json
 pi_services/sticky_notice_latest.json
@@ -21,20 +30,39 @@ pi_services/sticky_memos.json
 sticky_sleep_screen.bin
 pi_services/sticky_sleep_screen.bin
 sticky_sync_cache.json
-*.key
-*.pem
-
-# Extracted large OTF/TTF binaries & build outputs
-firmware/ota_1_voice/fonts/*.otf
-firmware/ota_1_voice/fonts/*.ttf
+*.log
 __pycache__/
 *.py[cod]
+.pytest_cache/
+.mypy_cache/
+
+# Extracted large OTF/TTF binaries, build outputs & toolchains
+firmware/ota_1_voice/fonts/*.otf
+firmware/ota_1_voice/fonts/*.ttf
 .venv/
 .pio-venv/
 .pio/
+**/.pio/
 .esphome/
+**/.esphome/
 build/
 repos/
 backups/
 *.zip
+*.bak
+*.tmp
+
+# StickyUI Studio & local test/AI artifacts
+stickyui_studio/node_modules/
+stickyui_studio/dist/
+stickyui_studio/.env*
+!stickyui_studio/.env.example
+.aistudio/
+**/.aistudio/
+.playwright-cli/
+**/.playwright-cli/
+playwright-report/
+test-results/
+coverage/
 .DS_Store
+Thumbs.db

@@ -1,0 +1,130 @@
+name: Build Generic Tri-Boot Firmware (Web USB Flasher)
+
+on:
+  workflow_dispatch:
+    inputs:
+      crosspoint_repo:
+        description: "Upstream crosspoint-reader Git URL (with freeink-sdk submodule)"
+        required: true
+        default: "https://github.com/Seeed-Projects/crosspoint-reader.git"
+      crosspoint_ref:
+        description: "Optional branch/tag/commit for crosspoint-reader (leave empty for default)"
+        required: false
+        default: ""
+      release_tag:
+        description: "Publish compiled generic .bin files to a GitHub Release tag (e.g. v2.6.0-generic; leave empty for artifact-only)"
+        required: false
+        default: ""
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: write
+
+jobs:
+  build-firmware:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - name: Checkout reTerminal_Sticky_v2
+        uses: actions/checkout@v4
+
+      - name: Setup Python 3.11
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: "pip"
+
+      - name: Install system packages & Noto CJK fonts (for ota_1)
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends fonts-noto-cjk fonttools git patch
+
+      - name: Install PlatformIO & ESPHome
+        run: |
+          python3 -m pip install --upgrade pip
+          pip install platformio esphome esptool pillow fonttools
+
+      - name: Prepare generic zero-secret configuration files
+        run: |
+          mkdir -p firmware/ota_2_config
+          cp config/sticky_wifi_secrets.h.example firmware/ota_2_config/sticky_wifi_secrets.h
+          cp config/secrets.yaml.example firmware/ota_1_voice/secrets.yaml
+          # Generate NotoSansTC-Regular.otf required by ota_1 ESPHome display fonts
+          python3 scripts/prepare_sd_card.py --build-fonts-only
+
+      - name: Clone crosspoint-reader & apply ota_2 custom patches
+        env:
+          CP_REPO: ${{ github.event.inputs.crosspoint_repo || 'https://github.com/Seeed-Projects/crosspoint-reader.git' }}
+          CP_REF: ${{ github.event.inputs.crosspoint_ref || '' }}
+        run: |
+          mkdir -p repos
+          git clone --recursive "$CP_REPO" repos/crosspoint-reader
+          if [ -n "$CP_REF" ]; then
+            git -C repos/crosspoint-reader checkout "$CP_REF"
+            git -C repos/crosspoint-reader submodule update --init --recursive
+          fi
+          # Apply freeink-sdk & crosspoint-reader patches (best-effort --check first for idempotency)
+          if git -C repos/crosspoint-reader/freeink-sdk apply --check ../../../firmware/ota_2_crosspoint_custom/freeink-sdk.patch 2>/dev/null; then
+            git -C repos/crosspoint-reader/freeink-sdk apply ../../../firmware/ota_2_crosspoint_custom/freeink-sdk.patch
+          fi
+          if git -C repos/crosspoint-reader apply --check ../../firmware/ota_2_crosspoint_custom/crosspoint-reader.patch 2>/dev/null; then
+            git -C repos/crosspoint-reader apply ../../firmware/ota_2_crosspoint_custom/crosspoint-reader.patch
+          fi
+          cp -f firmware/ota_2_crosspoint_custom/platformio.local.ini repos/crosspoint-reader/
+          mkdir -p repos/crosspoint-reader/src/activities/util repos/crosspoint-reader/src/util repos/crosspoint-reader/lib/I18n/translations
+          cp -f firmware/ota_2_crosspoint_custom/traditional-chinese.yaml repos/crosspoint-reader/lib/I18n/translations/traditional-chinese.yaml
+          cp -f firmware/ota_2_crosspoint_custom/StickySystemMenuActivity.* repos/crosspoint-reader/src/activities/util/
+          cp -f firmware/ota_2_crosspoint_custom/StickyVoiceNote.* repos/crosspoint-reader/src/util/
+
+      - name: Cache PlatformIO & ESPHome toolchains
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.platformio
+            ~/.platformio-ota0
+            firmware/ota_1_voice/.esphome
+          key: sticky-fw-toolchains-${{ runner.os }}-${{ hashFiles('firmware/ota_0_ble_board/platformio.ini', 'firmware/ota_1_voice/ota_1_voice.yaml') }}
+          restore-keys: |
+            sticky-fw-toolchains-${{ runner.os }}-
+
+      - name: Build ota_0, ota_1, and ota_2 generic firmware
+        run: |
+          bash scripts/build_all.sh --slot all
+
+      - name: Collect & verify Web USB Flasher binaries
+        run: |
+          mkdir -p dist_firmware
+          BOOTLOADER="firmware/ota_1_voice/.esphome/build/reterminal-sticky/build/bootloader/bootloader.bin"
+          if [ ! -f "$BOOTLOADER" ]; then
+            BOOTLOADER="firmware/ota_0_ble_board/.pio/build/sticky/bootloader.bin"
+          fi
+          cp -f "$BOOTLOADER" dist_firmware/bootloader.bin
+          cp -f firmware/partitions.bin dist_firmware/partitions.bin
+          cp -f firmware/otadata_ota0.bin dist_firmware/otadata_ota0.bin
+          cp -f firmware/ota_0_ble_board/.pio/build/sticky/firmware.bin dist_firmware/ota_0_ble_board.bin
+          cp -f firmware/ota_1_voice/.esphome/build/reterminal-sticky/build/reterminal-sticky.bin dist_firmware/ota_1_voice.bin
+          cp -f repos/crosspoint-reader/.pio/build/sticky/firmware.bin dist_firmware/ota_2_crosspoint.bin
+          ls -lh dist_firmware/
+
+      - name: Upload generic firmware bundle artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: reterminal-sticky-generic-firmware
+          path: dist_firmware/*.bin
+          retention-days: 90
+
+      - name: Publish to GitHub Release (on tag or explicit release_tag input)
+        if: startsWith(github.ref, 'refs/tags/v') || github.event.inputs.release_tag != ''
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG_NAME: ${{ startsWith(github.ref, 'refs/tags/v') && github.ref_name || github.event.inputs.release_tag }}
+        run: |
+          if gh release view "$TAG_NAME" >/dev/null 2>&1; then
+            gh release upload "$TAG_NAME" dist_firmware/*.bin --clobber
+          else
+            gh release create "$TAG_NAME" dist_firmware/*.bin \
+              --title "reTerminal Sticky $TAG_NAME (Generic Web USB Firmware)" \
+              --notes "Zero-secret generic Tri-Boot firmware images built automatically for ESP Web Tools (/flash/). Configure Wi-Fi via ota_0 Web Studio AP or ota_1 Improv Serial."
+          fi

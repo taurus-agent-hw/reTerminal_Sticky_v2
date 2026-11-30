@@ -110,17 +110,20 @@ inline const char* toPosixTz(const char* spec, char* customBuf = nullptr, size_t
   // Handle ISO offset strings like "+08:00", "-05:00", "UTC+8", "UTC-5:30" (note POSIX sign inversion!)
   const char* p = spec;
   if (strncasecmp(p, "UTC", 3) == 0 && (p[3] == '+' || p[3] == '-')) p += 3;
-  if ((p[0] == '+' || p[0] == '-') && customBuf && customBufSz >= 16) {
+  if (p[0] == '+' || p[0] == '-') {
+    static char sFallbackBuf[32] = "";
+    char* outBuf = (customBuf && customBufSz >= 16) ? customBuf : sFallbackBuf;
+    const size_t outSz = (customBuf && customBufSz >= 16) ? customBufSz : sizeof(sFallbackBuf);
     const char isoSign = p[0];
     int hh = 0, mm = 0;
     if (std::sscanf(p + 1, "%d:%d", &hh, &mm) >= 1 && hh >= 0 && hh <= 14 && mm >= 0 && mm < 60) {
       const char posixSign = (isoSign == '+') ? '-' : '+';
       if (mm > 0) {
-        std::snprintf(customBuf, customBufSz, "<%c%02d%02d>%c%d:%02d", isoSign, hh, mm, posixSign, hh, mm);
+        std::snprintf(outBuf, outSz, "<%c%02d%02d>%c%d:%02d", isoSign, hh, mm, posixSign, hh, mm);
       } else {
-        std::snprintf(customBuf, customBufSz, "<%c%02d>%c%d", isoSign, hh, posixSign, hh);
+        std::snprintf(outBuf, outSz, "<%c%02d>%c%d", isoSign, hh, posixSign, hh);
       }
-      return customBuf;
+      return outBuf;
     }
   }
 
@@ -197,7 +200,7 @@ inline void ensureTimeZoneApplied(const char* fallbackSpec) {
     return;
   }
   const char* cur = std::getenv("TZ");
-  if (!cur || cur[0] == '\0' || std::strcmp(cur, "UTC0") == 0 || std::strcmp(cur, "GMT0") == 0) {
+  if (!cur || cur[0] == '\0') {
     if (!isPlaceholderOrEmpty(fallbackSpec)) {
       applyTimeZone(fallbackSpec);
     }

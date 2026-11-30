@@ -3,40 +3,40 @@ substitutions:
   friendly_name: "reTerminal Sticky"
   timezone: "Asia/Taipei"
   default_locale: "zh-TW"
-  weather_entity: weather.forecast_jia
-  tts_pause_media_player: "media_player.xiaomi_l09a_f6b7_play_control"
-  tts_mirror_text_entity: "text.xiaomi_l09a_f6b7_play_text"
-  dev_0_entity: light.yeelink_color3_c6d5_light
+  weather_entity: weather.home
+  tts_pause_media_player: "media_player.smart_voice_speaker"
+  tts_mirror_text_entity: "text.smart_voice_speaker_play_text"
+  dev_0_entity: light.living_desk_lamp
   dev_0_label: "客廳檯燈"
   dev_0_label_en: "Living Light"
   dev_0_icon: "[燈]"
   dev_0_icon_en: "[LGT]"
   dev_0_action: light.toggle
-  dev_1_entity: light.yeelink_color5_8693_light
+  dev_1_entity: light.dining_room_light
   dev_1_label: "餐廳燈"
   dev_1_label_en: "Dining Light"
   dev_1_icon: "[燈]"
   dev_1_icon_en: "[LGT]"
   dev_1_action: light.toggle
-  dev_2_entity: light.yeelight_lamp1_ce50_light
+  dev_2_entity: light.bedroom_desk_lamp
   dev_2_label: "臥室檯燈"
   dev_2_label_en: "Bedroom Lamp"
   dev_2_icon: "[燈]"
   dev_2_icon_en: "[LGT]"
   dev_2_action: light.toggle
-  dev_3_entity: light.wiz_light
+  dev_3_entity: light.room_ceiling_light
   dev_3_label: "房間燈"
   dev_3_label_en: "Study Desk"
   dev_3_icon: "[燈]"
   dev_3_icon_en: "[LGT]"
   dev_3_action: light.toggle
-  dev_4_entity: fan.dyson_9hr_tw_uja0900a
+  dev_4_entity: fan.smart_air_circulator
   dev_4_label: "循環扇"
   dev_4_label_en: "Circ. Fan"
   dev_4_icon: "[扇]"
   dev_4_icon_en: "[FAN]"
   dev_4_action: fan.toggle
-  dev_5_entity: media_player.xiaomi_l09a_f6b7_play_control
+  dev_5_entity: media_player.smart_voice_speaker
   dev_5_label: "音響"
   dev_5_label_en: "Speaker"
   dev_5_icon: "[響]"
@@ -326,7 +326,7 @@ sensor:
   - platform: wifi_signal
     id: wifi_rssi
     name: "WiFi Signal"
-    update_interval: 30s
+    update_interval: 60s
 
   - platform: sht4x
     i2c_id: i2c_sensor
@@ -410,28 +410,28 @@ sensor:
       - script.execute: home_state_repaint
   - platform: homeassistant
     id: ha_fan_timer
-    entity_id: number.dyson_9hr_tw_uja0900a_sleep_timer
+    entity_id: number.smart_air_circulator_sleep_timer
     attribute: ""
     internal: true
     on_value:
       - script.execute: home_state_repaint
   - platform: homeassistant
     id: ha_fan_pm25
-    entity_id: sensor.dyson_9hr_tw_uja0900a_pm2_5
+    entity_id: sensor.smart_air_circulator_pm2_5
     attribute: ""
     internal: true
     on_value:
       - script.execute: home_state_repaint
   - platform: homeassistant
     id: ha_fan_aqi
-    entity_id: sensor.dyson_9hr_tw_uja0900a_air_quality_index
+    entity_id: sensor.smart_air_circulator_air_quality_index
     attribute: ""
     internal: true
     on_value:
       - script.execute: home_state_repaint
   - platform: homeassistant
     id: ha_fan_hepa
-    entity_id: sensor.dyson_9hr_tw_uja0900a_hepa_filter_life
+    entity_id: sensor.smart_air_circulator_hepa_filter_life
     attribute: ""
     internal: true
     on_value:
@@ -452,7 +452,7 @@ sensor:
     device_class: battery
     state_class: measurement
     accuracy_decimals: 0
-    update_interval: 30s
+    update_interval: 60s
     lambda: |-
       uint8_t reg = 0x2C;
       uint8_t raw[2] = {0, 0};
@@ -466,7 +466,7 @@ sensor:
     device_class: voltage
     state_class: measurement
     accuracy_decimals: 0
-    update_interval: 30s
+    update_interval: 60s
     lambda: |-
       uint8_t reg = 0x08;
       uint8_t raw[2] = {0, 0};
@@ -480,7 +480,7 @@ sensor:
     device_class: current
     state_class: measurement
     accuracy_decimals: 0
-    update_interval: 30s
+    update_interval: 60s
     lambda: |-
       uint8_t reg = 0x0C;
       uint8_t raw[2] = {0, 0};
@@ -598,7 +598,7 @@ text_sensor:
       - script.execute: home_state_repaint
   - platform: homeassistant
     id: ha_fan_night
-    entity_id: switch.dyson_9hr_tw_uja0900a_night_mode
+    entity_id: switch.smart_air_circulator_night_mode
     attribute: ""
     internal: true
     on_value:
@@ -1421,14 +1421,14 @@ touchscreen:
                       bool is_auto = (id(ha_fan_preset)->state == "auto");
                       sticky_ha::callService("fan.set_preset_mode", {{"entity_id", sticky_ha::devEntityBuf(4)}, {"preset_mode", is_auto ? "manual" : "auto"}});
                     } else if (m == 1) {
-                      sticky_ha::callService("switch.toggle", {{"entity_id", "switch.dyson_9hr_tw_uja0900a_night_mode"}});
+                      sticky_ha::callService("switch.toggle", {{"entity_id", "switch.smart_air_circulator_night_mode"}});
                     } else if (m == 2) {
                       bool is_osc = (id(ha_fan_osc)->state == "True" || id(ha_fan_osc)->state == "true");
                       sticky_ha::callService("fan.oscillate", {{"entity_id", sticky_ha::devEntityBuf(4)}, {"oscillating", is_osc ? "false" : "true"}});
                     } else {
                       int cur_t = isnan(id(ha_fan_timer)->state) ? 0 : static_cast<int>(roundf(id(ha_fan_timer)->state));
                       int nxt_t = (cur_t < 30) ? 60 : ((cur_t < 110) ? 120 : ((cur_t < 220) ? 240 : 0));
-                      sticky_ha::callService("number.set_value", {{"entity_id", "number.dyson_9hr_tw_uja0900a_sleep_timer"}, {"value", std::to_string(nxt_t)}});
+                      sticky_ha::callService("number.set_value", {{"entity_id", "number.smart_air_circulator_sleep_timer"}, {"value", std::to_string(nxt_t)}});
                     }
                     id(home_state_repaint)->execute();
                     return;
@@ -1453,9 +1453,9 @@ touchscreen:
                   id(home_state_repaint)->execute();
                   return;
                 } else if (mi_hit) {
-                  if (x <= sp1) sticky_ha::callService("button.press", {{"entity_id", "button.xiaomi_l09a_f6b7_play_music"}});
-                  else if (x <= sp2) sticky_ha::callService("button.press", {{"entity_id", "button.xiaomi_l09a_f6b7_stop_alarm"}});
-                  else sticky_ha::callService("button.press", {{"entity_id", "button.xiaomi_l09a_f6b7_wake_up"}});
+                  if (x <= sp1) sticky_ha::callService("button.press", {{"entity_id", "button.smart_voice_speaker_play_music"}});
+                  else if (x <= sp2) sticky_ha::callService("button.press", {{"entity_id", "button.smart_voice_speaker_stop_alarm"}});
+                  else sticky_ha::callService("button.press", {{"entity_id", "button.smart_voice_speaker_wake_up"}});
                   id(home_state_repaint)->execute();
                   return;
                 } else if (cmd_hit) {
@@ -1463,7 +1463,7 @@ touchscreen:
                   const int cstride = land ? 94 : 74;
                   const int drow = (y - cy0) / cstride;
                   if (drow >= 0 && drow < 3) {
-                    sticky_ha::callService("text.set_value", {{"entity_id", "text.xiaomi_l09a_f6b7_execute_text_directive"}, {"value", sticky_ha::spkCmdBuf(drow)}});
+                    sticky_ha::callService("text.set_value", {{"entity_id", "text.smart_voice_speaker_execute_text_directive"}, {"value", sticky_ha::spkCmdBuf(drow)}});
                     id(play_beep)->execute(1900, 40, 0.35f);
                     return;
                   }
@@ -1707,6 +1707,7 @@ script:
             lambda: 'return id(button_ok).state;'
           then:
             - lambda: 'id(ok_hold_stage) = 1;'
+            - component.update: epaper_display
             - script.execute:
                 id: play_beep
                 freq_hz: 2000
@@ -1718,6 +1719,7 @@ script:
                   lambda: 'return id(button_ok).state;'
                 then:
                   - lambda: 'id(ok_hold_stage) = 2;'
+                  - component.update: epaper_display
                   - if:
                       condition:
                         lambda: |-
@@ -2901,4 +2903,16 @@ display:
         sticky_ha::fillRRect(it, ax + 206, ay + 154, 166, 56, 10, cG3);
         it.printf(ax + 289, ay + 170, id(font_medium), cG0, TextAlign::TOP_CENTER, "%s",
                   is_en ? "Confirm" : "確認開啟");
+      }
+
+      // Silent / Night-mode visual feedback pill for OK long-press (800ms / 3000ms)
+      if (id(ok_hold_stage) == 1 || id(ok_hold_stage) == 2) {
+        const int pillW = 240, pillH = 36;
+        const int px = (cw - pillW) / 2, py = 8;
+        sticky_ha::fillRRect(it, px - 4, py - 4, pillW + 8, pillH + 8, 14, cG0);
+        sticky_ha::fillRRect(it, px, py, pillW, pillH, 12, cG3);
+        const char* hint_txt = (id(ok_hold_stage) == 1)
+            ? (is_en ? "[ ... Release for Menu ]" : "[ ••• 放開開選單 ]")
+            : (is_en ? "[ Hold to Sleep ]" : "[ ☾ 繼續按住休眠 ]");
+        it.printf(cw / 2, py + 8, id(font_small), cG0, TextAlign::TOP_CENTER, "%s", hint_txt);
       }

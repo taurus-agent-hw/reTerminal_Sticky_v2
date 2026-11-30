@@ -8,6 +8,7 @@
 #include <esp_partition.h>
 
 #include "sticky_board.h"
+#include "sticky_frame_cache.h"
 #include "sticky_gfx.h"
 #include "sticky_multiboot.h"
 #include "sticky_preferences.h"
@@ -64,17 +65,17 @@ class SystemMenu {
     g.cardH = land ? 428 : 492;
     g.cardX = sticky_ui_theme::align4((cw - g.cardW) / 2);
     g.cardY = sticky_ui_theme::align4((ch - g.cardH) / 2);
-    g.listTop = g.cardY + (land ? 76 : 94);
+    g.listTop = g.cardY + (land ? 84 : 98);
     g.rowStep = land ? 72 : 76;
     g.rowH = 60;
     g.footerTop = g.cardY + g.cardH - (land ? 48 : 56);
     g.hasTwo = (cfg.extraBtnLabel && cfg.onExtraAction &&
                 cfg.extraBtn2Label && cfg.onExtraAction2);
-    g.closeSize = sticky_ui_theme::kTouchMin;
+    g.closeSize = 50;
     g.closeX = g.cardX + g.cardW - 10 - g.closeSize;
     g.closeY = g.cardY + 10;
-    g.by = g.cardY + 12;
-    g.bh = 40;
+    g.by = g.cardY + 10;
+    g.bh = 50;
     g.b2w = land ? 92 : 84;
     g.b1w = land ? 92 : 84;
     g.b2x = g.closeX - 8 - g.b2w;
@@ -93,17 +94,23 @@ class SystemMenu {
                    bool hasTap, int tapX, int tapY) {
     if (!open) return false;
 
+    constexpr int kFocusCount = kRowCount + 1;  // 0..3 rows + 4=Close Menu
     if (upPressed) {
-      selected = (selected + kRowCount - 1) % kRowCount;
+      selected = (selected + kFocusCount - 1) % kFocusCount;
       errorMsg[0] = '\0';
       return true;
     }
     if (downPressed) {
-      selected = (selected + 1) % kRowCount;
+      selected = (selected + 1) % kFocusCount;
       errorMsg[0] = '\0';
       return true;
     }
     if (okShortPressed) {
+      if (selected >= kRowCount) {
+        open = false;
+        errorMsg[0] = '\0';
+        return true;
+      }
       execute(selected, disp, canvas, cfg);
       return true;
     }
@@ -111,33 +118,37 @@ class SystemMenu {
       const MenuGeom g = calcGeom(canvas, cfg);
       // Explicit top-right close button (44x44 touch target)
       if (tapX >= g.closeX - 4 && tapX <= g.cardX + g.cardW &&
-          tapY >= g.cardY && tapY <= g.listTop) {
+          tapY >= g.cardY - 12 && tapY <= g.listTop) {
         open = false;
         errorMsg[0] = '\0';
         return true;
       }
       // Optional header compact action pill(s)
       if (g.hasTwo) {
-        if (tapX >= g.b1x - 4 && tapX <= g.b1x + g.b1w + 4 && tapY >= g.cardY && tapY <= g.listTop) {
+        if (tapX >= g.b1x - 4 && tapX <= g.b1x + g.b1w + 4 && tapY >= g.cardY - 12 && tapY <= g.listTop) {
           open = false;
           errorMsg[0] = '\0';
           cfg.onExtraAction();
           return true;
         }
-        if (tapX >= g.b2x - 4 && tapX <= g.b2x + g.b2w + 4 && tapY >= g.cardY && tapY <= g.listTop) {
+        if (tapX >= g.b2x - 4 && tapX <= g.b2x + g.b2w + 4 && tapY >= g.cardY - 12 && tapY <= g.listTop) {
           open = false;
           errorMsg[0] = '\0';
           cfg.onExtraAction2();
           return true;
         }
       } else if (cfg.extraBtnLabel && cfg.onExtraAction &&
-                 tapX >= g.bx - 6 && tapX < g.closeX && tapY >= g.cardY && tapY <= g.listTop) {
+                 tapX >= g.bx - 6 && tapX < g.closeX && tapY >= g.cardY - 12 && tapY <= g.listTop) {
         open = false;
         errorMsg[0] = '\0';
         cfg.onExtraAction();
         return true;
       }
-      if (tapX < g.cardX || tapX > g.cardX + g.cardW || tapY < g.cardY ||
+      // 12px top buffer safety zone prevents accidental dismiss when tapping top header pills
+      if (tapY >= g.cardY - 12 && tapY < g.cardY && tapX >= g.cardX && tapX <= g.cardX + g.cardW) {
+        return false;
+      }
+      if (tapX < g.cardX || tapX > g.cardX + g.cardW || tapY < g.cardY - 12 ||
           tapY > g.cardY + g.cardH || tapY >= g.footerTop) {
         open = false;
         errorMsg[0] = '\0';
@@ -187,10 +198,10 @@ class SystemMenu {
                          sticky_ui_theme::G3, false, g.hdrTextMaxW);
 
     auto drawHeaderPill = [&](int px, int pw, const char* lbl) {
-      canvas.drawRoundRectColor(px, g.by, pw, g.bh, 8, 2, sticky_ui_theme::G3);
+      canvas.drawRoundRectColor(px, g.by, pw, g.bh, 12, 2, sticky_ui_theme::G3);
       const std::string c = sticky_ui_theme::clipTextUtf8(
           lbl, pw - 8, [&](const char* s) { return canvas.measureText(kFont20, s); });
-      canvas.drawCenteredTextColor(kFont20, px + pw / 2, g.by + 9, c.c_str(),
+      canvas.drawCenteredTextColor(kFont20, px + pw / 2, g.by + (g.bh - 20) / 2, c.c_str(),
                                    sticky_ui_theme::G3, false);
     };
     if (g.hasTwo) {
@@ -201,9 +212,9 @@ class SystemMenu {
     }
 
     // Explicit X close button (36x36 Mode A dithered pill)
-    canvas.fillRoundRectDither1Bit(g.closeX + 4, g.closeY + 4, 36, 36, 8, 12);
-    canvas.drawRoundRectColor(g.closeX + 4, g.closeY + 4, 36, 36, 8, 1, sticky_ui_theme::G3);
-    canvas.drawIcon16(sticky_ui_theme::kIconClose16, g.closeX + 14, g.closeY + 14, sticky_ui_theme::G3);
+    canvas.fillRoundRectDither1Bit(g.closeX + 7, g.closeY + 7, 36, 36, 8, 12);
+    canvas.drawRoundRectColor(g.closeX + 7, g.closeY + 7, 36, 36, 8, 1, sticky_ui_theme::G3);
+    canvas.drawIcon16(sticky_ui_theme::kIconClose16, g.closeX + 17, g.closeY + 17, sticky_ui_theme::G3);
 
     canvas.drawHLineColor(g.cardX + 14, g.listTop - 10, g.cardW - 28, 1, sticky_ui_theme::G3);
 
@@ -240,12 +251,24 @@ class SystemMenu {
     }
 
     canvas.drawHLineColor(g.cardX + 14, g.footerTop, g.cardW - 28, 1, sticky_ui_theme::G3);
-    const int footTxtY = g.footerTop + 14;
+    const bool closeSel = (selected >= kRowCount);
     const char* footTxt = (errorMsg[0] != '\0') ? errorMsg : tr.btn_close_menu_tap;
-    const std::string footClip = sticky_ui_theme::clipTextUtf8(
-        footTxt, g.cardW - 24, [&](const char* s) { return canvas.measureText(kFont20, s); });
-    canvas.drawCenteredTextColor(kFont20, g.cardX + g.cardW / 2, footTxtY, footClip.c_str(),
-                                 sticky_ui_theme::G3, false);
+    if (closeSel) {
+      const int pillW = std::min(g.cardW - 64, 240);
+      const int pillX = g.cardX + (g.cardW - pillW) / 2;
+      const int pillY = g.footerTop + 6;
+      const int pillH = 38;
+      canvas.fillRoundRectColor(pillX, pillY, pillW, pillH, 12, sticky_ui_theme::G3);
+      const char* closeLbl = sticky_i18n::isEnglish() ? "[ X  Close Menu ]" : "[ ✕  關閉選單 ]";
+      canvas.drawCenteredTextColor(kFont20, g.cardX + g.cardW / 2, pillY + 9, closeLbl,
+                                   sticky_ui_theme::G0, false);
+    } else {
+      const int footTxtY = g.footerTop + 14;
+      const std::string footClip = sticky_ui_theme::clipTextUtf8(
+          footTxt, g.cardW - 24, [&](const char* s) { return canvas.measureText(kFont20, s); });
+      canvas.drawCenteredTextColor(kFont20, g.cardX + g.cardW / 2, footTxtY, footClip.c_str(),
+                                   sticky_ui_theme::G3, false);
+    }
   }
 
   static void drawTransitionBox(freeink::FreeInkDisplay& disp,
@@ -294,6 +317,8 @@ class SystemMenu {
       sleepTimerUs = sticky_sleep_calendar::computeSleepUsToNextMidnight(nowEp);
       if (fb) {
         if (canvas.hasGray4()) {
+          sticky_frame_cache::invalidate();
+          sticky_prefs::setGlassOwner(0xFEu);
           uint8_t* lsb = const_cast<uint8_t*>(canvas.lsbBuffer());
           sticky_sleep_calendar::renderStyle2CalendarGray4(fb, lsb, hasTm ? &loc : nullptr, telemOpt);
           disp.displayGrayscaleBase(freeink::GrayscaleMode::Absolute,
@@ -304,13 +329,19 @@ class SystemMenu {
         } else {
           sticky_sleep_calendar::renderStyle2Calendar(fb, hasTm ? &loc : nullptr, telemOpt);
           disp.displayBuffer(freeink::FreeInkDisplay::FULL_REFRESH);
+          sticky_prefs::setGlassOwner(0u);
+          sticky_frame_cache::saveLastFrame(fb, sticky_sleep_image::kFrameBytes);
         }
       }
     } else {
       sticky_prefs::setSleepCalendarActive(false);
       if (fb && sticky_sleep_image::loadFromFlash(fb, sticky_sleep_image::kFrameBytes)) {
         disp.displayBuffer(freeink::FreeInkDisplay::FULL_REFRESH);
+        sticky_prefs::setGlassOwner(0u);
+        sticky_frame_cache::saveLastFrame(fb, sticky_sleep_image::kFrameBytes);
       } else {
+        sticky_frame_cache::invalidate();
+        sticky_prefs::setGlassOwner(0xFEu);
         const auto& tr = sticky_i18n::trBundle();
         drawTransitionBox(disp, canvas, tr.msg_entering_sleep, tr.msg_release_wake_ok);
       }
