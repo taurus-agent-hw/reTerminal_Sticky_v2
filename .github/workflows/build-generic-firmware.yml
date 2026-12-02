@@ -40,10 +40,18 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends fonts-noto-cjk fonttools git patch
 
-      - name: Install PlatformIO & ESPHome
+      - name: Install uv & Python tools (pioarduino 6.1.19 + isolated ESPHome)
         run: |
-          python3 -m pip install --upgrade pip
-          pip install platformio esphome esptool pillow fonttools numpy pymupdf ebooklib
+          python3 -m pip install --upgrade pip uv
+          uv pip install --system -U "https://github.com/pioarduino/platformio-core/archive/refs/tags/v6.1.19.zip" \
+            "littlefs-python>=0.16.0" "fatfs-ng>=0.1.14" "pyyaml>=6.0.2" \
+            "rich-click>=1.8.6" "zopfli>=0.2.2" "intelhex>=2.3.0" "rich>=14.0.0" "urllib3<2" \
+            "cryptography>=45.0.3" "certifi>=2025.8.3" "ecdsa>=0.19.1" "bitstring>=4.3.1" \
+            "reedsolo>=1.5.3,<1.8" "esp-idf-size>=2.0.0" "esp-coredump>=1.14.0" \
+            esptool pillow fonttools numpy pymupdf ebooklib
+          uv venv "$HOME/.esphome-venv"
+          uv pip install --python "$HOME/.esphome-venv/bin/python" esphome
+          echo "$HOME/.esphome-venv/bin" >> "$GITHUB_PATH"
 
       - name: Prepare generic zero-secret configuration files
         run: |
@@ -100,9 +108,17 @@ jobs:
             ~/.platformio
             ~/.platformio-ota0
             firmware/ota_1_voice/.esphome
-          key: sticky-fw-toolchains-${{ runner.os }}-${{ hashFiles('firmware/ota_0_ble_board/platformio.ini', 'firmware/ota_1_voice/ota_1_voice.yaml') }}
+          key: sticky-fw-toolchains-v2-${{ runner.os }}-${{ hashFiles('firmware/ota_0_ble_board/platformio.ini', 'firmware/ota_1_voice/ota_1_voice.yaml') }}
           restore-keys: |
-            sticky-fw-toolchains-${{ runner.os }}-
+            sticky-fw-toolchains-v2-${{ runner.os }}-
+
+      - name: Pin pioarduino core inside platform penv
+        run: |
+          pio pkg install -d repos/crosspoint-reader -e sticky
+          if [ -x ~/.platformio/penv/bin/python ]; then
+            uv pip install --python ~/.platformio/penv/bin/python "pioarduino==6.1.19"
+            ~/.platformio/penv/bin/pio --version
+          fi
 
       - name: Build ota_0, ota_1, and ota_2 generic firmware
         run: |
