@@ -6,7 +6,7 @@
 [![Web USB Flasher](https://img.shields.io/badge/Web_Flasher-USB_One--Click-ff6f00?logo=espressif)](https://taurus-agent-hw.github.io/reTerminal_Sticky_v2/flash/)
 [![Buy Me A Coffee](https://img.shields.io/badge/Buy%20Me%20A%20Coffee-taurus.lhw-FFDD00?logo=buy-me-a-coffee&logoColor=black)](https://buymeacoffee.com/taurus.lhw)
 
-针对 **Seeed Studio reTerminal Sticky**（ESP32-S3R8、32MB QSPI Flash、8MB Octal PSRAM、3.97 英寸 800×480 4 灰阶电子纸）打造的三系统双模（Tri-Boot v2.6）定制固件、Raspberry Pi 全栈后端与 **StickyUI Studio** 浏览器可视化编辑器/模拟器。
+针对 **Seeed Studio reTerminal Sticky**（ESP32-S3R8、32MB QSPI Flash、8MB Octal PSRAM、3.97 英寸 800×480 4 灰阶电子纸）打造的三系统双模（Tri-Boot v2.8.2）定制固件、Raspberry Pi 全栈后端与 **StickyUI Studio** 浏览器可视化编辑器/模拟器。
 
 ## 核心架构（Tri-Boot 32MB Flash）
 | 分区 | 偏移 / 大小 | 角色与核心能力 |
@@ -22,9 +22,9 @@
 ## 快速开始
 ```bash
 # 1. 复制配置模板（本仓库不含任何明文密码或私有密钥）
-cp config/pi_services.env.example pi_services/.env && chmod 600 pi_services/.env
+cp pi_services/.env.example pi_services/.env && chmod 600 pi_services/.env
 cp config/stocks.example.json config/stocks.json
-cp config/secrets.yaml.example firmware/ota_1_voice/secrets.yaml && chmod 600 firmware/ota_1_voice/secrets.yaml
+cp firmware/ota_1_voice/secrets.yaml.example firmware/ota_1_voice/secrets.yaml && chmod 600 firmware/ota_1_voice/secrets.yaml
 
 # 2. 编译与烧录三系统（Linux / Raspberry Pi）
 bash scripts/build_all.sh --slot all

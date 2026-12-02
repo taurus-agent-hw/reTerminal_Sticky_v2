@@ -6,7 +6,7 @@
 [![Web USB Flasher](https://img.shields.io/badge/Web_Flasher-USB_One--Click-ff6f00?logo=espressif)](https://taurus-agent-hw.github.io/reTerminal_Sticky_v2/flash/)
 [![Buy Me A Coffee](https://img.shields.io/badge/Buy%20Me%20A%20Coffee-taurus.lhw-FFDD00?logo=buy-me-a-coffee&logoColor=black)](https://buymeacoffee.com/taurus.lhw)
 
-Solution complète **Tri-Boot (v2.6)** pour **Seeed Studio reTerminal Sticky** (ESP32-S3R8, 32 Mo Flash QSPI, 8 Mo PSRAM Octal, écran e-paper 3,97" 800×480 4 niveaux de gris), avec services Raspberry Pi (Home Assistant / Gemini / BLE) et l'éditeur/simulateur visuel **StickyUI Studio**.
+Solution complète **Tri-Boot (v2.8.2)** pour **Seeed Studio reTerminal Sticky** (ESP32-S3R8, 32 Mo Flash QSPI, 8 Mo PSRAM Octal, écran e-paper 3,97" 800×480 4 niveaux de gris), avec services Raspberry Pi (Home Assistant / Gemini / BLE) et l'éditeur/simulateur visuel **StickyUI Studio**.
 
 ## Architecture Tri-Boot (32 Mo Flash)
 | Partition | Offset / Taille | Rôle et fonctionnalités |
@@ -22,9 +22,9 @@ Solution complète **Tri-Boot (v2.6)** pour **Seeed Studio reTerminal Sticky** (
 ## Démarrage rapide
 ```bash
 # 1. Copier les modèles de configuration (aucun mot de passe ni clé API dans le dépôt)
-cp config/pi_services.env.example pi_services/.env && chmod 600 pi_services/.env
+cp pi_services/.env.example pi_services/.env && chmod 600 pi_services/.env
 cp config/stocks.example.json config/stocks.json
-cp config/secrets.yaml.example firmware/ota_1_voice/secrets.yaml && chmod 600 firmware/ota_1_voice/secrets.yaml
+cp firmware/ota_1_voice/secrets.yaml.example firmware/ota_1_voice/secrets.yaml && chmod 600 firmware/ota_1_voice/secrets.yaml
 
 # 2. Compiler et flasher les 3 systèmes (Linux / Raspberry Pi)
 bash scripts/build_all.sh --slot all

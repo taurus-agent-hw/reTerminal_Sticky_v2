@@ -10,7 +10,7 @@
 [![Flash Layout](https://img.shields.io/badge/Flash-32MB%20DIO%20%40%2080MHz%20(Tri--Boot)-blue)](./config/partitions.csv)
 [![PSRAM](https://img.shields.io/badge/PSRAM-8MB%20Octal%20PSRAM-orange)](./docs/03_%E7%B3%BB%E7%B5%B1%E6%9E%B6%E6%A7%8B%E8%88%87%E8%85%B3%E6%9C%AC%E7%B8%BD%E8%A1%A8.md)
 
-A custom **Tri-Boot (`v2.6`)** firmware suite and **Raspberry Pi (Home Assistant / Gemini / OpenClaw AI / Caddy HTTPS / BLE)** full-stack integration for the **Seeed Studio reTerminal Sticky** (`ESP32-S3R8`, 512KB SRAM / 8MB Octal PSRAM, 32MB QSPI Flash, 3.97" 800×480 4-grayscale e-paper display, GT911 capacitive touch, LSM6DS3TR-C IMU, CH343P USB-UART0, 750mAh battery).
+A custom **Tri-Boot (`v2.8.2`)** firmware suite and **Raspberry Pi (Home Assistant / Gemini / OpenClaw AI / Caddy HTTPS / BLE)** full-stack integration for the **Seeed Studio reTerminal Sticky** (`ESP32-S3R8`, 512KB SRAM / 8MB Octal PSRAM, 32MB QSPI Flash, 3.97" 800×480 4-grayscale e-paper display, GT911 capacitive touch, LSM6DS3TR-C IMU, CH343P USB-UART0, 750mAh battery).
 
 ---
 
@@ -49,10 +49,9 @@ reTerminal_Sticky/
 │   ├── partitions.csv                 # 32MB Tri-Boot asymmetric partition table (App + Coredump <= 16MB)
 │   ├── stocks.example.json            # Watchlist template (copy to config/stocks.json, gitignored)
 │   ├── ha_sticky_package.yaml         # Home Assistant bidirectional dashboard, notifications & page-control package
-│   ├── pi_services.env.example        # Raspberry Pi services, MicroSD scripts & Caddy TLS env template
-│   ├── secrets.yaml.example           # ESPHome Wi-Fi / API encryption key template
 │   └── sticky_wifi_secrets.h.example  # ota_0 / ota_2 compile-time Wi-Fi & TLS CA template
-├── docs/                              # Architecture, planning, troubleshooting & roadmap docs (ZH-TW)
+├── docs/
+│   └── 03_系統架構與腳本總表.md         # v2.8.2 Hardware pins, Tri-Boot partitions, SD layout & full module index (ZH-TW)
 ├── firmware/
 │   ├── common/                        # Shared HAL, IMU, MultiBoot, calendar sleep, chunked audio, prefs, SD bridge & fonts
 │   ├── ota_0_ble_board/               # ota_0: BLE dashboard + USB secondary display + AP/STA Web Studio (PlatformIO)
@@ -103,13 +102,13 @@ This repository **contains no plaintext passwords, personal watchlists, book lis
 
 ```bash
 # 1. Backend environment variables & STICKY_TIMEZONE (chmod 600)
-cp config/pi_services.env.example pi_services/.env && chmod 600 pi_services/.env
+cp pi_services/.env.example pi_services/.env && chmod 600 pi_services/.env
 
 # 2. Stock watchlist (falls back to stocks.example.json if omitted)
 cp config/stocks.example.json config/stocks.json
 
 # 3. ESPHome secrets (placed alongside firmware/ota_1_voice/ for !secret)
-cp config/secrets.yaml.example firmware/ota_1_voice/secrets.yaml && chmod 600 firmware/ota_1_voice/secrets.yaml
+cp firmware/ota_1_voice/secrets.yaml.example firmware/ota_1_voice/secrets.yaml && chmod 600 firmware/ota_1_voice/secrets.yaml
 
 # 4. C++ firmware timezone, Wi-Fi & optional private Root CA (for ota_0 Burst Wi-Fi & ota_2 note uploads)
 mkdir -p firmware/ota_2_config

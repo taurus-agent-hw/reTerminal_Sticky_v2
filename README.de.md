@@ -6,7 +6,7 @@
 [![Web USB Flasher](https://img.shields.io/badge/Web_Flasher-USB_One--Click-ff6f00?logo=espressif)](https://taurus-agent-hw.github.io/reTerminal_Sticky_v2/flash/)
 [![Buy Me A Coffee](https://img.shields.io/badge/Buy%20Me%20A%20Coffee-taurus.lhw-FFDD00?logo=buy-me-a-coffee&logoColor=black)](https://buymeacoffee.com/taurus.lhw)
 
-Vollständige **Tri-Boot (v2.6)**-Firmware- und Raspberry-Pi-Plattform für **Seeed Studio reTerminal Sticky** (ESP32-S3R8, 32MB QSPI Flash, 8MB Octal PSRAM, 3,97" 800×480 4-Graustufen-E-Paper) inklusive des browserbasierten UI-Designers & Simulators **StickyUI Studio**.
+Vollständige **Tri-Boot (v2.8.2)**-Firmware- und Raspberry-Pi-Plattform für **Seeed Studio reTerminal Sticky** (ESP32-S3R8, 32MB QSPI Flash, 8MB Octal PSRAM, 3,97" 800×480 4-Graustufen-E-Paper) inklusive des browserbasierten UI-Designers & Simulators **StickyUI Studio**.
 
 ## Tri-Boot-Partitionierung (32MB Flash)
 | Partition | Offset / Größe | Funktion |
@@ -22,9 +22,9 @@ Vollständige **Tri-Boot (v2.6)**-Firmware- und Raspberry-Pi-Plattform für **Se
 ## Schnellstart
 ```bash
 # 1. Konfigurationsvorlagen kopieren (keine Passwörter oder API-Schlüssel im Repo)
-cp config/pi_services.env.example pi_services/.env && chmod 600 pi_services/.env
+cp pi_services/.env.example pi_services/.env && chmod 600 pi_services/.env
 cp config/stocks.example.json config/stocks.json
-cp config/secrets.yaml.example firmware/ota_1_voice/secrets.yaml && chmod 600 firmware/ota_1_voice/secrets.yaml
+cp firmware/ota_1_voice/secrets.yaml.example firmware/ota_1_voice/secrets.yaml && chmod 600 firmware/ota_1_voice/secrets.yaml
 
 # 2. Firmware kompilieren & flashen (Linux / Raspberry Pi)
 bash scripts/build_all.sh --slot all

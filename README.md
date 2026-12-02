@@ -1,6 +1,6 @@
 # reTerminal Sticky — 32MB Tri-Boot E-Paper Dashboard, AI Voice Terminal & E-Reader
 
-> **v2.8.2 更新重點**：新增 **4 灰階相框腕錶時鐘**（圓形指針＋可選日月相副盤＋網頁拖拉排版）、**每 10 分鐘十分位數自動 4G 清刷**、**Wi-Fi 遠端 OTA**、**免中樞手機藍芽／電腦 USB 雙向股價同步**（`web_flasher/sync.html` & `start_usb_stock_sync.bat`），以及 Windows 根目錄一鍵保留設定更新工具 **`update_sticky.bat`**（雙擊執行，PowerShell 中請輸入 `.\update_sticky.bat`）。
+> **v2.8.2 更新重點**：新增 **4 灰階相框腕錶時鐘**（圓形指針＋可選日月相副盤＋網頁拖拉排版）、**每 10 分鐘十分位數自動 4G 清刷**、**NimBLE 6 碼 Passkey 藍牙配對與 Web Studio `X-Sticky-Pin` 驗證**、**免中樞手機藍牙／電腦 USB 雙向股價同步**（`web_flasher/sync.html` & `start_usb_stock_sync.bat`，統一輸出 `漲跌金額 (百分比%)`）、**`ota_1` 全家電 `!secret ha_*` 去敏抽離**，以及 Windows 根目錄整合工具箱 **`Sticky_Toolbox.bat`** 與保留設定更新工具 **`update_sticky.bat`**。
 
 
 **Languages**: [繁體中文](./README.md) | [简体中文](./README.zh-CN.md) | [English](./README.en.md) | [日本語](./README.ja.md) | [한국어](./README.ko.md) | [Español](./README.es.md) | [Deutsch](./README.de.md) | [Français](./README.fr.md)
@@ -12,7 +12,7 @@
 [![Web USB Flasher](https://img.shields.io/badge/Web_Flasher-USB_One--Click-ff6f00?logo=espressif)](https://taurus-agent-hw.github.io/reTerminal_Sticky_v2/flash/)
 [![Buy Me A Coffee](https://img.shields.io/badge/Buy%20Me%20A%20Coffee-taurus.lhw-FFDD00?logo=buy-me-a-coffee&logoColor=black)](https://buymeacoffee.com/taurus.lhw)
 
-針對 **Seeed Studio reTerminal Sticky**（`ESP32-S3R8`, 512KB SRAM / 8MB Octal PSRAM, 32MB QSPI Flash, 3.97" 800×480 4 灰階電子紙, GT911 電容觸控, LSM6DS3TR-C IMU, CH343P USB-UART0, 750mAh 電池）打造的 **三系統雙模（Tri-Boot `v2.6`）** 客製化韌體與 **Raspberry Pi（Home Assistant / Gemini / OpenClaw AI / Caddy HTTPS / BLE）** 全端整合方案。
+針對 **Seeed Studio reTerminal Sticky**（`ESP32-S3R8`, 512KB SRAM / 8MB Octal PSRAM, 32MB QSPI Flash, 3.97" 800×480 4 灰階電子紙, GT911 電容觸控, LSM6DS3TR-C IMU, CH343P USB-UART0, 750mAh 電池）打造的 **三系統雙模（Tri-Boot `v2.8.2`）** 客製化韌體與 **Raspberry Pi（Home Assistant / Gemini / OpenClaw AI / Caddy HTTPS / BLE）** 全端整合方案。
 
 ---
 
@@ -46,18 +46,16 @@
 reTerminal_Sticky/
 ├── README.md                          # 專案入口總覽、快速部署、編譯與燒錄指南
 ├── .gitignore                         # 排除憑證實值、個人股票檔、執行期快取、編譯產物與備份
+├── Sticky_Toolbox.bat / .sh           # 跨平台整合工具箱入口（USB 同步、副屏鏡像、休眠圖、韌體更新）
+├── update_sticky.bat / .sh            # 一鍵保留設定更新工具
+├── start_usb_stock_sync.bat           # Windows 免中樞 USB 股價同步啟動器
 ├── config/
 │   ├── partitions.csv                 # 32MB Tri-Boot 非對稱分區表 (App + Coredump <= 16MB)
 │   ├── stocks.example.json            # 自選股看板範例範本（複製為 config/stocks.json 使用，不進版控）
 │   ├── ha_sticky_package.yaml         # Home Assistant 雙向看盤、推播與控頁 Package
-│   ├── pi_services.env.example        # 樹莓派服務、MicroSD 腳本與 Caddy TLS 環境變數範本
-│   ├── secrets.yaml.example           # ESPHome Wi-Fi / API 加密金鑰範本
 │   └── sticky_wifi_secrets.h.example  # ota_0 / ota_2 編譯期 Wi-Fi 與 TLS 憑證範本
-├── docs/                              # 所有詳細設計、計畫書、架構與驗證文件集中於此
-│   ├── 01_多系統編譯刷機規劃與執行紀錄.md
-│   ├── 02_階段四優化評估與問題排查紀錄.md
-│   ├── 03_系統架構與腳本總表.md
-│   └── reTerminal_Sticky_三系統雙模開發執行計畫書_1126_v1.1.md
+├── docs/
+│   └── 03_系統架構與腳本總表.md         # v2.8.2 硬體腳位、Tri-Boot 分區、SD 結構與全專案模組總表
 ├── firmware/
 │   ├── common/                        # 三系統共用硬體、IMU、MultiBoot、日曆深睡、分段錄音、偏好、SD 橋接與字庫標頭
 │   ├── ota_0_ble_board/               # ota_0：BLE 看板 ＋ USB 副屏雙模 ＋ 本機 AP/STA Web Studio (PlatformIO)
@@ -66,8 +64,10 @@ reTerminal_Sticky/
 │   ├── partitions.bin                 # 編譯後分區表二進位映像 (3,072 B)
 │   └── otadata_*.bin                  # OTA 開機槽位指標映像 (otadata_initial / ota0..2)
 ├── pi_services/
+│   ├── .env.example                   # 樹莓派服務、HA 實體映射、MicroSD 腳本與 Caddy TLS 環境變數範本
+│   ├── pair_sticky_ble.sh             # 樹莓派單一 PTY bluetoothctl (KeyboardDisplay) 6 碼配對腳本
 │   ├── sticky_stock_feed.py           # TWSE/YF 報價、美股夜盤、13:38 定格、偏好與備忘錄狀態機
-│   ├── sticky_ble_publisher.py        # BLE 被動掃描與動態推播守護進程
+│   ├── sticky_ble_publisher.py        # BLE 被動掃描與動態推播守護進程（支援 NimBLE Passkey）
 │   ├── sticky_notes_webhook.py        # 筆記/語音備忘錄 Webhook、Sticky Studio 網頁、Burst Wi-Fi 與 HA 控制端點
 │   ├── sticky_studio_html.py          # Sticky Studio 單頁式網頁控制台 HTML/Canvas 圖片抖動模組
 │   └── usb_display_host.py            # CH343P USB 副屏宿主驅動工具 (921600 baud STKY/EVNT)
@@ -109,13 +109,13 @@ reTerminal_Sticky/
 
 ```bash
 # 1. 後端環境變數與使用者時區 STICKY_TIMEZONE（權限 600）
-cp config/pi_services.env.example pi_services/.env && chmod 600 pi_services/.env
+cp pi_services/.env.example pi_services/.env && chmod 600 pi_services/.env
 
 # 2. 自選股設定（未複製時會自動退回讀取 stocks.example.json 基準範例）
 cp config/stocks.example.json config/stocks.json
 
 # 3. ESPHome 機密設定（放置於 firmware/ota_1_voice/ 同層供 !secret 讀取）
-cp config/secrets.yaml.example firmware/ota_1_voice/secrets.yaml && chmod 600 firmware/ota_1_voice/secrets.yaml
+cp firmware/ota_1_voice/secrets.yaml.example firmware/ota_1_voice/secrets.yaml && chmod 600 firmware/ota_1_voice/secrets.yaml
 
 # 4. C++ 韌體時區、Wi-Fi 與選用私有 Root CA 設定（供 ota_0 Burst Wi-Fi 與 ota_2 上傳筆記使用）
 mkdir -p firmware/ota_2_config
@@ -128,7 +128,7 @@ chmod 600 firmware/ota_2_config/sticky_wifi_secrets.h
 - **Sticky Web Studio 設定、休眠日曆與自訂休眠圖片**：
   - 連接 **Pi 端控制台**：執行 [sticky_notes_webhook.py](./pi_services/sticky_notes_webhook.py)（內含 [sticky_studio_html.py](./pi_services/sticky_studio_html.py)）後於瀏覽器開啟 `/studio`，可直接調整休眠模式（Style-2 萬年日曆 / 自訂圖片）、時鐘預設頁（純設計時鐘 / 語音備忘錄）、白天時鐘加入輪播、語系/時區、上傳並瀏覽器端抖動轉換 480×800 休眠圖，以及管理語音備忘錄。
   - 連接 **`ota_0` 本機獨立控制台（免 Pi）**：於 `ota_0` `•••` 選單開啟本機網頁管理（啟動 [sticky_web_studio.h](./firmware/ota_0_ble_board/src/sticky_web_studio.h)，AP 熱點 `reTerminal-Sticky-Setup` @ `192.168.4.1`），可直接寫入 NVS/SD 偏好、上傳抖動休眠圖，並補傳 `/notes/queue/` 離線語音備忘錄。
-- **自訂 `ota_1` 時區與家電控制頁（Page 1 + Layer 2）**：直接編輯 [firmware/ota_1_voice/ota_1_voice.yaml](./firmware/ota_1_voice/ota_1_voice.yaml) 頂端 `substitutions:` 區塊之 `timezone`、`weather_entity`、`dev_0_*`～`dev_5_*` 與 `spk_cmd_*`，並搭配 [sticky_ha_helpers.h](./firmware/ota_1_voice/sticky_ha_helpers.h) 自訂燈具/風扇/音響的 Layer 2 控制能力。
+- **自訂 `ota_1` 時區與家電控制頁（Page 1 + Layer 2）**：所有 Home Assistant 實體均已抽出至 [firmware/ota_1_voice/secrets.yaml.example](./firmware/ota_1_voice/secrets.yaml.example)（`ha_weather_entity`、`ha_dev_0`～`ha_dev_5`、`ha_speaker_*` 等 18 項 `!secret ha_*` 變數），填入 `secrets.yaml` 後無需修改主 YAML 即可部署；若需調整面板名稱或 Layer 2 能力，再編輯 [ota_1_voice.yaml](./firmware/ota_1_voice/ota_1_voice.yaml) 頂端 `substitutions:` 與 [sticky_ha_helpers.h](./firmware/ota_1_voice/sticky_ha_helpers.h)。
 
 ---
 
@@ -202,12 +202,7 @@ ${STICKY_VENV_PYTHON} scripts/set_sleep_image.py --clear --usb /dev/ttyACM0
 
 | 文件 | 說明 |
 | :--- | :--- |
-| [reTerminal_Sticky_三系統雙模開發執行計畫書_1126_v1.1.md](./docs/reTerminal_Sticky_%E4%B8%89%E7%B3%BB%E7%B5%B1%E9%9B%99%E6%A8%A1%E9%96%8B%E7%99%BC%E5%9F%B7%E8%A1%8C%E8%A8%88%E7%95%AB%E6%9B%B8_1126_v1.1.md) | 最終核定版 `FINAL-v2.1` 系統規格、硬體腳位基準、互動矩陣與執行檢核表 |
-| [03_系統架構與腳本總表.md](./docs/03_%E7%B3%BB%E7%B5%B1%E6%9E%B6%E6%A7%8B%E8%88%87%E8%85%B3%E6%9C%AC%E7%B8%BD%E8%A1%A8.md) | GPIO/I²C 對照、Tri-Boot 分區表、SD 卡共用結構與全專案腳本／程式模組清單 |
-| [04_後續優化評估與GitHub參考路線圖.md](./docs/04_%E5%BE%8C%E7%BA%8C%E5%84%AA%E5%8C%96%E8%A9%95%E4%BC%B0%E8%88%87GitHub%E5%8F%83%E8%80%83%E8%B7%AF%E7%B7%9A%E5%9C%96.md) | GitHub 同類專案參考、v2.3/v2.4 全機問題根因評估與後續優化建議路線圖 |
-| [01_多系統編譯刷機規劃與執行紀錄.md](./docs/01_%E5%A4%9A%E7%B3%BB%E7%B5%B1%E7%B7%A8%E8%AD%AF%E5%88%B7%E6%A9%9F%E8%A6%8F%E5%8A%83%E8%88%87%E5%9F%B7%E8%A1%8C%E7%B4%80%E9%8C%84.md) | 樹莓派硬體檢測、原廠 32MB 唯讀備份指引、SD 卡電子書轉檔流程與 HA/OpenClaw 環境說明 |
-| [02_階段四優化評估與問題排查紀錄.md](./docs/02_%E9%9A%8E%E6%AE%B5%E5%9B%9B%E5%84%AA%E5%8C%96%E8%A9%95%E4%BC%B0%E8%88%87%E5%95%8F%E9%A1%8C%E6%8E%92%E6%9F%A5%E7%B4%80%E9%8C%84.md) | 深睡耗電／CFF 字型／GPIO Hold 根因修復、Tri-Boot 實機編譯驗證與 HA 雙向控頁說明 |
-
+| [03_系統架構與腳本總表.md](./docs/03_%E7%B3%BB%E7%B5%B1%E6%9E%B6%E6%A7%8B%E8%88%87%E8%85%B3%E6%9C%AC%E7%B8%BD%E8%A1%A8.md) | `v2.8.2` 硬體 GPIO/I²C 對照、Tri-Boot 32MB 分區表、SD 卡共用結構與全專案腳本／程式模組總表 |
 
 ## 參考專案與致謝（References & Acknowledgments）
 
