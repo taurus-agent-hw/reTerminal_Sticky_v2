@@ -82,6 +82,8 @@ function parseSimDate(iso: string): {
   month: number;
   day: number;
   weekday: number;
+  hour: number;
+  minute: number;
   hhmm: string;
 } {
   const d = new Date(iso);
@@ -92,8 +94,10 @@ function parseSimDate(iso: string): {
   const month = ld.getUTCMonth() + 1;
   const day = ld.getUTCDate();
   const weekday = ld.getUTCDay();
-  const hhmm = `${String(ld.getUTCHours()).padStart(2, '0')}:${String(ld.getUTCMinutes()).padStart(2, '0')}`;
-  return { date: d, year, month, day, weekday, hhmm };
+  const hour = ld.getUTCHours();
+  const minute = ld.getUTCMinutes();
+  const hhmm = `${String(hour).padStart(2, '0')}:${String(minute).padStart(2, '0')}`;
+  return { date: d, year, month, day, weekday, hour, minute, hhmm };
 }
 
 const MinimalBatterySvg: React.FC<{ pct: number; charging: boolean; usb: boolean }> = ({
