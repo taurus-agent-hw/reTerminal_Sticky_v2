@@ -6,11 +6,11 @@ on:
       crosspoint_repo:
         description: "Upstream crosspoint-reader Git URL (with freeink-sdk submodule)"
         required: true
-        default: "https://github.com/Seeed-Projects/crosspoint-reader.git"
+        default: "https://github.com/crosspoint-reader/crosspoint-reader.git"
       crosspoint_ref:
         description: "Optional branch/tag/commit for crosspoint-reader (leave empty for default)"
         required: false
-        default: ""
+        default: "fed03d62df85b9b542a81f5c35e9c73a32a681f6"
       release_tag:
         description: "Publish compiled generic .bin files to a GitHub Release tag (e.g. v2.6.0-generic; leave empty for artifact-only)"
         required: false
@@ -30,10 +30,10 @@ jobs:
       - name: Checkout reTerminal_Sticky_v2
         uses: actions/checkout@v4
 
-      - name: Setup Python 3.11
+      - name: Setup Python 3.12
         uses: actions/setup-python@v5
         with:
-          python-version: "3.11"
+          python-version: "3.12"
 
       - name: Install system packages & Noto CJK fonts (for ota_1)
         run: |
@@ -43,20 +43,36 @@ jobs:
       - name: Install PlatformIO & ESPHome
         run: |
           python3 -m pip install --upgrade pip
-          pip install platformio esphome esptool pillow fonttools
+          pip install platformio esphome esptool pillow fonttools numpy pymupdf ebooklib
 
       - name: Prepare generic zero-secret configuration files
         run: |
-          mkdir -p firmware/ota_2_config
+          mkdir -p firmware/ota_2_config firmware/ota_1_voice/fonts
           cp config/sticky_wifi_secrets.h.example firmware/ota_2_config/sticky_wifi_secrets.h
           cp firmware/ota_1_voice/secrets.yaml.example firmware/ota_1_voice/secrets.yaml
-          # Generate NotoSansTC-Regular.otf required by ota_1 ESPHome display fonts
+          # Generate NotoSansTC-Regular/Medium/Bold.otf required by ota_1 ESPHome display fonts
           python3 scripts/prepare_sd_card.py --build-fonts-only
+          python3 -c '
+          import pathlib, shutil
+          from fontTools.ttLib import TTCollection
+          out_dir = pathlib.Path("firmware/ota_1_voice/fonts")
+          for ttc_name, out_name in [("NotoSansCJK-Medium.ttc", "NotoSansTC-Medium.otf"), ("NotoSansCJK-Bold.ttc", "NotoSansTC-Bold.otf")]:
+              hits = list(pathlib.Path("/usr/share/fonts").rglob(ttc_name))
+              if hits:
+                  ttc = TTCollection(str(hits[0]))
+                  for f in ttc.fonts:
+                      if "TC" in str(f["name"].getDebugName(4) or f["name"].getDebugName(1) or ""):
+                          f.save(str(out_dir / out_name))
+                          break
+              if not (out_dir / out_name).exists() and (out_dir / "NotoSansTC-Regular.otf").exists():
+                  shutil.copy2(out_dir / "NotoSansTC-Regular.otf", out_dir / out_name)
+          '
+          ls -lh firmware/ota_1_voice/fonts/
 
       - name: Clone crosspoint-reader & apply ota_2 custom patches
         env:
-          CP_REPO: ${{ github.event.inputs.crosspoint_repo || 'https://github.com/Seeed-Projects/crosspoint-reader.git' }}
-          CP_REF: ${{ github.event.inputs.crosspoint_ref || '' }}
+          CP_REPO: ${{ github.event.inputs.crosspoint_repo || 'https://github.com/crosspoint-reader/crosspoint-reader.git' }}
+          CP_REF: ${{ github.event.inputs.crosspoint_ref || 'fed03d62df85b9b542a81f5c35e9c73a32a681f6' }}
         run: |
           mkdir -p repos
           git clone --recursive "$CP_REPO" repos/crosspoint-reader

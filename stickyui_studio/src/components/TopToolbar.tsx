@@ -505,14 +505,14 @@ export const TopToolbar: React.FC<TopToolbarProps> = ({
               <div className="my-1 border-t border-slate-100" />
               <a
                 href="./flash/"
-                onClick={() => setMoreMenuOpen(false)}
+                onClick={() => setOpenMenu(null)}
                 className="w-full px-2.5 py-2 rounded-lg hover:bg-emerald-50 text-xs font-bold text-emerald-700 flex items-center gap-2"
               >
                 <span>⚡ Web USB 線上刷機</span>
               </a>
               <a
                 href="./flash/sync.html"
-                onClick={() => setMoreMenuOpen(false)}
+                onClick={() => setOpenMenu(null)}
                 className="w-full px-2.5 py-2 rounded-lg hover:bg-slate-100 text-xs font-bold text-slate-700 flex items-center gap-2"
               >
                 <span>📱 藍芽 / USB 控制中心</span>
@@ -521,7 +521,7 @@ export const TopToolbar: React.FC<TopToolbarProps> = ({
                 href="https://buymeacoffee.com/taurus.lhw"
                 target="_blank"
                 rel="noopener noreferrer"
-                onClick={() => setMoreMenuOpen(false)}
+                onClick={() => setOpenMenu(null)}
                 className="w-full px-2.5 py-2 rounded-lg hover:bg-amber-50 text-xs font-bold text-amber-800 flex items-center gap-2"
               >
                 <span>☕ 請作者喝杯咖啡</span>
