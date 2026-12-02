@@ -6,7 +6,7 @@
 [![Web USB Flasher](https://img.shields.io/badge/Web_Flasher-USB_One--Click-ff6f00?logo=espressif)](https://taurus-agent-hw.github.io/reTerminal_Sticky_v2/flash/)
 [![Buy Me A Coffee](https://img.shields.io/badge/Buy%20Me%20A%20Coffee-taurus.lhw-FFDD00?logo=buy-me-a-coffee&logoColor=black)](https://buymeacoffee.com/taurus.lhw)
 
-**Seeed Studio reTerminal Sticky**（ESP32-S3R8、32MB QSPI Flash、8MB Octal PSRAM、3.97インチ 800×480 4階調電子ペーパー）向けの **Tri-Boot（v2.7）カスタムファームウェア**、Raspberry Pi 連携バックエンド、およびブラウザベース UI エディタ／シミュレータ **StickyUI Studio** の統合プロジェクトです。
+**Seeed Studio reTerminal Sticky**（ESP32-S3R8、32MB QSPI Flash、8MB Octal PSRAM、3.97インチ 800×480 4階調電子ペーパー）向けの **Tri-Boot（v2.6）カスタムファームウェア**、Raspberry Pi 連携バックエンド、およびブラウザベース UI エディタ／シミュレータ **StickyUI Studio** の統合プロジェクトです。
 
 ## Tri-Boot パーティション構成（32MB Flash）
 | スロット | オフセット / 容量 | 役割と主な機能 |

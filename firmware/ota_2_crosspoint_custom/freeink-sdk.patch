@@ -2,11 +2,12 @@ diff --git a/libs/display/FreeInkDisplay/include/FreeInkDisplay.h b/libs/display
 index aa581c9..9874e0c 100644
 --- a/libs/display/FreeInkDisplay/include/FreeInkDisplay.h
 +++ b/libs/display/FreeInkDisplay/include/FreeInkDisplay.h
-@@ -168,6 +168,7 @@ class FreeInkDisplay {
+@@ -168,6 +168,8 @@ class FreeInkDisplay {
  #endif
  
    void displayBuffer(RefreshMode mode = FAST_REFRESH, bool turnOffScreen = false);
 +  bool seedRetainedFrame(const uint8_t* buf, uint32_t size);
++  void clearGrayscaleStateForWindow();
  
    // Non-blocking refresh: pushes the frame, starts the panel waveform, and
    // returns (~25 ms) while the panel refreshes on its own (~0.3-2 s). Poll
@@ -14,7 +15,7 @@ diff --git a/libs/display/FreeInkDisplay/src/FreeInkDisplay.cpp b/libs/display/F
 index bafb646..779a5b9 100644
 --- a/libs/display/FreeInkDisplay/src/FreeInkDisplay.cpp
 +++ b/libs/display/FreeInkDisplay/src/FreeInkDisplay.cpp
-@@ -310,6 +310,14 @@ void FreeInkDisplay::begin() {
+@@ -310,6 +310,18 @@ void FreeInkDisplay::begin() {
    _driver->begin(_bus);
  }
  
@@ -26,6 +27,10 @@ index bafb646..779a5b9 100644
 +  return _driver->seedRetainedFrame(buf, size);
 +}
 +
++void FreeInkDisplay::clearGrayscaleStateForWindow() {
++  if (_driver) _driver->clearGrayscaleStateForWindow();
++}
++
  // ============================================================================
  // Framebuffer composition (facade-owned; no driver involvement)
  // ============================================================================
@@ -33,7 +38,7 @@ diff --git a/libs/display/FreeInkDisplay/src/driver/PanelDriver.h b/libs/display
 index fa986b4..41ac3e6 100644
 --- a/libs/display/FreeInkDisplay/src/driver/PanelDriver.h
 +++ b/libs/display/FreeInkDisplay/src/driver/PanelDriver.h
-@@ -113,6 +113,15 @@ class PanelDriver {
+@@ -113,6 +113,16 @@ class PanelDriver {
      (void)buf;
    }
  
@@ -45,6 +50,7 @@ index fa986b4..41ac3e6 100644
 +    (void)size;
 +    return false;
 +  }
++  virtual void clearGrayscaleStateForWindow() {}
 +
    // Paint a B/W rectangle over the last absolute gray image, or restore it (fb == nullptr).
    // Returns false without painting when no retained image is available. May repaint the full panel.
@@ -95,7 +101,7 @@ index 59908a2..d82a0c8 100644
      writeRam(bus, CMD_WRITE_RAM_RED, windowBuffer.data(), windowBufferSize);
    }
    if (_pendingPowerOff) {
-@@ -1010,6 +1014,19 @@ void Ssd1677Driver::displayWindow(EpdBus& bus, const uint8_t* fb, const uint8_t*
+@@ -1010,6 +1014,26 @@ void Ssd1677Driver::displayWindow(EpdBus& bus, const uint8_t* fb, const uint8_t*
    }
  }
  
@@ -109,7 +115,14 @@ index 59908a2..d82a0c8 100644
 +  setRamArea(*_bus, 0, 0, _w, _h);
 +  writeRam(*_bus, CMD_WRITE_RAM_RED, buf, _bufferSize);
 +  _needsInitialFull = false;
++  _inGrayscaleMode = false;
++  _needsGrayClear = false;
 +  return true;
++}
++void Ssd1677Driver::clearGrayscaleStateForWindow() {
++  _inGrayscaleMode = false;
++  _needsGrayClear = false;
++  _needsInitialFull = false;
 +}
 +
  void Ssd1677Driver::seedPreviousFrame(EpdBus& bus, const uint8_t* buf) {
@@ -119,11 +132,12 @@ diff --git a/libs/display/FreeInkDisplay/src/driver/Ssd1677Driver.h b/libs/displ
 index d57f1e3..b1a9854 100644
 --- a/libs/display/FreeInkDisplay/src/driver/Ssd1677Driver.h
 +++ b/libs/display/FreeInkDisplay/src/driver/Ssd1677Driver.h
-@@ -124,6 +124,7 @@ class Ssd1677Driver : public PanelDriver {
+@@ -124,6 +124,8 @@ class Ssd1677Driver : public PanelDriver {
    bool grayscaleWhileInverted() const override;
    void beginGrayscale(EpdBus& bus, const uint8_t* fb, GrayscaleMode mode, RefreshMode fallback, bool turnOff) override;
  
 +  bool seedRetainedFrame(const uint8_t* buf, uint32_t size) override;
++  void clearGrayscaleStateForWindow() override;
    void seedPreviousFrame(EpdBus& bus, const uint8_t* buf) override;
  
    GrayscaleCapabilities grayscaleCapabilities(GrayscaleMode mode = GrayscaleMode::Overlay) const override {
@@ -147,7 +161,7 @@ index c86b342..c466433 100644
  
  #include "PanelDriver.h"
  #include "X4ProTextAa.h"
-@@ -70,6 +71,13 @@ class Ssd2677Driver : public PanelDriver {
+@@ -70,6 +71,18 @@ class Ssd2677Driver : public PanelDriver {
      _grayPending = false;
      if (BoardConfig::ACTIVE.board != BoardConfig::Board::Sticky) _needsInitialFull = true;
    }
@@ -156,7 +170,12 @@ index c86b342..c466433 100644
 +    std::memcpy(_old, buf, size);
 +    _needsInitialFull = false;
 +    _glassUnknown = false;
++    _grayPending = false;
 +    return true;
++  }
++  void clearGrayscaleStateForWindow() override {
++    _grayPending = false;
++    _needsInitialFull = false;
 +  }
    void beginGrayscale(EpdBus& bus, const uint8_t* fb, GrayscaleMode mode, RefreshMode fallback, bool turnOff) override;
    void copyGrayscaleLsb(EpdBus& bus, const uint8_t* lsb) override;
@@ -284,9 +303,9 @@ index e0deaaa..8809294 100644
 -      delay(80);
 +      if (BoardConfig::isSticky() && BoardConfig::ACTIVE.sd.powerEnable >= 0) {
 +        digitalWrite(BoardConfig::ACTIVE.sd.powerEnable, BoardConfig::ACTIVE.sd.powerActiveHigh ? LOW : HIGH);
-+        delay(60);
++        delay(180);
 +        digitalWrite(BoardConfig::ACTIVE.sd.powerEnable, BoardConfig::ACTIVE.sd.powerActiveHigh ? HIGH : LOW);
-+        delay(60);
++        delay(80);
 +        if (SD_SCLK >= 0 && SD_MOSI >= 0 && SD_MISO >= 0) {
 +          SPI.begin(SD_SCLK, SD_MISO, SD_MOSI, SD_CS);
 +          pulseDummySdClocks();

@@ -74,6 +74,49 @@ def portrait_to_panel_1bit(bw_portrait: Image.Image) -> bytes:
     return bytes(out)
 
 
+
+def quantize_portrait_gray4(gray: Image.Image) -> Image.Image:
+    """Quantize 8-bit grayscale portrait to 4 e-paper levels (0, 85, 170, 255) using 4-color palette."""
+    pal_img = Image.new("P", (1, 1))
+    palette = [0, 0, 0, 85, 85, 85, 170, 170, 170, 255, 255, 255] + [0] * (252 * 3)
+    pal_img.putpalette(palette)
+    return gray.convert("RGB").quantize(palette=pal_img, dither=Image.Dither.FLOYDSTEINBERG).convert("L")
+
+
+def portrait_to_panel_gray4(gray4_portrait: Image.Image) -> bytes:
+    """Pack 4-level portrait into 96,000B panel Gray4 (48,000B LSB + 48,000B MSB).
+    Sticky Gray4 wire bits: G0(White,255)=11, G1(Light,170)=01, G2(Dark,85)=10, G3(Black,0)=00.
+    """
+    rot = gray4_portrait.transpose(Image.ROTATE_90)
+    px = rot.load()
+    lsb = bytearray(FRAME_BYTES)
+    msb = bytearray(FRAME_BYTES)
+    stride = PANEL_W // 8
+    for y in range(PANEL_H):
+        row_off = y * stride
+        for bx in range(stride):
+            vl = 0
+            vm = 0
+            x0 = bx * 8
+            for bit in range(8):
+                lum = px[x0 + bit, y]
+                if lum >= 213:       # G0 White -> 0b11
+                    hw = 3
+                elif lum >= 128:     # G1 LightGray -> 0b01
+                    hw = 1
+                elif lum >= 43:      # G2 DarkGray -> 0b10
+                    hw = 2
+                else:                # G3 Black -> 0b00
+                    hw = 0
+                mask = 0x80 >> bit
+                if hw & 2:
+                    vm |= mask
+                if hw & 1:
+                    vl |= mask
+            lsb[row_off + bx] = vl
+            msb[row_off + bx] = vm
+    return bytes(lsb) + bytes(msb)
+
 def write_sleep_files_to_sd(
     src_image: Path,
     sd_root: Path,

@@ -4,6 +4,7 @@
 // Works across all slots even when MicroSD is absent or isolated (e.g. ota_1).
 
 #include <algorithm>
+#include <cmath>
 #include <cstdint>
 #include <nvs.h>
 #include <nvs_flash.h>
@@ -261,6 +262,13 @@ inline unsigned long ota0IdleMs(PowerProfile p = getPowerProfile()) {
   return 45000UL;
 }
 
+inline uint32_t getPiPrefsRev() {
+  uint32_t v = 0;
+  return detail::readU32("pi_prev", v) ? v : 0u;
+}
+inline bool setPiPrefsRev(uint32_t rev) {
+  return detail::writeU32("pi_prev", rev);
+}
 inline uint32_t getPrefsRev() {
   sticky_i18n::ensureNvsInit();
   nvs_handle_t h = 0;
@@ -499,6 +507,14 @@ inline bool setGlassOwner(uint8_t slot) {
   return detail::writeU8(kKeyGlassOwner, slot);
 }
 
+inline uint8_t getClockSceneMode() {
+  uint8_t v = 0u;
+  return (detail::readU8("clk_scene", v) && v <= 2u) ? v : 0u;
+}
+inline bool setClockSceneMode(uint8_t mode) {
+  return detail::writeU8("clk_scene", (mode <= 2u) ? mode : 0u);
+}
+
 inline bool getFastSwitch() {
   uint8_t v = 0;
   return detail::readU8(kKeyFastSwitch, v) && (v != 0);
@@ -657,6 +673,76 @@ inline bool setWeatherForecastCache(uint32_t curTs, int16_t curTemp10, uint8_t c
     ok = detail::writeU32(skeys[i], packWeatherSlot(slots[i])) && ok;
   }
   return ok;
+}
+
+
+static constexpr const char* kKeyDefaultPage = "def_pg";
+static constexpr const char* kKeyCarouselMode = "car_mode";
+static constexpr const char* kKeyUse12h = "use_12h";
+static constexpr const char* kKeyTempUnitF = "tmp_f";
+static constexpr const char* kKeyThermalCompX10 = "th_c10";
+static constexpr const char* kKeyFaceDownSleep = "fd_slp";
+static constexpr const char* kKeyClockScrubMin = "clk_scb";
+static constexpr const char* kKeyLowBatCutoff = "lb_pct";
+
+inline uint8_t getDefaultPage() { uint8_t v = 0; return (detail::readU8(kKeyDefaultPage, v) && v <= 3u) ? v : 0u; }
+inline bool setDefaultPage(uint8_t v) { return detail::writeU8(kKeyDefaultPage, (v <= 3u) ? v : 0u); }
+
+inline uint8_t getCarouselMode() { uint8_t v = 0; return (detail::readU8(kKeyCarouselMode, v) && v <= 2u) ? v : 0u; }
+inline bool setCarouselMode(uint8_t v) { return detail::writeU8(kKeyCarouselMode, (v <= 2u) ? v : 0u); }
+
+inline bool getUse12h() { uint8_t v = 0; return detail::readU8(kKeyUse12h, v) && (v != 0u); }
+inline bool setUse12h(bool en) { return detail::writeU8(kKeyUse12h, en ? 1u : 0u); }
+
+inline bool getTempUnitF() { uint8_t v = 0; return detail::readU8(kKeyTempUnitF, v) && (v != 0u); }
+inline bool setTempUnitF(bool en) { return detail::writeU8(kKeyTempUnitF, en ? 1u : 0u); }
+
+inline float getThermalCompC() {
+  int32_t v10 = -18;
+  if (!detail::readI32(kKeyThermalCompX10, v10)) return -1.8f;
+  return std::max(-5.0f, std::min(2.0f, static_cast<float>(v10) / 10.0f));
+}
+inline bool setThermalCompC(float c) {
+  const int32_t v10 = static_cast<int32_t>(std::lround(std::max(-5.0f, std::min(2.0f, c)) * 10.0f));
+  return detail::writeI32(kKeyThermalCompX10, v10);
+}
+
+inline bool getFaceDownSleep() { uint8_t v = 1; return !detail::readU8(kKeyFaceDownSleep, v) || (v != 0u); }
+inline bool setFaceDownSleep(bool en) { return detail::writeU8(kKeyFaceDownSleep, en ? 1u : 0u); }
+
+inline uint8_t getClockScrubMin() {
+  uint8_t v = 10;
+  if (!detail::readU8(kKeyClockScrubMin, v)) return 10u;
+  return (v == 30u || v == 60u) ? v : 10u;
+}
+inline bool setClockScrubMin(uint8_t v) { return detail::writeU8(kKeyClockScrubMin, (v == 30u || v == 60u) ? v : 10u); }
+
+inline uint8_t getLowBatCutoffPct() {
+  uint8_t v = 5;
+  if (!detail::readU8(kKeyLowBatCutoff, v)) return 5u;
+  return (v == 10u || v == 15u) ? v : 5u;
+}
+inline bool setLowBatCutoffPct(uint8_t v) { return detail::writeU8(kKeyLowBatCutoff, (v == 10u || v == 15u) ? v : 5u); }
+
+
+static constexpr const char* kKeyRotateSec = "rot_sec";
+static constexpr const char* kKeyImuTap = "imu_tap";
+
+inline uint16_t getRotateSec() {
+  uint32_t v = 20;
+  if (!detail::readU32(kKeyRotateSec, v)) return 20u;
+  return static_cast<uint16_t>(std::max<uint32_t>(10u, std::min<uint32_t>(600u, v)));
+}
+inline bool setRotateSec(uint16_t sec) {
+  return detail::writeU32(kKeyRotateSec, std::max<uint32_t>(10u, std::min<uint32_t>(600u, sec)));
+}
+
+inline bool getImuTapWake() {
+  uint8_t v = 0;
+  return detail::readU8(kKeyImuTap, v) && (v != 0u);
+}
+inline bool setImuTapWake(bool en) {
+  return detail::writeU8(kKeyImuTap, en ? 1u : 0u);
 }
 
 }  // namespace sticky_prefs

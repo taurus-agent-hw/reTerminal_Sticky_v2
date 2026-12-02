@@ -385,11 +385,13 @@ def clean_stock_display_name(code: str, name: str) -> str:
 def format_pct(price: float, prev: float) -> str:
     if prev <= 0:
         return "--"
-    pct = (price - prev) * 100.0 / prev
+    diff = price - prev
+    pct = diff * 100.0 / prev
     if abs(pct) < 0.005:
-        return "0.00%"
-    sign = "+" if pct > 0 else ""
-    return f"{sign}{pct:.2f}%"
+        return "0.00 (0.00%)"
+    sign = "+" if diff > 0 else ""
+    dec = 0 if price >= 1000.0 else (1 if price >= 100.0 else 2)
+    return f"{sign}{diff:.{dec}f} ({sign}{pct:.2f}%)"
 
 
 async def fetch_twse_mis(session: aiohttp.ClientSession, channels: list[str]) -> dict[str, tuple[float, float, str]]:

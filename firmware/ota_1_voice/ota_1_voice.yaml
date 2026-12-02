@@ -3,40 +3,49 @@ substitutions:
   friendly_name: "reTerminal Sticky"
   timezone: "Asia/Taipei"
   default_locale: "zh-TW"
-  weather_entity: weather.home
-  tts_pause_media_player: "media_player.smart_voice_speaker"
-  tts_mirror_text_entity: "text.smart_voice_speaker_play_text"
-  dev_0_entity: light.living_desk_lamp
+  weather_entity: !secret ha_weather_entity
+  tts_pause_media_player: !secret ha_tts_pause_media_player
+  tts_mirror_text_entity: !secret ha_tts_mirror_text_entity
+  dev_0_entity: !secret ha_dev_0_entity
   dev_0_label: "客廳檯燈"
   dev_0_label_en: "Living Light"
   dev_0_icon: "[燈]"
   dev_0_icon_en: "[LGT]"
   dev_0_action: light.toggle
-  dev_1_entity: light.dining_room_light
+  dev_1_entity: !secret ha_dev_1_entity
   dev_1_label: "餐廳燈"
   dev_1_label_en: "Dining Light"
   dev_1_icon: "[燈]"
   dev_1_icon_en: "[LGT]"
   dev_1_action: light.toggle
-  dev_2_entity: light.bedroom_desk_lamp
+  dev_2_entity: !secret ha_dev_2_entity
   dev_2_label: "臥室檯燈"
   dev_2_label_en: "Bedroom Lamp"
   dev_2_icon: "[燈]"
   dev_2_icon_en: "[LGT]"
   dev_2_action: light.toggle
-  dev_3_entity: light.room_ceiling_light
+  dev_3_entity: !secret ha_dev_3_entity
   dev_3_label: "房間燈"
   dev_3_label_en: "Study Desk"
   dev_3_icon: "[燈]"
   dev_3_icon_en: "[LGT]"
   dev_3_action: light.toggle
-  dev_4_entity: fan.smart_air_circulator
+  dev_4_entity: !secret ha_dev_4_entity
   dev_4_label: "循環扇"
   dev_4_label_en: "Circ. Fan"
   dev_4_icon: "[扇]"
   dev_4_icon_en: "[FAN]"
   dev_4_action: fan.toggle
-  dev_5_entity: media_player.smart_voice_speaker
+  dev_5_entity: !secret ha_dev_5_entity
+  fan_sleep_timer_entity: !secret ha_fan_sleep_timer_entity
+  fan_pm25_entity: !secret ha_fan_pm25_entity
+  fan_aqi_entity: !secret ha_fan_aqi_entity
+  fan_hepa_entity: !secret ha_fan_hepa_entity
+  fan_night_mode_entity: !secret ha_fan_night_mode_entity
+  spk_play_music_btn: !secret ha_spk_play_music_btn
+  spk_stop_alarm_btn: !secret ha_spk_stop_alarm_btn
+  spk_wake_up_btn: !secret ha_spk_wake_up_btn
+  spk_directive_text: !secret ha_spk_directive_text
   dev_5_label: "音響"
   dev_5_label_en: "Speaker"
   dev_5_icon: "[響]"
@@ -62,6 +71,7 @@ esphome:
     - ../common/sticky_time.h
     - ../common/sticky_utf8.h
     - ../common/sticky_multiboot.h
+    - ../common/sticky_battery_care.h
     - ../common/sticky_preferences.h
     - ../common/sticky_lunar.h
     - ../common/sticky_calendar_font.h
@@ -69,10 +79,6 @@ esphome:
     - ../common/sticky_sleep_image.h
     - ../common/sticky_ui_theme.h
     - sticky_ha_helpers.h
-  platformio_options:
-    board_build.arduino.memory_type: dio_opi
-    build_flags:
-      - "-O2"
   on_boot:
     - priority: 800
       then:
@@ -410,28 +416,28 @@ sensor:
       - script.execute: home_state_repaint
   - platform: homeassistant
     id: ha_fan_timer
-    entity_id: number.smart_air_circulator_sleep_timer
+    entity_id: ${fan_sleep_timer_entity}
     attribute: ""
     internal: true
     on_value:
       - script.execute: home_state_repaint
   - platform: homeassistant
     id: ha_fan_pm25
-    entity_id: sensor.smart_air_circulator_pm2_5
+    entity_id: ${fan_pm25_entity}
     attribute: ""
     internal: true
     on_value:
       - script.execute: home_state_repaint
   - platform: homeassistant
     id: ha_fan_aqi
-    entity_id: sensor.smart_air_circulator_air_quality_index
+    entity_id: ${fan_aqi_entity}
     attribute: ""
     internal: true
     on_value:
       - script.execute: home_state_repaint
   - platform: homeassistant
     id: ha_fan_hepa
-    entity_id: sensor.smart_air_circulator_hepa_filter_life
+    entity_id: ${fan_hepa_entity}
     attribute: ""
     internal: true
     on_value:
@@ -598,7 +604,7 @@ text_sensor:
       - script.execute: home_state_repaint
   - platform: homeassistant
     id: ha_fan_night
-    entity_id: switch.smart_air_circulator_night_mode
+    entity_id: ${fan_night_mode_entity}
     attribute: ""
     internal: true
     on_value:
@@ -654,6 +660,86 @@ api:
             id(last_activity_ms) = millis();
             id(reply_scroll) = 0;
         - script.execute: followup_repaint
+    - action: flash_ota_url
+      variables:
+        slot: int
+        url: string
+        reboot: bool
+      then:
+        - lambda: |-
+            if (slot != 0 && slot != 2) return;
+            const std::string urlStr = url.str();
+            if (urlStr.rfind("http://", 0) != 0 && urlStr.rfind("https://", 0) != 0) return;
+            const esp_partition_subtype_t sub =
+                (slot == 0) ? ESP_PARTITION_SUBTYPE_APP_OTA_0 : ESP_PARTITION_SUBTYPE_APP_OTA_2;
+            const esp_partition_t* part = esp_partition_find_first(ESP_PARTITION_TYPE_APP, sub, nullptr);
+            const esp_partition_t* running = esp_ota_get_running_partition();
+            if (!part || part == running) return;
+            esp_http_client_config_t cfg = {};
+            cfg.url = urlStr.c_str();
+            cfg.timeout_ms = 20000;
+            cfg.buffer_size = 2048;
+            #ifdef CONFIG_MBEDTLS_CERTIFICATE_BUNDLE
+            cfg.crt_bundle_attach = esp_crt_bundle_attach;
+            #endif
+            esp_http_client_handle_t client = esp_http_client_init(&cfg);
+            if (!client) return;
+            if (esp_http_client_open(client, 0) != ESP_OK) {
+              esp_http_client_cleanup(client);
+              return;
+            }
+            const int64_t total64 = esp_http_client_fetch_headers(client);
+            const int status = esp_http_client_get_status_code(client);
+            if (status != 200) {
+              esp_http_client_close(client);
+              esp_http_client_cleanup(client);
+              return;
+            }
+            const int total = (total64 > 0) ? static_cast<int>(total64) : 0;
+            esp_ota_handle_t handle = 0;
+            if (esp_ota_begin(part, total > 0 ? static_cast<size_t>(total) : OTA_SIZE_UNKNOWN, &handle) != ESP_OK) {
+              esp_http_client_close(client);
+              esp_http_client_cleanup(client);
+              return;
+            }
+            uint8_t buf[1024];
+            int doneBytes = 0;
+            int lastBucket = -1;
+            bool ok = true;
+            bool firstChunk = true;
+            id(va_status) = "OTA: 0%";
+            id(epaper_display).update();
+            while (true) {
+              const int rd = esp_http_client_read(client, reinterpret_cast<char*>(buf), sizeof(buf));
+              if (rd < 0) { ok = false; break; }
+              if (rd == 0) break;
+              if (firstChunk) { firstChunk = false; if (buf[0] != 0xE9) { ok = false; break; } }
+              if (esp_ota_write(handle, buf, static_cast<size_t>(rd)) != ESP_OK) { ok = false; break; }
+              doneBytes += rd;
+              if (total > 0) {
+                const int bucket = std::min(5, (doneBytes * 5) / total);
+                if (bucket > lastBucket && bucket < 5) {
+                  lastBucket = bucket;
+                  id(va_status) = "OTA: " + std::to_string(bucket * 20) + "%";
+                  id(epaper_display).update();
+                }
+              }
+            }
+            esp_http_client_close(client);
+            esp_http_client_cleanup(client);
+            if (ok && doneBytes > 0 && esp_ota_end(handle) == ESP_OK) {
+              id(va_status) = "OTA: 100%";
+              id(epaper_display).update();
+              if (reboot) {
+                esp_ota_set_boot_partition(part);
+                delay(200);
+                esp_restart();
+              }
+            } else {
+              esp_ota_abort(handle);
+              id(va_status) = "OTA Failed";
+              id(epaper_display).update();
+            }
   on_client_connected:
     - if:
         condition:
@@ -1136,9 +1222,16 @@ binary_sensor:
             else:
               - if:
                   condition:
-                    lambda: 'return id(ok_hold_stage) >= 3;'
+                    lambda: 'return id(ok_hold_stage) >= 1;'
                   then:
-                    - lambda: 'id(ok_hold_stage) = 0;'
+                    - if:
+                        condition:
+                          lambda: 'return id(ok_hold_stage) == 2;'
+                        then:
+                          - lambda: 'id(ok_hold_stage) = 0;'
+                          - component.update: epaper_display
+                        else:
+                          - lambda: 'id(ok_hold_stage) = 0;'
                   else:
                     - if:
                         condition:
@@ -1421,14 +1514,14 @@ touchscreen:
                       bool is_auto = (id(ha_fan_preset)->state == "auto");
                       sticky_ha::callService("fan.set_preset_mode", {{"entity_id", sticky_ha::devEntityBuf(4)}, {"preset_mode", is_auto ? "manual" : "auto"}});
                     } else if (m == 1) {
-                      sticky_ha::callService("switch.toggle", {{"entity_id", "switch.smart_air_circulator_night_mode"}});
+                      sticky_ha::callService("switch.toggle", {{"entity_id", "${fan_night_mode_entity}"}});
                     } else if (m == 2) {
                       bool is_osc = (id(ha_fan_osc)->state == "True" || id(ha_fan_osc)->state == "true");
                       sticky_ha::callService("fan.oscillate", {{"entity_id", sticky_ha::devEntityBuf(4)}, {"oscillating", is_osc ? "false" : "true"}});
                     } else {
                       int cur_t = isnan(id(ha_fan_timer)->state) ? 0 : static_cast<int>(roundf(id(ha_fan_timer)->state));
                       int nxt_t = (cur_t < 30) ? 60 : ((cur_t < 110) ? 120 : ((cur_t < 220) ? 240 : 0));
-                      sticky_ha::callService("number.set_value", {{"entity_id", "number.smart_air_circulator_sleep_timer"}, {"value", std::to_string(nxt_t)}});
+                      sticky_ha::callService("number.set_value", {{"entity_id", "${fan_sleep_timer_entity}"}, {"value", std::to_string(nxt_t)}});
                     }
                     id(home_state_repaint)->execute();
                     return;
@@ -1453,9 +1546,9 @@ touchscreen:
                   id(home_state_repaint)->execute();
                   return;
                 } else if (mi_hit) {
-                  if (x <= sp1) sticky_ha::callService("button.press", {{"entity_id", "button.smart_voice_speaker_play_music"}});
-                  else if (x <= sp2) sticky_ha::callService("button.press", {{"entity_id", "button.smart_voice_speaker_stop_alarm"}});
-                  else sticky_ha::callService("button.press", {{"entity_id", "button.smart_voice_speaker_wake_up"}});
+                  if (x <= sp1) sticky_ha::callService("button.press", {{"entity_id", "${spk_play_music_btn}"}});
+                  else if (x <= sp2) sticky_ha::callService("button.press", {{"entity_id", "${spk_stop_alarm_btn}"}});
+                  else sticky_ha::callService("button.press", {{"entity_id", "${spk_wake_up_btn}"}});
                   id(home_state_repaint)->execute();
                   return;
                 } else if (cmd_hit) {
@@ -1463,7 +1556,7 @@ touchscreen:
                   const int cstride = land ? 94 : 74;
                   const int drow = (y - cy0) / cstride;
                   if (drow >= 0 && drow < 3) {
-                    sticky_ha::callService("text.set_value", {{"entity_id", "text.smart_voice_speaker_execute_text_directive"}, {"value", sticky_ha::spkCmdBuf(drow)}});
+                    sticky_ha::callService("text.set_value", {{"entity_id", "${spk_directive_text}"}, {"value", sticky_ha::spkCmdBuf(drow)}});
                     id(play_beep)->execute(1900, 40, 0.35f);
                     return;
                   }
@@ -1561,8 +1654,28 @@ script:
       - lambda: |-
           id(last_activity_ms) = millis();
           if (id(menu_open)) {
-            id(menu_sel) = (id(menu_sel) + (dir < 0 ? 3 : 1)) % 4;
+            id(menu_sel) = (id(menu_sel) + (dir < 0 ? 4 : 1)) % 5;
             id(coalesced_repaint)->execute();
+          } else if (id(page_index) == 1 && id(subpage_dev) >= 0) {
+            const int dev = id(subpage_dev);
+            const int step_dir = (dir < 0) ? 1 : -1;  // UP (+), DOWN (-)
+            if (dev >= 0 && dev <= 3) {
+              sensor::Sensor* bri_s[4] = {id(ha_lgt0_bri), id(ha_lgt1_bri), id(ha_lgt2_bri), id(ha_lgt3_bri)};
+              int cur_b = isnan(bri_s[dev]->state) ? 60 : static_cast<int>(roundf(bri_s[dev]->state * 100.0f / 255.0f));
+              int nxt_b = std::max(5, std::min(100, cur_b + step_dir * 10));
+              sticky_ha::applyLightBri(sticky_ha::devEntityBuf(dev), nxt_b);
+              id(home_state_repaint)->execute();
+            } else if (dev == 4) {
+              int cur_lvl = isnan(id(ha_fan_pct)->state) ? 5 : std::max(1, std::min(10, static_cast<int>(roundf(id(ha_fan_pct)->state / 10.0f))));
+              int nxt_lvl = std::max(1, std::min(10, cur_lvl + step_dir));
+              sticky_ha::applyFanLevel(sticky_ha::devEntityBuf(4), nxt_lvl);
+              id(home_state_repaint)->execute();
+            } else if (dev == 5) {
+              int cur_v = isnan(id(ha_spk_vol)->state) ? 40 : static_cast<int>(roundf(id(ha_spk_vol)->state * 100.0f));
+              int nxt_v = std::max(0, std::min(100, cur_v + step_dir * 10));
+              sticky_ha::applySpeakerVol(sticky_ha::devEntityBuf(5), nxt_v);
+              id(home_state_repaint)->execute();
+            }
           } else if (dir < 0 && id(page_index) == 0 && id(va).is_running()) {
             id(cancel_voice_capture)->execute();
           } else if (id(page_index) == 0 && !id(va).is_running() && !id(va_reply).empty() &&
@@ -1654,18 +1767,22 @@ script:
   - id: home_state_repaint
     mode: restart
     then:
-      - delay: 15ms
+      - delay: 120ms
       - if:
           condition:
             lambda: |-
               if (!(id(page_index) == 1 && !id(menu_open) && id(switching_target) < 0)) return false;
-              char sig[128];
-              snprintf(sig, sizeof(sig), "%s|%s|%s|%s|%s|%s|%.0f|%.0f|%.0f|%.0f",
+              char sig[256];
+              snprintf(sig, sizeof(sig),
+                       "%s|%s|%s|%s|%s|%s|%.0f,%.0f,%.0f,%.0f|%.0f,%.0f,%.0f,%.0f|%.0f,%.0f,%.0f,%.0f|%s,%s,%s|%.0f|%d",
                        id(ha_dev_0)->state.c_str(), id(ha_dev_1)->state.c_str(),
                        id(ha_dev_2)->state.c_str(), id(ha_dev_3)->state.c_str(),
                        id(ha_dev_4)->state.c_str(), id(ha_dev_5)->state.c_str(),
-                       id(ha_lgt0_bri)->state, id(ha_fan_pct)->state,
-                       id(ha_spk_vol)->state * 100.0f, static_cast<double>(id(subpage_dev)));
+                       id(ha_lgt0_bri)->state, id(ha_lgt1_bri)->state, id(ha_lgt2_bri)->state, id(ha_lgt3_bri)->state,
+                       id(ha_lgt0_ct)->state, id(ha_lgt1_ct)->state, id(ha_lgt2_ct)->state, id(ha_lgt3_ct)->state,
+                       id(ha_fan_pct)->state, id(ha_fan_timer)->state, id(ha_fan_pm25)->state, id(ha_fan_aqi)->state,
+                       id(ha_fan_preset)->state.c_str(), id(ha_fan_osc)->state.c_str(), id(ha_fan_night)->state.c_str(),
+                       id(ha_spk_vol)->state * 100.0f, static_cast<int>(id(subpage_dev)));
               if (id(last_home_sig) == sig) return false;
               id(last_home_sig) = sig;
               return true;
@@ -1706,7 +1823,11 @@ script:
           condition:
             lambda: 'return id(button_ok).state;'
           then:
-            - lambda: 'id(ok_hold_stage) = 1;'
+            - lambda: |-
+                id(ok_hold_stage) = 1;
+                id(ap_confirm_open) = false;
+                id(menu_open) = !id(menu_open);
+                id(menu_sel) = 1;
             - component.update: epaper_display
             - script.execute:
                 id: play_beep
@@ -1998,7 +2119,7 @@ display:
     data_rate: 20MHz
     monochrome_partial_updates: true
     rotation: 90
-    full_update_every: 60
+    full_update_every: 24
     update_interval: never
     lambda: |-
       id(epd_refresh_cnt) += 1;
@@ -2732,7 +2853,7 @@ display:
         float hum_v = id(hum_sensor).state;
         char tbuf[16];
         fmt_t10(temp_v, tbuf, sizeof(tbuf));
-        char inT[24], inH[24];
+        char inT[32], inH[32];
         snprintf(inT, sizeof(inT), "%s %s°C", is_en ? "In" : "室內", tbuf);
         snprintf(inH, sizeof(inH), "%s %s%%", is_en ? "Hum" : "濕度",
                  isnan(hum_v) ? "--" : std::to_string((int) roundf(hum_v)).c_str());
@@ -2881,8 +3002,15 @@ display:
         }
         const int lineY = my + mh - (land ? 48 : 54);
         it.line(mx + 14, lineY, mx + mw - 14, lineY, cG3);
-        const std::string foot_c = sticky_ha::clipLabel(it, tr.btn_close_menu_ok, id(font_small), mw - 24);
-        it.printf(cw / 2, lineY + 12, id(font_small), cG3, TextAlign::TOP_CENTER, "%s", foot_c.c_str());
+        if (id(menu_sel) >= 4) {
+          const int pillW = std::min(mw - 64, 240), pillX = mx + (mw - pillW) / 2, pillY = lineY + 6;
+          sticky_ha::fillRRect(it, pillX, pillY, pillW, 38, 12, cG3);
+          it.printf(cw / 2, pillY + 9, id(font_small), cG0, TextAlign::TOP_CENTER, "%s",
+                    is_en ? "[ X  Close Menu ]" : "[ ✕  關閉選單 ]");
+        } else {
+          const std::string foot_c = sticky_ha::clipLabel(it, tr.btn_close_menu_ok, id(font_small), mw - 24);
+          it.printf(cw / 2, lineY + 12, id(font_small), cG3, TextAlign::TOP_CENTER, "%s", foot_c.c_str());
+        }
       }
 
       // 2-Step Confirmation Modal for High-Risk AP Hotspot Button (Mode A 1-bit, no scrim)
@@ -2905,14 +3033,12 @@ display:
                   is_en ? "Confirm" : "確認開啟");
       }
 
-      // Silent / Night-mode visual feedback pill for OK long-press (800ms / 3000ms)
-      if (id(ok_hold_stage) == 1 || id(ok_hold_stage) == 2) {
+      // Silent / Night-mode visual feedback pill for OK 3000ms sleep warning (800ms opens menu directly)
+      if (id(ok_hold_stage) == 2) {
         const int pillW = 240, pillH = 36;
         const int px = (cw - pillW) / 2, py = 8;
         sticky_ha::fillRRect(it, px - 4, py - 4, pillW + 8, pillH + 8, 14, cG0);
         sticky_ha::fillRRect(it, px, py, pillW, pillH, 12, cG3);
-        const char* hint_txt = (id(ok_hold_stage) == 1)
-            ? (is_en ? "[ ... Release for Menu ]" : "[ ••• 放開開選單 ]")
-            : (is_en ? "[ Hold to Sleep ]" : "[ ☾ 繼續按住休眠 ]");
+        const char* hint_txt = is_en ? "[ Hold to Sleep ]" : "[ ☾ 繼續按住休眠 ]";
         it.printf(cw / 2, py + 8, id(font_small), cG0, TextAlign::TOP_CENTER, "%s", hint_txt);
       }

@@ -324,6 +324,8 @@ async def daemon_loop(
                 last_pushed_digest = state["payload_digest"]
             except Exception as exc:
                 print(f"BLE push error: {exc}", flush=True)
+                if any(k in str(exc) for k in ("UNLIKELY_ERROR", "Insufficient", "Authentication", "Encryption", "14")):
+                    print("[BLE-HINT] v2.8.2 requires one-time 6-digit Passkey pairing. Run: bash pi_services/pair_sticky_ble.sh", flush=True)
             finally:
                 found_evt.clear()
                 if not scanner_running:

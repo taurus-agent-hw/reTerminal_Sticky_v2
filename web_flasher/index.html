@@ -28,8 +28,14 @@
       <span class="badge">ESP32-S3R8 · 32MB DIO/80MHz · WebSerial</span>
       <h1>reTerminal Sticky v2 — 瀏覽器 USB 直接刷機</h1>
       <p>透過 Chrome / Edge 瀏覽器的 <strong>WebSerial API (ESP Web Tools)</strong>，插上 USB-C 傳輸線即可免安裝工具鏈直接將 Tri-Boot 通用韌體刷入 Seeed Studio reTerminal Sticky。</p>
+            <div id="fileWarn" style="display:none;background:#fff4d6;border:1px solid #e0b44c;padding:10px 12px;border-radius:8px;margin:10px 0;font-size:13px;color:#5c3d00">
+        ⚠️ 偵測到您以本機檔案 (<code>file://</code>) 開啟，瀏覽器會封鎖讀取 <code>manifest.json</code> 導致 <strong>Failed to download manifest</strong>。<br>
+        請改用 <strong>HTTPS 線上網址</strong> 開啟，或直接雙擊根目錄的 <strong>Sticky_Toolbox.bat</strong> 進行本機 USB 刷機。
+      </div>
+      <script>if(location.protocol==='file:')document.getElementById('fileWarn').style.display='block';</script>
       <div class="cta">
         <esp-web-install-button manifest="./manifest.json"></esp-web-install-button>
+        <a class="btn" href="./sync.html">📱 手機藍芽 / USB 隨身同步工具</a>
         <a class="btn" href="../">← 返回 StickyUI Studio 線上模擬器</a>
         <a class="btn" href="https://buymeacoffee.com/taurus.lhw" target="_blank" rel="noopener noreferrer" style="background:#FFDD00;border-color:#e5c700;color:#111">☕ 請作者喝杯咖啡 (Buy Me a Coffee)</a>
       </div>

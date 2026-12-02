@@ -256,4 +256,4 @@ npm run build
 
 [![Buy Me A Coffee](https://img.shields.io/badge/Buy%20Me%20A%20Coffee-taurus.lhw-FFDD00?style=for-the-badge&logo=buy-me-a-coffee&logoColor=black)](https://buymeacoffee.com/taurus.lhw)
 
-Copyright © 2026 **Taurus x LHW** (Liang). Licensed under [GNU AGPL-3.0](../LICENSE).
+Copyright © 2026 **Taurus x LHW** (Liang.HW). All Rights Reserved.

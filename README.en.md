@@ -10,7 +10,7 @@
 [![Flash Layout](https://img.shields.io/badge/Flash-32MB%20DIO%20%40%2080MHz%20(Tri--Boot)-blue)](./config/partitions.csv)
 [![PSRAM](https://img.shields.io/badge/PSRAM-8MB%20Octal%20PSRAM-orange)](./docs/03_%E7%B3%BB%E7%B5%B1%E6%9E%B6%E6%A7%8B%E8%88%87%E8%85%B3%E6%9C%AC%E7%B8%BD%E8%A1%A8.md)
 
-A custom **Tri-Boot (`v2.7`)** firmware suite and **Raspberry Pi (Home Assistant / Gemini / OpenClaw AI / Caddy HTTPS / BLE)** full-stack integration for the **Seeed Studio reTerminal Sticky** (`ESP32-S3R8`, 512KB SRAM / 8MB Octal PSRAM, 32MB QSPI Flash, 3.97" 800×480 4-grayscale e-paper display, GT911 capacitive touch, LSM6DS3TR-C IMU, CH343P USB-UART0, 750mAh battery).
+A custom **Tri-Boot (`v2.6`)** firmware suite and **Raspberry Pi (Home Assistant / Gemini / OpenClaw AI / Caddy HTTPS / BLE)** full-stack integration for the **Seeed Studio reTerminal Sticky** (`ESP32-S3R8`, 512KB SRAM / 8MB Octal PSRAM, 32MB QSPI Flash, 3.97" 800×480 4-grayscale e-paper display, GT911 capacitive touch, LSM6DS3TR-C IMU, CH343P USB-UART0, 750mAh battery).
 
 ---
 
@@ -23,11 +23,6 @@ All application partitions and `coredump` are 64KB-aligned and **strictly constr
 | **`ota_0`** *(Default)*<br>`0x020000` · `4.00 MB` | **BLE Dashboard + CH343P USB Secondary Display (Dual-Mode)** | BLE Peripheral (`WRITE_NR` + `TX_CHAR` BQ27220/EPD/wakeup telemetry) + market-hours Burst Wi-Fi; auto-switches to USB display on `UART0 @ 921600` `"STKY"` header | 8px-aligned `displayWindow` partial updates (scrim removed + deferred Flash cache save); Mode B 4-grayscale for stocks | **Time-First Minimalist Dashboard**: no-`%` top-left battery (`!` alert `<=20%`, bolt overlay on USB/charging) + single top-right `≡` menu + bottom-centered `▬ • • •` capsule; **layered Celestial + Weather Arch** (non-overlapping upper sun/moon & horizon clouds, `↑`/`↓` horizon times, zero captions); **`156px` (Portrait) / `168px` (Landscape 55%/45%)** clock + `MM/DD [W] 農 M/D` weekday pill; **Nordic house** indoor/outdoor temp & conditional rain; unboxed 3-slot **`44px` hourly forecast** (night-aware crescent moon) |
 | **`ota_1`**<br>`0x420000` · `4.81 MB` | **Wi-Fi Real-Time AI Voice & Smart Home Terminal** (ESPHome) | 2.4GHz Wi-Fi (`fast_connect`) + Noise-encrypted API + reversible Captive Portal; direct Pi `gemini-2.5-flash-lite` (zero-thinking, compact code schema) voice router + **Home Lock** dedicated panel sleep | `seeed-reterminal-sticky-gray4` **`20MHz` SPI** + no-scrim `monochrome_partial_updates` + `15ms` deduplication | Page 0: live recording timer + "Text-only reply" toggle; Page 1: **4 large tiles per page** (`1/2 ▶`), dynamic NVS HA entities, optimistic instant inversion & Layer 2 sliders; unified `≡` + `▬ • •` shell; HA `Awake Seconds` / `EPD Refresh` / `Home Lock` diagnostic sensors |
 | **`ota_2`**<br>`0x8F0000` · `7.00 MB` | **CrossMux E-Reader + 60s Voice Reading Notes** | Radios off by default; temporary Wi-Fi burst via private Root CA HTTPS to upload notes; queues to `/notes/queue/`, moves to `/notes/archive/` (retains 50), and syncs summaries to `ota_0` / `sticky_memos.json` | 4-grayscale anti-aliased text (CFF `.otf`) + 4-grayscale `.xtch` | Built-in **`en,ZH_TW` bilingual UI** (`674` Traditional Chinese strings); reads `.epub` / `.txt` / `.xtch`; **short-press `OK` or double-tap top-right** for **60s PSRAM chunked (`30 × 64 KB`) zero-SPI2 recording**; `≡` menu supports queue flush & `fast_switch` |
-
-> **v2.7 StickyUI Studio, Web USB Flasher & Multilingual Docs Upgrade**:
-> - **StickyUI Studio & GitHub Pages Simulator**: Added [`stickyui_studio/`](./stickyui_studio/README.md) — WYSIWYG atomic UI editor, 1:1 `ota_0..2` firmware simulator, 235 PPI UX linter, 6-framework code generator, and Pi `/ui-studio/` hosting & cloud project sync.
-> - **Web USB One-Click Flasher & Zero-Secret CI**: Added [`web_flasher/`](./web_flasher/index.html) (ESP Web Tools) and GitHub Actions workflows for automated generic Tri-Boot firmware builds & GitHub Pages deployment.
-> - **Firmware Polish & Flash Longevity**: Updated `OK` long-press thresholds to `800ms / 3000ms / 4200ms` (with `ota_1` on-screen feedback pill), converted `sticky_frame_cache.h` invalidation to O(1) single-tombstone writes, added `ota_0` RTC BSSID/channel fast Wi-Fi reconnect & `15dBm` TxPower surge cap, consolidated USB sub-display into `ota_0` (removing standalone `ota_3_usb_display`), and added 8-language README navigation.
 
 > **v2.6 Responsiveness & Power Telemetry Overhaul**:
 > - **Zero-Stall E-Ink UX**: Eliminated full-screen dot scrims across modals, deferred 48KB Flash frame cache writes until deep sleep, maintained `160–240 MHz` interactive CPU windows on `ota_0`, raised `ota_1` `epaper_spi` clock to `20MHz`, and deduplicated HA state repaints.
@@ -47,13 +42,9 @@ All application partitions and `coredump` are 64KB-aligned and **strictly constr
 
 ```text
 reTerminal_Sticky/
-├── README.md                          # Traditional Chinese overview & quickstart (plus README.*.md translations)
+├── README.md                          # Traditional Chinese overview & quickstart
 ├── README.en.md                       # English overview & quickstart
-├── LICENSE                            # GNU AGPL-3.0 License
 ├── .gitignore                         # Excludes real credentials, personal stocks, runtime caches, build artifacts
-├── .github/
-│   ├── FUNDING.yml                    # GitHub Sponsor metadata
-│   └── workflows/                     # CI generic firmware builds & GitHub Pages deployment
 ├── config/
 │   ├── partitions.csv                 # 32MB Tri-Boot asymmetric partition table (App + Coredump <= 16MB)
 │   ├── stocks.example.json            # Watchlist template (copy to config/stocks.json, gitignored)
@@ -86,13 +77,23 @@ reTerminal_Sticky/
 │   ├── gen_sticky_calendar_font.py    # Generate Style-2 perpetual calendar bitmap font header
 │   ├── gen_sticky_fonts.py            # Generate ota_0 20/26/28/30/36/42/88/120/142/156/168px bitmap font headers
 │   └── gen_sticky_note_font.py        # Generate ota_2 20px voice-banner font subset
-├── stickyui_studio/                   # StickyUI Studio visual UI editor & Tri-Boot simulator (React + Vite)
-├── web_flasher/                       # Browser Web USB flasher page & manifest.json (ESP Web Tools)
 └── systemd/
     ├── caddy_sticky.snippet           # Caddy HTTPS/WSS reverse proxy snippet
     ├── sticky-ble-publisher.service
     └── sticky-notes-webhook.service
 ```
+
+---
+
+
+## Standalone Mode (No Raspberry Pi) vs. Full Pi Backend
+
+| Module | Standalone Mode (Sticky + Local AP Only) | With Raspberry Pi / Home Assistant Backend |
+| :--- | :--- | :--- |
+| **`ota_0` Clock, Astro & USB Sub-Display** | ✅ Offline Lunar Calendar, NOAA sunrise/sunset, moon phase, SHT40 indoor temp/humidity, local settings & `STKY/EVNT` bidirectional USB sub-display (touch/key feedback) | ✅ Syncs live weather forecasts, holiday masks & agenda |
+| **`ota_0` Stock Dashboard** | — (shows cached/placeholder data) | ✅ Live TW/US 3-page stocks via BLE / Burst Wi-Fi |
+| **`ota_1` AI Voice & Smart Home** | ⚠️ Device status & Improv/AP setup only | ✅ Full Fast-PTT Gemini AI voice & 2-layer HA device control |
+| **`ota_2` CrossMux Reader & Voice Notes** | ✅ Full offline `.epub`/`.txt`/`.xtch` reading & 60s SD voice-note queue | ✅ Auto-uploads audio for Gemini transcription back to `ota_0` |
 
 ---
 

@@ -149,7 +149,27 @@ setup_ota0_pio_dir() {
   export STICKY_OTA0_PIO_DIR="$pio_ota0"
 }
 
+ensure_freeink_sdk_patched() {
+  local sdk_dir="$CROSSPOINT_DIR/freeink-sdk"
+  local patch_file="$ROOT/firmware/ota_2_crosspoint_custom/freeink-sdk.patch"
+  local hdr="$sdk_dir/libs/display/FreeInkDisplay/include/FreeInkDisplay.h"
+  local stamp="$sdk_dir/.sticky_sdk_patch_sha256"
+  [[ -d "$sdk_dir" && -f "$patch_file" ]] || return 0
+  local cur_sha=""
+  cur_sha="$(sha256sum "$patch_file" 2>/dev/null | awk '{print $1}' || shasum -a 256 "$patch_file" 2>/dev/null | awk '{print $1}' || true)"
+  local old_sha=""
+  [[ -f "$stamp" ]] && old_sha="$(cat "$stamp" 2>/dev/null || true)"
+  if [[ -f "$hdr" ]] && { ! grep -q "clearGrayscaleStateForWindow" "$hdr" || [[ -n "$cur_sha" && "$cur_sha" != "$old_sha" ]]; }; then
+    echo "[SDK-PATCH] Applying freeink-sdk.patch (hash sync)..."
+    git -C "$sdk_dir" checkout -- . >/dev/null 2>&1 || true
+    if git -C "$sdk_dir" apply --recount "$patch_file" || git -C "$sdk_dir" apply --recount --3way "$patch_file"; then
+      [[ -n "$cur_sha" ]] && echo "$cur_sha" > "$stamp"
+    fi
+  fi
+}
+
 if wants_slot 0; then
+  ensure_freeink_sdk_patched
   setup_ota0_pio_dir
   echo "=== Building ota_0 (isolated CORE_DIR=$STICKY_OTA0_PIO_DIR) ==="
   PLATFORMIO_CORE_DIR="$STICKY_OTA0_PIO_DIR" "$PIO" run -d "$ROOT/firmware/ota_0_ble_board" -e sticky
@@ -172,6 +192,7 @@ sync_ota2_overlay() {
 }
 
 if wants_slot 2; then
+  ensure_freeink_sdk_patched
   sync_ota2_overlay
   echo "=== Building ota_2 (CrossPoint @ $CROSSPOINT_DIR) ==="
   "$PIO" run -d "$CROSSPOINT_DIR" -e sticky

@@ -15,6 +15,13 @@
 #include <utility>
 #include <vector>
 
+#include <esp_http_client.h>
+#if __has_include(<esp_crt_bundle.h>)
+#include <esp_crt_bundle.h>
+#endif
+#include <esp_ota_ops.h>
+
+#include "sticky_battery_care.h"
 #include "sticky_preferences.h"
 #include "sticky_ui_theme.h"
 
@@ -46,28 +53,42 @@ inline void initRuntimeConfig(const char* const defEnts[6], const char* const de
     if (sticky_prefs::getHaDevEntity(i, tmp, sizeof(tmp)) && tmp[0] != '\0') {
       snprintf(devEntityBuf(i), 64, "%s", tmp);
     } else {
-      snprintf(devEntityBuf(i), 64, "%s", defEnts[i] ? defEnts[i] : "");
+      const char* defE = defEnts[i] ? defEnts[i] : "";
+      snprintf(devEntityBuf(i), 64, "%s", defE);
+      if (defE[0] != '\0') {
+        sticky_prefs::setHaDevEntity(i, defE);
+      }
     }
     tmp[0] = '\0';
     if (sticky_prefs::getHaDevLabel(i, tmp, sizeof(tmp)) && tmp[0] != '\0') {
-      snprintf(devLabelBuf(i), 48, "%s", tmp);
+      snprintf(devLabelBuf(i), 48, "%.47s", tmp);
     } else {
-      snprintf(devLabelBuf(i), 48, "%s", defLbls[i] ? defLbls[i] : "");
+      const char* defL = defLbls[i] ? defLbls[i] : "";
+      snprintf(devLabelBuf(i), 48, "%s", defL);
+      if (defL[0] != '\0') {
+        sticky_prefs::setHaDevLabel(i, defL);
+      }
     }
   }
   for (int i = 0; i < 3; ++i) {
     tmp[0] = '\0';
     if (sticky_prefs::getHaSpkCmd(i, tmp, sizeof(tmp)) && tmp[0] != '\0') {
-      snprintf(spkCmdBuf(i), 48, "%s", tmp);
+      snprintf(spkCmdBuf(i), 48, "%.47s", tmp);
     } else {
-      snprintf(spkCmdBuf(i), 48, "%s", defCmds[i] ? defCmds[i] : "");
+      const char* defC = defCmds[i] ? defCmds[i] : "";
+      snprintf(spkCmdBuf(i), 48, "%s", defC);
+      if (defC[0] != '\0') {
+        sticky_prefs::setHaSpkCmd(i, defC);
+      }
     }
   }
   tmp[0] = '\0';
   if (sticky_prefs::getHaWeatherEntity(tmp, sizeof(tmp)) && tmp[0] != '\0') {
     snprintf(weatherEntityBuf(), 64, "%s", tmp);
   } else {
-    snprintf(weatherEntityBuf(), 64, "%s", defWeather ? defWeather : "weather.home");
+    const char* defW = (defWeather && defWeather[0] != '\0') ? defWeather : "weather.home";
+    snprintf(weatherEntityBuf(), 64, "%s", defW);
+    sticky_prefs::setHaWeatherEntity(defW);
   }
 }
 

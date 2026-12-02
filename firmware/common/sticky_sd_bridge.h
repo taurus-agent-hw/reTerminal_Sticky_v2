@@ -51,6 +51,14 @@ struct Ota0Preferences {
   uint32_t prefsRev = 0;         // Monotonic NVS revision to prevent stale SD overwrite on slot switch
   uint8_t sleepMode = 0;         // 0=Calendar (Style 2), 1=Custom Image
   uint8_t clockView = 0;         // 0=Pure Clock, 1=Memo View
+  uint8_t clockSceneMode = 0;    // 0=Nordic Cabin, 1=SD Scene, 2=Photo Watch
+  uint8_t carouselMode = 0;      // 0=Market hours only (skip weekends/holidays), 1=24h when plugged, 2=OFF (stay on page)
+  bool use12h = false;           // false=24H, true=12H
+  bool tempUnitF = false;        // false=Celsius, true=Fahrenheit
+  float thermalCompC = -1.8f;    // USB charging thermal offset (-5.0..+2.0 C)
+  bool faceDownSleep = true;     // IMU face-down quick sleep
+  uint8_t clockScrubMin = 10;    // 10, 30, or 60 min 4G full clean cadence
+  uint8_t lowBatCutoffPct = 5;   // 5, 10, or 15% critical low-battery deep sleep cutoff
   bool dayIncludeClock = false;  // Include Page 0 in daytime stock rotation
   uint8_t powerProfile = 1;      // 0=Eco, 1=Balanced, 2=Active
   bool flip180 = false;          // Active 180-degree display/touch flip state
@@ -90,7 +98,15 @@ inline bool& sdMountOk() {
   static bool sOk = false;
   return sOk;
 }
+inline uint32_t& sdErrorCount() {
+  static uint32_t sErr = 0;
+  return sErr;
+}
 }  // namespace detail
+
+inline uint32_t getSdErrorCount() {
+  return detail::sdErrorCount();
+}
 
 class ScopedSdMount {
  public:
@@ -134,12 +150,13 @@ class ScopedSdMount {
       sticky_board::deselectSpiSlaves();
       if (attempt + 1 < maxAttempts) {
         digitalWrite(sticky_board::kPinSdPwrEn, LOW);
-        delay(45);
+        delay(150);  // Full RC discharge to release latched SD controller
         digitalWrite(sticky_board::kPinSdPwrEn, HIGH);
-        delay(45);
+        delay(60);
       }
     }
     if (!ok) {
+      ++detail::sdErrorCount();
       digitalWrite(sticky_board::kPinSdPwrEn, LOW);
     }
     okFlag = ok;
@@ -314,19 +331,34 @@ inline bool writeBinaryExact(const char* path, const uint8_t* data, const size_t
   if (!path || !data || len == 0) return false;
   ScopedSdMount sd;
   if (!sd.ok()) return false;
-  if (!SD.exists(kSharedDir)) SD.mkdir(kSharedDir);
-  const std::string tmpPath = std::string(path) + ".tmp";
-  File f = SD.open(tmpPath.c_str(), FILE_WRITE);
-  if (!f) return false;
-  const size_t written = f.write(data, len);
-  f.flush();
-  f.close();
-  if (written != len) {
-    SD.remove(tmpPath.c_str());
-    return false;
+  const std::string pStr(path);
+  for (size_t i = 1; i < pStr.size(); ++i) {
+    if (pStr[i] == '/') {
+      const std::string sub = pStr.substr(0, i);
+      if (!sub.empty() && !SD.exists(sub.c_str())) SD.mkdir(sub.c_str());
+    }
   }
+  const std::string tmpPath = pStr + ".tmp";
+  if (SD.exists(tmpPath.c_str())) SD.remove(tmpPath.c_str());
+  File f = SD.open(tmpPath.c_str(), FILE_WRITE);
+  if (f) {
+    const size_t written = f.write(data, len);
+    f.flush();
+    f.close();
+    if (written == len) {
+      if (SD.exists(path)) SD.remove(path);
+      if (SD.rename(tmpPath.c_str(), path)) return true;
+    }
+    SD.remove(tmpPath.c_str());
+  }
+  // Fallback direct write if FAT32 rename failed
   if (SD.exists(path)) SD.remove(path);
-  return SD.rename(tmpPath.c_str(), path);
+  File fd = SD.open(path, FILE_WRITE);
+  if (!fd) return false;
+  const size_t w2 = fd.write(data, len);
+  fd.flush();
+  fd.close();
+  return w2 == len;
 }
 
 inline bool removeFileIfExists(const char* path) {
@@ -359,6 +391,20 @@ inline bool loadOta0Preferences(Ota0Preferences& out) {
     out.sleepMode = 0;
   }
   out.clockView = static_cast<uint8_t>(((doc["clock_view"] | 0) == 1) ? 1 : 0);
+  out.clockSceneMode = static_cast<uint8_t>(std::max<int>(0, std::min<int>(2, doc["clock_scene"] | 0)));
+  out.carouselMode = static_cast<uint8_t>(std::max<int>(0, std::min<int>(2, doc["carousel_mode"] | 0)));
+  out.use12h = doc["use_12h"] | false;
+  out.tempUnitF = doc["temp_unit_f"] | false;
+  out.thermalCompC = std::max(-5.0f, std::min(2.0f, static_cast<float>(doc["thermal_comp_c"] | -1.8f)));
+  out.faceDownSleep = doc["face_down_sleep"] | true;
+  {
+    const int sm = doc["clock_scrub_min"] | 10;
+    out.clockScrubMin = (sm == 30 || sm == 60) ? static_cast<uint8_t>(sm) : 10u;
+  }
+  {
+    const int lb = doc["low_bat_pct"] | 5;
+    out.lowBatCutoffPct = (lb == 10 || lb == 15) ? static_cast<uint8_t>(lb) : 5u;
+  }
   out.dayIncludeClock = doc["day_include_clock"] | false;
   const char* pp = doc["power_profile"] | "";
   if (doc["power_profile"].is<int>()) {
@@ -410,6 +456,14 @@ inline bool saveOta0Preferences(const Ota0Preferences& cfg) {
   doc["prefs_rev"] = cfg.prefsRev;
   doc["sleep_mode"] = (cfg.sleepMode == 1) ? "image" : "calendar";
   doc["clock_view"] = cfg.clockView;
+  doc["clock_scene"] = cfg.clockSceneMode;
+  doc["carousel_mode"] = cfg.carouselMode;
+  doc["use_12h"] = cfg.use12h;
+  doc["temp_unit_f"] = cfg.tempUnitF;
+  doc["thermal_comp_c"] = cfg.thermalCompC;
+  doc["face_down_sleep"] = cfg.faceDownSleep;
+  doc["clock_scrub_min"] = cfg.clockScrubMin;
+  doc["low_bat_pct"] = cfg.lowBatCutoffPct;
   doc["day_include_clock"] = cfg.dayIncludeClock;
   doc["power_profile"] = (cfg.powerProfile == 0) ? "eco" : ((cfg.powerProfile == 2) ? "active" : "balanced");
   doc["flip_180"] = (cfg.activeRot == 2u) || cfg.flip180;

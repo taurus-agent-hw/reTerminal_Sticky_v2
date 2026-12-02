@@ -7,6 +7,8 @@
 #include <WebServer.h>
 #include <WiFi.h>
 #include <esp_heap_caps.h>
+#include <NimBLEDevice.h>
+#include <esp_ota_ops.h>
 #include <esp_random.h>
 
 #include <algorithm>
@@ -18,10 +20,13 @@
 #include "sticky_board.h"
 #include "sticky_gfx.h"
 #include "sticky_i18n.h"
+#include "sticky_photo_clock.h"
 #include "sticky_preferences.h"
 #include "sticky_qr.h"
 #include "sticky_sd_bridge.h"
 #include "sticky_sleep_image.h"
+#include <Wire.h>
+#include <sys/time.h>
 #include "sticky_time.h"
 
 #if __has_include("sticky_wifi_secrets.h")
@@ -43,6 +48,7 @@
 namespace sticky_web_studio {
 
 static constexpr size_t kSleepBinBytes = 48000u;
+static constexpr size_t kSleepGray4Bytes = 96000u;
 static constexpr unsigned long kStudioIdleTimeoutMs = 600000UL;  // 10 min
 
 // Minimal embedded HTML5 Web Studio (works standalone without Raspberry Pi).
@@ -93,7 +99,7 @@ button.sec{background:#fff;color:#111;border:2px solid #111}
   <div><label id="t_qhr">夜間休眠時段 (起 ~ 迄 小時)</label><div style="display:flex;gap:6px"><input id="q_sh" type="number" min="0" max="23" value="22"><input id="q_eh" type="number" min="0" max="23" value="7"></div></div>
 </div>
 <div class="row">
-  <div><label id="t_fs">極速切槽 (跳過轉場圖)</label><select id="fast_sw"><option value="0">關閉 (顯示轉場)</option><option value="1">開啟 (立即重啟)</option></select></div>
+  <div><label id="t_fs">系統轉場</label><select id="fast_sw"><option value="0">開</option><option value="1">關</option></select></div>
   <div><label id="t_hlock">純家電面板鎖定 (ota_1 待機不回時鐘)</label><select id="home_lock"><option value="0">關閉 (閒置回時鐘)</option><option value="1">開啟 (鎖定家電面板)</option></select></div>
 </div>
 <div class="row">
@@ -109,7 +115,11 @@ button.sec{background:#fff;color:#111;border:2px solid #111}
   <div><label id="t_app">熱點密碼 (>=8碼，留空不變)</label><input id="ap_pass" type="password" placeholder="********"></div>
 </div>
 <button id="b_save" onclick="saveCfg()">儲存系統設定</button>
-<button id="b_rpin" class="sec" onclick="resetApPin()">重設回隨機 PIN</button></div>
+<button id="b_rpin" class="sec" onclick="resetApPin()">重設回隨機 PIN</button>
+<button class="sec" onclick="syncPhoneTime()">🕒 同步手機時間至裝置</button>
+<button class="sec" onclick="clearBleBonds()">🔐 清除已綁定藍芽裝置</button>
+<button class="sec" onclick="factoryReset()">♻️ 恢復出廠預設設定</button>
+<div id="about_bar" class="small" style="margin-top:8px">韌體版本：v2.8.2 ｜ 90% 智慧護電池：啟用中</div></div>
 </div>
 
 <div class="pane" id="p_board">
@@ -117,11 +127,31 @@ button.sec{background:#fff;color:#111;border:2px solid #111}
 <div class="row">
   <div><label id="t_sm">休眠關機畫面</label><select id="sleep_mode"><option value="calendar">萬年日曆</option><option value="image">自訂圖片</option></select></div>
   <div><label id="t_cv">時鐘頁預設</label><select id="clock_view"><option value="0">純設計時鐘</option><option value="1">語音備忘錄</option></select></div>
+  <div><label id="t_cs">時鐘中景插畫</label><select id="clk_scene"><option value="0">內建北歐木屋 (極速省電)</option><option value="1">SD 自訂插畫 (/sticky/clock_scene.bin)</option><option value="2">4 灰階相框腕錶輪播 (SD 相簿)</option></select></div>
 </div>
 <div class="row">
-  <div><label id="t_dc">白天輪播含時鐘</label><select id="day_clk"><option value="0">否</option><option value="1">是</option></select></div>
+  <div><label>輪播規則 (假日與開盤)</label><select id="car_mode"><option value="0">僅開盤日盤中輪播 (週六日/假日固定)</option><option value="1">插電全天候自動輪播</option><option value="2">關閉輪播 (固定停留於目前頁)</option></select></div>
+  <div><label>開機預設首頁</label><select id="def_pg"><option value="0">頁 0：時鐘 / 相框</option><option value="1">頁 1：股市看板 1</option><option value="2">頁 2：股市看板 2</option><option value="3">頁 3：股市看板 3</option></select></div>
+  <div><label id="t_dc">輪播包含時鐘頁</label><select id="day_clk"><option value="0">否</option><option value="1">是</option></select></div>
+</div>
+<div class="row">
   <div><label id="t_rot">輪播秒數</label><input id="rot" type="number" min="10" max="600" value="20"></div>
+  <div><label>時制 (12H/24H)</label><select id="use_12h"><option value="0">24 小時制</option><option value="1">12 小時制</option></select></div>
+  <div><label>時鐘 4G 全清頻率</label><select id="clk_scrub"><option value="10">每 10 分鐘 (高對比)</option><option value="30">每 30 分鐘</option><option value="60">每整點 (極致無閃)</option></select></div>
+</div>
+<div class="row">
+  <div><label>溫度單位</label><select id="tmp_f"><option value="0">攝氏 (°C)</option><option value="1">華氏 (°F)</option></select></div>
+  <div><label>插電溫度補償 (°C)</label><input id="th_comp" type="number" step="0.1" min="-5.0" max="2.0" value="-1.8"></div>
+  <div><label>翻面朝下快速休眠</label><select id="fd_slp"><option value="1">開啟</option><option value="0">關閉</option></select></div>
+</div>
+<div class="row">
+  <div><label>緯度 (日出日落)</label><input id="lat_deg" type="number" step="0.0001" value="25.0330"></div>
+  <div><label>經度 (日出日落)</label><input id="lon_deg" type="number" step="0.0001" value="121.5654"></div>
+  <div><label>低電量保護門檻</label><select id="lb_pct"><option value="5">5% (預設)</option><option value="10">10%</option><option value="15">15%</option></select></div>
+</div>
+<div class="row">
   <div><label id="t_imu">雙擊翻頁</label><select id="imu"><option value="0">關閉</option><option value="1">開啟</option></select></div>
+  <div style="display:flex;align-items:flex-end"><button class="sec" onclick="fillBrowserGeo()">📍 取得目前定位</button></div>
 </div>
 <button onclick="saveCfg()">儲存看板設定</button></div>
 
@@ -129,7 +159,7 @@ button.sec{background:#fff;color:#111;border:2px solid #111}
 <div id="stk_slots"></div>
 <button onclick="saveStocks()">儲存股票清單</button></div>
 
-<div class="card"><h2 id="t_img">自訂休眠圖片上傳 (抖動點陣)</h2>
+<div class="card"><h2 id="t_img">自訂休眠圖片上傳 (真 4 灰階)</h2>
 <input id="f" type="file" accept="image/*">
 <div class="row">
   <div><label id="t_ori">圖片方向</label><select id="art_ori" onchange="renderPreview()"><option value="port">直式 (480×800)</option><option value="land">橫式 (800×480)</option></select></div>
@@ -139,6 +169,37 @@ button.sec{background:#fff;color:#111;border:2px solid #111}
 <canvas id="cv" width="480" height="800" style="display:none"></canvas>
 <img id="pv" alt="Preview">
 <div><button id="b_up" onclick="uploadArt()">轉換並寫入休眠圖片</button><button id="b_clr" class="sec" onclick="clearArt()">清除自訂圖</button></div></div>
+
+<div class="card"><h2 id="t_scn">時鐘頁中景插畫上傳 (SD 卡 432×152 真 4 灰階)</h2>
+<div class="small">僅於進頁與整點重繪 4 灰階底圖時讀取一次 SD 卡，平時每分鐘局刷零耗電。</div>
+<input id="f_scn" type="file" accept="image/*" onchange="previewScene()">
+<canvas id="cv_scn" width="432" height="152" style="width:100%;max-width:432px;border:1px solid #111;margin-top:8px;display:block;background:#eceeed"></canvas>
+<div><button onclick="uploadScene()">轉換 4G 並寫入記憶卡中景</button><button class="sec" onclick="clearScene()">改回內建北歐木屋</button></div></div>
+
+<div class="card"><h2 id="t_pc">4 灰階相框腕錶時鐘 (拖拉自訂位置＋相簿輪播)</h2>
+<div class="small">可上傳多張相片轉真 4 灰階，並在畫布上直接拖拉圓形紙針腕錶／極簡數位框的位置與比例。</div>
+<div class="row">
+  <div><label>時鐘樣式</label><select id="pc_style" onchange="drawPcPreview()"><option value="0">圓形紙針腕錶 (Analog)</option><option value="1">極簡矩形數位 (Digital)</option></select></div>
+  <div><label>預覽方向</label><select id="pc_ori" onchange="loadPcImagePreview()"><option value="port">直式 (480×800)</option><option value="land">橫式 (800×480)</option></select></div>
+  <div><label>輪播週期</label><select id="pc_rot"><option value="0">每小時整點輪播</option><option value="1">每天換一張</option><option value="2">僅手動點擊換張</option></select></div>
+</div>
+<div class="row">
+  <div><label>錶盤 / 卡片尺寸 (<span id="pc_sz_v">55</span>%)</label><input id="pc_sz" type="range" min="0" max="100" value="55" oninput="$('pc_sz_v').textContent=this.value;drawPcPreview()"></div>
+  <div><label>中心 X% (<span id="pc_cx_v">50</span>%)</label><input id="pc_cx" type="range" min="15" max="85" value="50" oninput="$('pc_cx_v').textContent=this.value;drawPcPreview()"></div>
+  <div><label>中心 Y% (<span id="pc_cy_v">70</span>%)</label><input id="pc_cy" type="range" min="15" max="85" value="70" oninput="$('pc_cy_v').textContent=this.value;drawPcPreview()"></div>
+</div>
+<div class="row" style="margin:6px 0">
+  <label style="display:flex;align-items:center;gap:6px"><input id="pc_astro" type="checkbox" checked onchange="drawPcPreview()" style="width:auto"> 日月相副盤 / 標示</label>
+  <label style="display:flex;align-items:center;gap:6px"><input id="pc_date" type="checkbox" checked onchange="drawPcPreview()" style="width:auto"> 日期 (MM/DD 週X)</label>
+  <label style="display:flex;align-items:center;gap:6px"><input id="pc_lunar" type="checkbox" onchange="drawPcPreview()" style="width:auto"> 農民曆</label>
+  <label style="display:flex;align-items:center;gap:6px"><input id="pc_env" type="checkbox" checked onchange="drawPcPreview()" style="width:auto"> 室內溫濕度</label>
+</div>
+<canvas id="cv_pc" width="240" height="400" style="width:240px;max-width:100%;border:1px solid #111;border-radius:8px;display:block;margin:8px auto;touch-action:none;cursor:grab;background:#e4e4e4"></canvas>
+<div class="row">
+  <div><label>批次加入相片 (可多選)</label><input id="f_pc" type="file" accept="image/*" multiple onchange="loadPcImagePreview()"></div>
+  <div style="display:flex;align-items:flex-end;gap:6px"><button onclick="uploadPcPhotos()">轉 4G 上傳至相簿</button><button onclick="savePcConfig()">套用版面並啟用</button></div>
+</div>
+<div id="pc_list" class="small" style="margin-top:8px">...</div></div>
 
 <div class="card"><h2><span id="t_mem">SD 卡語音備忘錄</span> <button class="sec" onclick="flushQ()"><span id="b_fl">補傳離線佇列</span> (<span id="qc">0</span>)</button></h2>
 <div id="memos" class="small">...</div></div>
@@ -172,6 +233,7 @@ button.sec{background:#fff;color:#111;border:2px solid #111}
 </div>
 <button onclick="uploadSdFiles()">開始上傳至 SD 卡</button>
 <button class="sec" onclick="loadSdFiles()">重新整理列表</button>
+<div id="sd_prog_wrap" style="display:none;margin-top:8px"><progress id="sd_prog" value="0" max="100" style="width:100%;height:14px"></progress><div id="sd_prog_txt" class="small"></div></div>
 <div id="sd_list" class="small" style="margin-top:8px">...</div></div>
 
 <div class="card"><h2 id="t_rset">書櫃底層閱讀設定 (/.crosspoint/settings.json)</h2>
@@ -207,10 +269,59 @@ button.sec{background:#fff;color:#111;border:2px solid #111}
   <div><label>Password</label><input id="w_pass" type="password" placeholder="password"></div>
 </div>
 <button id="b_wadd" onclick="addWifi()">新增 Wi-Fi</button></div>
+
+<div class="card"><h2 id="t_ota">Wi-Fi 遠端更新韌體 (免插 USB 線)</h2>
+<div class="small">可直接從本機網頁刷入 ota_1 或 ota_2；若要免插線更新 ota_0 本身，請切入 ota_1 後透過 ESPHome / HA <code>flash_ota_url</code> 遠端更新。</div>
+<div class="row">
+  <div><label>目標分區</label><select id="ota_slot"><option value="1">ota_1 (語音助理與家電)</option><option value="2">ota_2 (CrossMux 電子書)</option></select></div>
+  <div><label>韌體檔案 (.bin)</label><input id="ota_file" type="file" accept=".bin"></div>
+</div>
+<label style="display:flex;align-items:center;gap:6px;margin:6px 0"><input id="ota_reb" type="checkbox" checked style="width:auto"> 刷入完成後立即重啟切換至目標分區</label>
+<button onclick="flashOtaSlot()">開始 Wi-Fi OTA 燒錄</button></div>
 </div>
 
 <script>
 const $=id=>document.getElementById(id);
+(function(){
+  const _origFetch=window.fetch.bind(window);
+  function askPin(){
+    const p=prompt((typeof EN!=='undefined'&&EN)?'Enter 8-char AP PIN shown on Sticky screen to save over home Wi-Fi:':'透過家裡 Wi-Fi 修改設定，請輸入 Sticky 螢幕顯示的 8 碼 AP 密碼：');
+    if(p&&p.trim()){sessionStorage.setItem('sticky_pin',p.trim());return p.trim();}
+    return '';
+  }
+  window.fetch=async function(input,init){
+    init=init?Object.assign({},init):{};
+    const m=(init.method||'GET').toUpperCase();
+    if(m!=='GET'&&m!=='HEAD'){
+      const h=new Headers(init.headers||{});
+      const pin=sessionStorage.getItem('sticky_pin');
+      if(pin&&!h.has('X-Sticky-Pin'))h.set('X-Sticky-Pin',pin);
+      init.headers=h;
+    }
+    let res=await _origFetch(input,init);
+    if(res.status===403&&m!=='GET'){
+      const pin=askPin();
+      if(pin){
+        const h=new Headers(init.headers||{});
+        h.set('X-Sticky-Pin',pin);
+        init.headers=h;
+        res=await _origFetch(input,init);
+      }
+    }
+    return res;
+  };
+  const _origOpen=XMLHttpRequest.prototype.open;
+  const _origSend=XMLHttpRequest.prototype.send;
+  XMLHttpRequest.prototype.open=function(m,u){this._m=(m||'GET').toUpperCase();return _origOpen.apply(this,arguments);};
+  XMLHttpRequest.prototype.send=function(){
+    if(this._m&&this._m!=='GET'){
+      let pin=sessionStorage.getItem('sticky_pin');
+      if(!pin&&location.hostname&&!location.hostname.startsWith('192.168.4.')){pin=askPin();}
+      if(pin){try{this.setRequestHeader('X-Sticky-Pin',pin);}catch(e){}}
+    }
+    return _origSend.apply(this,arguments);
+  };
+})();
 let EN=false, loadedImg=null;
 function showTab(name,btn){
   document.querySelectorAll('.pane').forEach(p=>p.classList.remove('active'));
@@ -218,8 +329,8 @@ function showTab(name,btn){
   $('p_'+name).classList.add('active'); btn.classList.add('active');
 }
 const TXT={
-  zh:{h1:'reTerminal Sticky 整合設定中心',saved:'設定已儲存！',fail:'操作失敗: ',del:'刪除',edit:'編輯',empty:'尚無 SD 備忘錄',pick:'請先選擇圖片',uploading:'上傳 48KB 點陣圖中...',upOk:'已寫入 SD 卡與休眠快取！',cleared:'已清除並切回日曆休眠',flushing:'正在補傳離線音訊...'},
-  en:{h1:'reTerminal Sticky Web Studio',saved:'Saved!',fail:'Failed: ',del:'Delete',edit:'Edit',empty:'No SD memos yet.',pick:'Select an image first',uploading:'Uploading 48KB bitmap...',upOk:'Saved to SD & flash cache!',cleared:'Cleared; reverted to calendar sleep',flushing:'Uploading queued notes...'}
+  zh:{h1:'reTerminal Sticky 整合設定中心',saved:'設定已儲存！',fail:'操作失敗: ',del:'刪除',edit:'編輯',empty:'尚無 SD 備忘錄',pick:'請先選擇圖片',uploading:'上傳 96KB 真 4 灰階圖中...',upOk:'已寫入 SD 卡與休眠快取！',cleared:'已清除並切回日曆休眠',flushing:'正在補傳離線音訊...'},
+  en:{h1:'reTerminal Sticky Web Studio',saved:'Saved!',fail:'Failed: ',del:'Delete',edit:'Edit',empty:'No SD memos yet.',pick:'Select an image first',uploading:'Uploading 96KB 4-gray image...',upOk:'Saved to SD & flash cache!',cleared:'Cleared; reverted to calendar sleep',flushing:'Uploading queued notes...'}
 };
 function L(){return EN?TXT.en:TXT.zh;}
 function note(m){$('st').textContent=m;}
@@ -305,12 +416,29 @@ async function uploadSdFiles(){
   const files=$('sd_file').files;
   if(!files||!files.length){note(EN?'Select file(s) first':'請先選擇檔案');return;}
   const dir=$('sd_dir').value;
-  for(const f of files){
-    note((EN?'Uploading ':'上傳中: ')+f.name+'...');
-    const fd=new FormData(); fd.append('file',f,f.name);
-    const r=await (await fetch('/api/sd/upload?dir='+encodeURIComponent(dir),{method:'POST',body:fd})).json();
-    if(!r.ok){note(L().fail+(r.error||''));return;}
+  const pw=$('sd_prog_wrap'), pb=$('sd_prog'), pt=$('sd_prog_txt');
+  if(pw)pw.style.display='block';
+  for(let idx=0;idx<files.length;idx++){
+    const f=files[idx];
+    note((EN?'Uploading ':'上傳中: ')+f.name+' ('+(idx+1)+'/'+files.length+')...');
+    const r=await new Promise((resolve)=>{
+      const xhr=new XMLHttpRequest();
+      xhr.open('POST','/api/sd/upload?dir='+encodeURIComponent(dir));
+      xhr.upload.onprogress=(ev)=>{
+        if(ev.lengthComputable&&pb&&pt){
+          const pct=Math.round((ev.loaded*100)/ev.total);
+          pb.value=pct;
+          pt.textContent=(EN?'Uploading ':'正在寫入 SD 卡：')+f.name+' — '+pct+'% ('+(idx+1)+'/'+files.length+')';
+        }
+      };
+      xhr.onload=()=>{try{resolve(JSON.parse(xhr.responseText||'{}'));}catch(e){resolve({ok:false,error:'invalid response'});}};
+      xhr.onerror=()=>resolve({ok:false,error:'network error'});
+      const fd=new FormData(); fd.append('file',f,f.name);
+      xhr.send(fd);
+    });
+    if(!r.ok){if(pw)pw.style.display='none';note(L().fail+(r.error||''));return;}
   }
+  if(pw)pw.style.display='none';
   $('sd_file').value=''; note(EN?'Upload complete!':'SD 卡上傳完成！'); loadSdFiles();
 }
 async function saveReaderCfg(){
@@ -328,6 +456,56 @@ async function saveStocks(){
   const r=await (await fetch('/api/stocks',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({pages})})).json();
   note(r.ok?L().saved:(L().fail+(r.error||'')));
 }
+
+function previewScene(){
+  const inp=$('f_scn');if(!inp||!inp.files||!inp.files[0])return;
+  const img=new Image();
+  img.onload=()=>{
+    const cv=$('cv_scn'),ctx=cv.getContext('2d');
+    ctx.fillStyle='#ffffff';ctx.fillRect(0,0,432,152);
+    const sc=Math.max(432/img.width,152/img.height);
+    const dw=img.width*sc,dh=img.height*sc;
+    ctx.drawImage(img,(432-dw)/2,(152-dh)/2,dw,dh);
+    const id=ctx.getImageData(0,0,432,152),d=id.data;
+    const g=new Float32Array(432*152);
+    for(let i=0;i<g.length;i++)g[i]=0.299*d[i*4]+0.587*d[i*4+1]+0.114*d[i*4+2];
+    const lv=[0,85,170,255];
+    for(let y=0;y<152;y++)for(let x=0;x<432;x++){
+      const idx=y*432+x,old=Math.max(0,Math.min(255,g[idx]));
+      let best=lv[0],bd=999;
+      for(const v of lv){const dd=Math.abs(old-v);if(dd<bd){bd=dd;best=v;}}
+      const err=old-best;g[idx]=best;
+      if(x+1<432)g[idx+1]+=err*7/16;
+      if(y+1<152){if(x>0)g[idx+431]+=err*3/16;g[idx+432]+=err*5/16;if(x+1<432)g[idx+433]+=err/16;}
+      d[idx*4]=d[idx*4+1]=d[idx*4+2]=best;d[idx*4+3]=255;
+    }
+    ctx.putImageData(id,0,0);
+  };
+  img.src=URL.createObjectURL(inp.files[0]);
+}
+async function uploadScene(){
+  const cv=$('cv_scn'),d=cv.getContext('2d').getImageData(0,0,432,152).data;
+  const out=new Uint8Array(8+432*152);
+  out[0]=0x53;out[1]=0x54;out[2]=0x4B;out[3]=0x53;
+  out[4]=432&255;out[5]=(432>>8)&255;out[6]=152&255;out[7]=(152>>8)&255;
+  for(let i=0;i<432*152;i++){
+    const v=d[i*4];
+    out[8+i]=(v>=213)?0:(v>=128)?1:(v>=43)?2:3;
+  }
+  note(EN?'Uploading 4G scene to SD...':'正在寫入 4 灰階中景插畫到記憶卡...');
+  const fd=new FormData();fd.append('bin',new Blob([out],{type:'application/octet-stream'}),'clock_scene.bin');
+  const r=await fetch('/api/clock-scene',{method:'POST',body:fd});
+  const j=await r.json();
+  if(j.ok&&$('clk_scene'))$('clk_scene').value='1';
+  note(j.ok?(EN?'Scene saved to SD!':'已存至 SD 卡並啟用自訂中景！'):('Failed: '+(j.error||'')));
+}
+async function clearScene(){
+  const r=await fetch('/api/clock-scene',{method:'DELETE'});
+  const j=await r.json();
+  if(j.ok&&$('clk_scene'))$('clk_scene').value='0';
+  note(j.ok?(EN?'Switched back to Nordic Cabin':'已切換回內建北歐木屋'):'Error');
+}
+
 async function refresh(){
   try{
     buildSlots();
@@ -336,6 +514,17 @@ async function refresh(){
     $('t_h1').textContent=L().h1;
     $('sleep_mode').value=s.sleep_mode||'calendar';
     $('clock_view').value=String(s.clock_view||0);
+    if($('clk_scene'))$('clk_scene').value=String(s.clock_scene||0);
+    if($('car_mode'))$('car_mode').value=String(s.carousel_mode||0);
+    if($('def_pg'))$('def_pg').value=String(s.default_page||0);
+    if($('use_12h'))$('use_12h').value=s.use_12h?'1':'0';
+    if($('clk_scrub'))$('clk_scrub').value=String(s.clock_scrub_min||10);
+    if($('tmp_f'))$('tmp_f').value=s.temp_unit_f?'1':'0';
+    if($('th_comp'))$('th_comp').value=String((s.thermal_comp_c!==undefined)?s.thermal_comp_c:-1.8);
+    if($('fd_slp'))$('fd_slp').value=(s.face_down_sleep===false)?'0':'1';
+    if($('lat_deg')&&s.lat!==undefined)$('lat_deg').value=Number(s.lat).toFixed(4);
+    if($('lon_deg')&&s.lon!==undefined)$('lon_deg').value=Number(s.lon).toFixed(4);
+    if($('lb_pct'))$('lb_pct').value=String(s.low_bat_pct||5);
     $('power_profile').value=s.power_profile||'balanced';
     $('day_clk').value=s.day_include_clock?'1':'0';
     $('locale').value=s.locale||'zh-TW';
@@ -357,6 +546,7 @@ async function refresh(){
     $('note_url').value=s.note_url||'';
     $('sync_url').value=s.ble_sync_url||'';
     $('qc').textContent=s.pending_queue||0;
+    if($('about_bar'))$('about_bar').textContent=(EN?'FW ':'韌體版本：')+(s.fw_version||'v2.8.2')+(EN?' | 90% Smart Battery Care: ON | SD: ':' ｜ 智慧 90% 護電池：常駐開啟 ｜ SD 卡：')+(s.sd_present?(EN?'Ready':'已插入'):(EN?'Not detected':'未偵測'))+(s.sd_errors>0?(EN?' (SD Err:'+s.sd_errors+')':' (SD 異常:'+s.sd_errors+')'):'');
     note((EN?'Online | Sleep: ':'裝置在線 | 休眠: ')+(s.sleep_mode==='image'?(EN?'Image':'自訂圖'):(EN?'Calendar':'日曆'))+' | Power: '+(s.power_profile||'balanced'));
     const [ms,wf,ha,stks,rd]=await Promise.all([
       fetch('/api/memos').then(r=>r.json()),
@@ -370,6 +560,8 @@ async function refresh(){
     $('ha_wth').value=ha.weather_entity||'';
     for(let i=0;i<6;i++){$('ha_l'+i).value=(ha.labels&&ha.labels[i])||'';$('ha_e'+i).value=(ha.entities&&ha.entities[i])||'';}
     for(let i=0;i<3;i++) $('ha_c'+i).value=(ha.spk_cmds&&ha.spk_cmds[i])||'';
+    const haReady=(ha.entities||[]).some(v=>v&&v.trim().length>0);
+    if($('t_hahint')) $('t_hahint').textContent=haReady?(EN?'Showing active HA config (clear a field and save to restore ota_1 default; switch to ota_1 to apply).':'目前顯示為使用中的設定（留空儲存可還原 ota_1 預設；修改後切入 ota_1 自動套用）。'):(EN?'No shared NVS HA list yet: switch to Voice & HA (ota_1) once to auto-sync active devices here, or enter them below.':'尚未偵測到共用 NVS 家電清單：請先切換進入「語音助理 (ota_1)」一次，即可自動同步目前啟用設備到此頁，或直接於下方手動輸入。');
     if(stks.pages){
       stks.pages.forEach((pg,p)=>{if(p<3){$('sp_t'+p).value=pg.title||'';$('sp_n'+p).value=pg.note||'';(pg.items||[]).forEach((it,i)=>{if(i<4){$('sp_c'+p+'_'+i).value=it.c||'';$('sp_m'+p+'_'+i).value=it.n||'';}});}});
     }
@@ -379,16 +571,42 @@ async function refresh(){
       $('r_ep').value=String(rd.extraParagraphSpacing??0); $('r_aa').value=String(rd.textAntiAliasing??1); $('r_opds').value=rd.opdsDownloadFolder||'';
     }
     loadSdFiles();
+    loadPcAlbum();
   }catch(e){note(L().fail+e);}
 }
 async function saveCfg(){
   const rm=Number($('rot_mode').value);
   const qsh=Math.max(0,Math.min(23,Number($('q_sh').value)||22)), qeh=Math.max(0,Math.min(23,Number($('q_eh').value)||7));
-  const body={sleep_mode:$('sleep_mode').value,clock_view:Number($('clock_view').value),power_profile:$('power_profile').value,day_include_clock:$('day_clk').value==='1',home_panel_lock:$('home_lock').value==='1',locale:$('locale').value,timezone:$('tz').value.trim(),rotate_sec:Number($('rot').value),imu_tap_wake:$('imu').value==='1',rot_mode:rm,flip_180:(rm===4),vad_auto_stop:$('vad_auto').value==='1',voice_text_only:$('v_txt').value==='1',quiet_enabled:$('quiet_en').value==='1',clock_quiet_pause:$('clk_qp').value==='1',quiet_start_hour:qsh,quiet_end_hour:qeh,buzzer_enabled:$('buz_en').value==='1',fast_switch:$('fast_sw').value==='1',ap_hidden:$('ap_hidden').value==='1',ap_ssid:$('ap_ssid').value.trim()};
+  const body={sleep_mode:$('sleep_mode').value,clock_view:Number($('clock_view').value),
+    clock_scene:$('clk_scene')?Number($('clk_scene').value):0,carousel_mode:$('car_mode')?Number($('car_mode').value):0,default_page:$('def_pg')?Number($('def_pg').value):0,use_12h:$('use_12h')?$('use_12h').value==='1':false,clock_scrub_min:$('clk_scrub')?Number($('clk_scrub').value):10,temp_unit_f:$('tmp_f')?$('tmp_f').value==='1':false,thermal_comp_c:$('th_comp')?Number($('th_comp').value):-1.8,face_down_sleep:$('fd_slp')?$('fd_slp').value==='1':true,lat:$('lat_deg')?Number($('lat_deg').value):25.033,lon:$('lon_deg')?Number($('lon_deg').value):121.5654,low_bat_pct:$('lb_pct')?Number($('lb_pct').value):5,power_profile:$('power_profile').value,day_include_clock:$('day_clk').value==='1',home_panel_lock:$('home_lock').value==='1',locale:$('locale').value,timezone:$('tz').value.trim(),rotate_sec:Number($('rot').value),imu_tap_wake:$('imu').value==='1',rot_mode:rm,flip_180:(rm===4),vad_auto_stop:$('vad_auto').value==='1',voice_text_only:$('v_txt').value==='1',quiet_enabled:$('quiet_en').value==='1',clock_quiet_pause:$('clk_qp').value==='1',quiet_start_hour:qsh,quiet_end_hour:qeh,buzzer_enabled:$('buz_en').value==='1',fast_switch:$('fast_sw').value==='1',ap_hidden:$('ap_hidden').value==='1',ap_ssid:$('ap_ssid').value.trim()};
   const pw=$('ap_pass').value.trim();
   if(pw.length>0){if(pw.length<8){note(EN?'Password must be >= 8 chars':'密碼須至少 8 碼');return;} body.ap_password=pw;}
   const r=await (await fetch('/api/config',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)})).json();
   if(r.ok){$('ap_pass').value=''; note(L().saved); refresh();} else note(L().fail+(r.error||''));
+}
+function fillBrowserGeo(){
+  if(!navigator.geolocation){note(EN?'Geolocation not supported':'瀏覽器不支援定位');return;}
+  navigator.geolocation.getCurrentPosition(p=>{
+    $('lat_deg').value=p.coords.latitude.toFixed(4);
+    $('lon_deg').value=p.coords.longitude.toFixed(4);
+    note(EN?'Location filled! Click Save.':'已填入目前經緯度，請按「儲存看板設定」套用！');
+  },e=>note(L().fail+e.message));
+}
+async function clearBleBonds(){
+  if(!confirm(EN?'Revoke all paired Bluetooth devices? Next connection will require a new 6-digit PIN.':'確定要清除所有已配對綁定的藍芽裝置嗎？下次連線將重新要求 6 位數螢幕密碼。'))return;
+  const r=await (await fetch('/api/ble-clear-bonds',{method:'POST'})).json();
+  note(r.ok?(EN?'BLE bonds cleared!':'已清除所有藍芽綁定！'):(L().fail+(r.error||'')));
+}
+async function factoryReset(){
+  if(!confirm(EN?'Reset all NVS/config preferences to defaults? (SD books & photos are kept)':'確定要恢復出廠預設設定嗎？（不會刪除 SD 卡內的電子書與相片）'))return;
+  const r=await (await fetch('/api/factory-reset',{method:'POST'})).json();
+  note(r.ok?(EN?'Reset complete, rebooting...':'已恢復預設，裝置即將重啟...'):(L().fail+(r.error||'')));
+}
+async function syncPhoneTime(){
+  const epoch=Math.floor(Date.now()/1000);
+  const tz=($('tz')&&$('tz').value.trim())||'Asia/Taipei';
+  const r=await (await fetch('/api/time',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({epoch,timezone:tz})})).json();
+  note(r.ok?(EN?'RTC time synced from browser!':'已將手機／電腦時間同步至裝置硬體時鐘！'):(L().fail+(r.error||'')));
 }
 async function resetApPin(){
   const r=await (await fetch('/api/config',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({ap_password_clear:true})})).json();
@@ -425,8 +643,12 @@ function renderPreview(){
   const dw=sw*s,dh=sh*s; ctx.drawImage(loadedImg,(W-dw)/2,(H-dh)/2,dw,dh);
   const id=ctx.getImageData(0,0,W,H),d=id.data,g=new Float32Array(W*H),inv=$('inv').value==='1';
   for(let i=0;i<g.length;i++){let v=0.299*d[i*4]+0.587*d[i*4+1]+0.114*d[i*4+2]; g[i]=inv?(255-v):v;}
+  const lv=[0,85,170,255];
   for(let y=0;y<H;y++)for(let x=0;x<W;x++){
-    const p=y*W+x,old=g[p],nv=old<128?0:255,err=old-nv; g[p]=nv;
+    const p=y*W+x,old=Math.max(0,Math.min(255,g[p]));
+    let nv=lv[0],bd=999;
+    for(const v of lv){const dd=Math.abs(old-v);if(dd<bd){bd=dd;nv=v;}}
+    const err=old-nv; g[p]=nv;
     if(x+1<W)g[p+1]+=err*7/16;
     if(y+1<H){if(x>0)g[p+W-1]+=err*3/16; g[p+W]+=err*5/16; if(x+1<W)g[p+W+1]+=err/16;}
     d[p*4]=d[p*4+1]=d[p*4+2]=nv; d[p*4+3]=255;
@@ -444,17 +666,215 @@ async function uploadArt(){
   renderPreview();
   await new Promise(r=>setTimeout(r,80));
   const land=$('art_ori').value==='land',W=land?800:480,H=land?480:800;
-  const ctx=$('cv').getContext('2d'),d=ctx.getImageData(0,0,W,H).data,bin=new Uint8Array(48000);
+  const ctx=$('cv').getContext('2d'),d=ctx.getImageData(0,0,W,H).data,bin=new Uint8Array(96000);
   for(let py=0;py<480;py++){
     for(let px=0;px<800;px++){
       const sx=land?(799-px):(479-py), sy=land?(479-py):px;
-      if(d[(sy*W+sx)*4]>=128) bin[py*100+(px>>3)]|=(0x80>>(px&7));
+      const v=d[(sy*W+sx)*4], hw=(v>=213)?3:(v>=128)?2:(v>=43)?1:0;
+      const m=0x80>>(px&7), off=py*100+(px>>3);
+      if(hw&1) bin[off]|=m;
+      if(hw&2) bin[48000+off]|=m;
     }
   }
   const fd=new FormData(); fd.append('bin',new Blob([bin],{type:'application/octet-stream'}),'sleep_screen.bin');
   note(L().uploading);
   const r=await (await fetch('/api/sleep-image',{method:'POST',body:fd})).json();
   note(r.ok?L().upOk:(L().fail+(r.error||''))); refresh();
+}
+let pcImg=null, pcBgCanvas=null;
+function loadPcImagePreview(){
+  const inp=$('f_pc');
+  const land=$('pc_ori').value==='land', W=land?800:480, H=land?480:800;
+  const cv=$('cv_pc');
+  cv.width=land?400:240; cv.height=land?240:400; cv.style.width=(land?'400px':'240px');
+  if(!pcBgCanvas){pcBgCanvas=document.createElement('canvas');}
+  pcBgCanvas.width=cv.width; pcBgCanvas.height=cv.height;
+  const bctx=pcBgCanvas.getContext('2d');
+  if(inp&&inp.files&&inp.files[0]){
+    const img=new Image();
+    img.onload=()=>{
+      pcImg=img;
+      bctx.fillStyle='#fff'; bctx.fillRect(0,0,pcBgCanvas.width,pcBgCanvas.height);
+      const sc=Math.max(pcBgCanvas.width/img.width,pcBgCanvas.height/img.height);
+      const dw=img.width*sc, dh=img.height*sc;
+      bctx.drawImage(img,(pcBgCanvas.width-dw)/2,(pcBgCanvas.height-dh)/2,dw,dh);
+      const id=bctx.getImageData(0,0,pcBgCanvas.width,pcBgCanvas.height), d=id.data;
+      const lv=[0,85,170,255];
+      for(let i=0;i<d.length;i+=4){
+        const v=0.299*d[i]+0.587*d[i+1]+0.114*d[i+2];
+        let best=lv[0],bd=999;
+        for(const q of lv){const dd=Math.abs(v-q);if(dd<bd){bd=dd;best=q;}}
+        d[i]=d[i+1]=d[i+2]=best; d[i+3]=255;
+      }
+      bctx.putImageData(id,0,0);
+      drawPcPreview();
+    };
+    img.src=URL.createObjectURL(inp.files[0]);
+  } else {
+    bctx.fillStyle='#cfcfcf'; bctx.fillRect(0,0,pcBgCanvas.width,pcBgCanvas.height);
+    bctx.fillStyle='#888'; bctx.font='12px sans-serif'; bctx.textAlign='center';
+    bctx.fillText(EN?'Select photo to preview':'選擇相片即時預覽拖拉排版',pcBgCanvas.width/2,pcBgCanvas.height/2);
+    drawPcPreview();
+  }
+}
+function drawPcPreview(){
+  const cv=$('cv_pc'); if(!cv)return;
+  const ctx=cv.getContext('2d'), s=0.5;
+  if(pcBgCanvas) ctx.drawImage(pcBgCanvas,0,0); else{ctx.fillStyle='#ddd';ctx.fillRect(0,0,cv.width,cv.height);}
+  const cw=cv.width/s, ch=cv.height/s;
+  const style=Number($('pc_style').value), sz=Number($('pc_sz').value);
+  const cxPct=Number($('pc_cx').value), cyPct=Number($('pc_cy').value);
+  const showAstro=$('pc_astro').checked, showDate=$('pc_date').checked, showLunar=$('pc_lunar').checked, showEnv=$('pc_env').checked;
+  if(style===0){
+    const maxR=(cw>ch)?136:144, r=(68+(sz*(maxR-68))/100)*s;
+    const cx=Math.max(r+5,Math.min(cv.width-r-5,cv.width*cxPct/100));
+    const cy=Math.max(r+5,Math.min(cv.height-r-5,cv.height*cyPct/100));
+    ctx.fillStyle='#fff'; ctx.beginPath(); ctx.arc(cx,cy,r,0,Math.PI*2); ctx.fill();
+    ctx.strokeStyle='#111'; ctx.lineWidth=2; ctx.stroke();
+    for(let i=0;i<12;i++){
+      const a=(i*30-90)*Math.PI/180, maj=(i%3===0);
+      ctx.beginPath(); ctx.lineWidth=maj?2:1;
+      ctx.moveTo(cx+Math.cos(a)*(r-(maj?8:5)),cy+Math.sin(a)*(r-(maj?8:5)));
+      ctx.lineTo(cx+Math.cos(a)*(r-2),cy+Math.sin(a)*(r-2)); ctx.stroke();
+    }
+    if(showAstro){
+      const sy=cy+r*0.42, sr=Math.max(7,r*0.22);
+      ctx.fillStyle='#111'; ctx.beginPath(); ctx.arc(cx,sy,sr,0,Math.PI*2); ctx.fill();
+      ctx.fillStyle='#fff'; ctx.beginPath(); ctx.arc(cx-2,sy,sr*0.5,0,Math.PI*2); ctx.fill();
+    }
+    if(r>=45&&(showDate||showEnv)){
+      ctx.fillStyle='#111'; ctx.font='10px sans-serif'; ctx.textAlign='center';
+      ctx.fillText((showDate?'11/30 ':'')+(showEnv?'25°':''),cx,cy-r*0.36);
+    }
+    ctx.strokeStyle='#111'; ctx.lineWidth=3;
+    ctx.beginPath(); ctx.moveTo(cx,cy); ctx.lineTo(cx+r*0.45,cy-r*0.18); ctx.stroke();
+    ctx.lineWidth=2;
+    ctx.beginPath(); ctx.moveTo(cx,cy); ctx.lineTo(cx-r*0.15,cy-r*0.68); ctx.stroke();
+  } else {
+    const maxW=(cw>ch)?384:416, cardW=(224+(sz*(maxW-224))/100)*s;
+    const large=(sz>=45&&cardW>=152);
+    const cardH=(16+(large?92:68)+((showAstro||showEnv)?28:0)+((showDate||showLunar)?30:0))*s;
+    const cx=Math.max(cardW/2+4,Math.min(cv.width-cardW/2-4,cv.width*cxPct/100));
+    const cy=Math.max(cardH/2+4,Math.min(cv.height-cardH/2-4,cv.height*cyPct/100));
+    const x=cx-cardW/2, y=cy-cardH/2;
+    ctx.fillStyle='#fff'; ctx.strokeStyle='#111'; ctx.lineWidth=1.5;
+    ctx.beginPath(); ctx.roundRect(x,y,cardW,cardH,6); ctx.fill(); ctx.stroke();
+    ctx.fillStyle='#111'; ctx.textAlign='center';
+    if(showAstro||showEnv){ctx.font='10px sans-serif'; ctx.fillText((showAstro?'☾ ':'')+(showEnv?'25.3° 50%':''),cx,y+12);}
+    ctx.font='bold '+(large?36:26)+'px sans-serif';
+    ctx.fillText('23:45',cx,y+((showAstro||showEnv)?48:38));
+    if(showDate||showLunar){ctx.font='10px sans-serif'; ctx.fillText((showDate?'11/30 週一 ':'')+(showLunar?'農10/22':''),cx,y+cardH-6);}
+  }
+}
+(function initPcDrag(){
+  const cv=$('cv_pc'); if(!cv)return;
+  let drag=false;
+  const upd=e=>{
+    const r=cv.getBoundingClientRect();
+    const xp=Math.max(15,Math.min(85,Math.round(((e.clientX-r.left)/r.width)*100)));
+    const yp=Math.max(15,Math.min(85,Math.round(((e.clientY-r.top)/r.height)*100)));
+    $('pc_cx').value=xp; $('pc_cy').value=yp;
+    $('pc_cx_v').textContent=xp; $('pc_cy_v').textContent=yp;
+    drawPcPreview();
+  };
+  cv.addEventListener('pointerdown',e=>{drag=true;cv.setPointerCapture(e.pointerId);upd(e);});
+  cv.addEventListener('pointermove',e=>{if(drag)upd(e);});
+  cv.addEventListener('pointerup',()=>{drag=false;});
+})();
+async function loadPcAlbum(){
+  const r=await (await fetch('/api/clock-photos')).json();
+  if(!r.ok)return;
+  const c=r.config||{};
+  $('pc_style').value=String(c.style||0);
+  $('pc_cx').value=c.cx_pct||50; $('pc_cx_v').textContent=$('pc_cx').value;
+  $('pc_cy').value=c.cy_pct||70; $('pc_cy_v').textContent=$('pc_cy').value;
+  $('pc_sz').value=(c.size_pct!==undefined)?c.size_pct:55; $('pc_sz_v').textContent=$('pc_sz').value;
+  $('pc_astro').checked=(c.show_astro!==false);
+  $('pc_date').checked=(c.show_date!==false);
+  $('pc_lunar').checked=(c.show_lunar===true);
+  $('pc_env').checked=(c.show_env!==false);
+  $('pc_rot').value=String(c.rotate_mode||0);
+  loadPcImagePreview();
+  const box=$('pc_list'); box.textContent='';
+  const list=r.photos||[];
+  if(!list.length){box.textContent=EN?'No photos in /sticky/clock_photos':'相簿尚無相片';return;}
+  list.forEach((fn,idx)=>{
+    const d=document.createElement('div'); d.className='memo';
+    const sp=document.createElement('span'); sp.textContent=(idx+1)+'. '+fn;
+    const bx=document.createElement('button'); bx.className='sec'; bx.textContent=L().del;
+    bx.onclick=async()=>{
+      const dr=await (await fetch('/api/clock-photos/delete',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({name:fn})})).json();
+      note(dr.ok?L().saved:(L().fail+(dr.error||''))); loadPcAlbum();
+    };
+    d.append(sp,bx); box.appendChild(d);
+  });
+}
+async function savePcConfig(){
+  const body={
+    style:Number($('pc_style').value), cx_pct:Number($('pc_cx').value), cy_pct:Number($('pc_cy').value),
+    size_pct:Number($('pc_sz').value), show_astro:$('pc_astro').checked, show_date:$('pc_date').checked,
+    show_lunar:$('pc_lunar').checked, show_env:$('pc_env').checked, rotate_mode:Number($('pc_rot').value),
+    enable_mode:true
+  };
+  const r=await (await fetch('/api/clock-photos/config',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)})).json();
+  if(r.ok&&$('clk_scene'))$('clk_scene').value='2';
+  note(r.ok?(EN?'Photo Watch layout saved!':'相框腕錶排版已儲存並啟用！'):(L().fail+(r.error||'')));
+}
+async function uploadPcPhotos(){
+  const files=$('f_pc').files;
+  if(!files||!files.length){note(L().pick);return;}
+  const land=$('pc_ori').value==='land', W=land?800:480, H=land?480:800;
+  const offCv=document.createElement('canvas'); offCv.width=W; offCv.height=H;
+  const octx=offCv.getContext('2d');
+  for(let k=0;k<files.length;k++){
+    const f=files[k];
+    note((EN?'Converting & uploading ':'轉檔上傳中 ')+(k+1)+'/'+files.length+': '+f.name);
+    await new Promise((res,rej)=>{
+      const img=new Image();
+      img.onload=()=>{
+        octx.fillStyle='#fff'; octx.fillRect(0,0,W,H);
+        const sc=Math.max(W/img.width,H/img.height), dw=img.width*sc, dh=img.height*sc;
+        octx.drawImage(img,(W-dw)/2,(H-dh)/2,dw,dh);
+        const id=octx.getImageData(0,0,W,H), d=id.data, g=new Float32Array(W*H), lv=[0,85,170,255];
+        for(let i=0;i<g.length;i++) g[i]=0.299*d[i*4]+0.587*d[i*4+1]+0.114*d[i*4+2];
+        for(let y=0;y<H;y++)for(let x=0;x<W;x++){
+          const p=y*W+x, old=Math.max(0,Math.min(255,g[p]));
+          let nv=lv[0],bd=999;
+          for(const v of lv){const dd=Math.abs(old-v);if(dd<bd){bd=dd;nv=v;}}
+          const err=old-nv; g[p]=nv;
+          if(x+1<W)g[p+1]+=err*7/16;
+          if(y+1<H){if(x>0)g[p+W-1]+=err*3/16; g[p+W]+=err*5/16; if(x+1<W)g[p+W+1]+=err/16;}
+          d[p*4]=d[p*4+1]=d[p*4+2]=nv; d[p*4+3]=255;
+        }
+        const bin=new Uint8Array(96000);
+        for(let py=0;py<480;py++)for(let px=0;px<800;px++){
+          const sx=land?(799-px):(479-py), sy=land?(479-py):px;
+          const v=d[(sy*W+sx)*4], hw=(v>=213)?3:(v>=128)?2:(v>=43)?1:0;
+          const m=0x80>>(px&7), off=py*100+(px>>3);
+          if(hw&1) bin[off]|=m;
+          if(hw&2) bin[48000+off]|=m;
+        }
+        const fd=new FormData();
+        fd.append('bin',new Blob([bin],{type:'application/octet-stream'}),'p_'+Date.now()+'_'+k+'.bin');
+        fetch('/api/clock-photos/upload',{method:'POST',body:fd}).then(r=>r.json()).then(j=>j.ok?res():rej(j.error)).catch(rej);
+      };
+      img.src=URL.createObjectURL(f);
+    });
+  }
+  $('f_pc').value='';
+  note(EN?'All photos uploaded!':'相片已全部轉 4 灰階寫入記憶卡！');
+  loadPcAlbum();
+}
+async function flashOtaSlot(){
+  const f=$('ota_file').files[0];
+  if(!f){note(EN?'Select .bin file first':'請先選擇 .bin 韌體檔');return;}
+  const slot=$('ota_slot').value, reb=$('ota_reb').checked?'1':'0';
+  note((EN?'Flashing ota_':'正在透過 Wi-Fi 燒錄 ota_')+slot+' ('+Math.round(f.size/1024)+' KB)...');
+  const fd=new FormData(); fd.append('bin',f,f.name);
+  try{
+    const r=await (await fetch('/api/ota-flash?slot='+slot+'&reboot='+reb,{method:'POST',body:fd})).json();
+    note(r.ok?(EN?'OTA flash complete!':'OTA 燒錄成功！'+(reb==='1'?' 即將重啟...':'')):(L().fail+(r.error||'')));
+  }catch(e){note(EN?'Device rebooting or connection closed':'裝置重啟中或連線已結束');}
 }
 async function clearArt(){await fetch('/api/sleep-image/clear',{method:'POST'}); note(L().cleared); refresh();}
 async function flushQ(){note(L().flushing); const r=await (await fetch('/api/queue/flush',{method:'POST'})).json(); note((EN?'Flushed ':'補傳完成: ')+(r.flushed||0)+(EN?', left ':', 剩餘 ')+(r.remaining||0)); refresh();}
@@ -469,6 +889,7 @@ struct Callbacks {
   void (*beepFn)(uint16_t freq, uint16_t ms) = nullptr;
   void (*getStocksJson)(std::string& outJson) = nullptr;
   bool (*setStocksJson)(const std::string& inJson) = nullptr;
+  void (*onFactoryReset)() = nullptr;
 };
 
 class WebStudioSession {
@@ -510,6 +931,8 @@ class WebStudioSession {
       server_.reset(new WebServer(80));
       registerRoutes();
     }
+    const char* hdrs[] = {"X-Sticky-Pin"};
+    server_->collectHeaders(hdrs, 1);
     server_->begin();
     active = true;
     startMs_ = millis();
@@ -545,6 +968,12 @@ class WebStudioSession {
   }
 
   void stop() {
+    if (otaHandle_) {
+      esp_ota_abort(otaHandle_);
+      otaHandle_ = 0;
+    }
+    otaPart_ = nullptr;
+    otaOk_ = false;
     if (sdUploadFile_) {
       sdUploadFile_.close();
     }
@@ -570,6 +999,12 @@ class WebStudioSession {
   std::unique_ptr<sticky_sd_bridge::ScopedSdMount> sdUploadMount_;
   File sdUploadFile_;
   bool sdUploadOk_ = false;
+  std::string sdUploadTmpPath_;
+  std::string sdUploadFinalPath_;
+  esp_ota_handle_t otaHandle_ = 0;
+  const esp_partition_t* otaPart_ = nullptr;
+  bool otaOk_ = false;
+  size_t otaBytes_ = 0;
   bool staConnected_ = false;
   bool dirtyScreen_ = false;
   bool apHidden_ = false;
@@ -581,6 +1016,30 @@ class WebStudioSession {
   char apIp_[24] = "192.168.4.1";
 
   void touchActivity() { lastHttpMs_ = millis(); }
+
+  // Security guard: allow direct SoftAP (WPA2-authenticated 192.168.4.x) clients,
+  // or require X-Sticky-Pin header matching apPass_ when accessed over home/office STA LAN.
+  bool isAdminAuthorized() const {
+    if (!server_) return false;
+    const IPAddress rem = server_->client().remoteIP();
+    const IPAddress apIp = WiFi.softAPIP();
+    if (rem[0] == apIp[0] && rem[1] == apIp[1] && rem[2] == apIp[2]) {
+      return true;
+    }
+    if (server_->hasHeader("X-Sticky-Pin") && server_->header("X-Sticky-Pin") == String(apPass_)) {
+      return true;
+    }
+    return false;
+  }
+
+  bool authorizeAdminRequest() {
+    if (isAdminAuthorized()) return true;
+    if (server_) {
+      server_->send(403, "application/json",
+                    "{\"ok\":false,\"error\":\"Connect to Sticky AP hotspot (WPA2 PIN) to modify settings\"}");
+    }
+    return false;
+  }
 
   static std::string escapeWifiQr(const char* in) {
     std::string out;
@@ -738,6 +1197,20 @@ class WebStudioSession {
       doc["ok"] = true;
       doc["sleep_mode"] = (cfg_.sleepMode == 1) ? "image" : "calendar";
       doc["clock_view"] = cfg_.clockView;
+      doc["clock_scene"] = cfg_.clockSceneMode;
+      doc["carousel_mode"] = cfg_.carouselMode;
+      doc["default_page"] = cfg_.defaultPage;
+      doc["use_12h"] = cfg_.use12h;
+      doc["clock_scrub_min"] = cfg_.clockScrubMin;
+      doc["temp_unit_f"] = cfg_.tempUnitF;
+      doc["thermal_comp_c"] = cfg_.thermalCompC;
+      doc["face_down_sleep"] = cfg_.faceDownSleep;
+      doc["lat"] = cfg_.latDeg;
+      doc["lon"] = cfg_.lonDeg;
+      doc["low_bat_pct"] = cfg_.lowBatCutoffPct;
+      doc["fw_version"] = "v2.8.2";
+      doc["sd_present"] = sticky_board::isSdCardDetectLow();
+      doc["sd_errors"] = sticky_sd_bridge::getSdErrorCount();
       doc["power_profile"] = sticky_prefs::powerProfileCode(
           static_cast<sticky_prefs::PowerProfile>(cfg_.powerProfile));
       doc["day_include_clock"] = cfg_.dayIncludeClock;
@@ -790,6 +1263,7 @@ class WebStudioSession {
 
     server_->on("/api/config", HTTP_POST, [this]() {
       touchActivity();
+      if (!authorizeAdminRequest()) return;
       JsonDocument doc;
       if (deserializeJson(doc, server_->arg("plain")) != DeserializationError::Ok) {
         server_->send(400, "application/json", "{\"ok\":false,\"error\":\"bad json\"}");
@@ -907,6 +1381,47 @@ class WebStudioSession {
         snprintf(cfg_.timezone, sizeof(cfg_.timezone), "%s", doc["timezone"] | "Asia/Taipei");
       }
 
+      if (doc["clock_scene"].is<int>()) {
+        cfg_.clockSceneMode = static_cast<uint8_t>(std::min(2, std::max(0, doc["clock_scene"].as<int>())));
+      }
+      if (doc["carousel_mode"].is<int>()) {
+        cfg_.carouselMode = static_cast<uint8_t>(std::min(2, std::max(0, doc["carousel_mode"].as<int>())));
+      }
+      if (doc["default_page"].is<int>()) {
+        cfg_.defaultPage = static_cast<uint8_t>(std::min(3, std::max(0, doc["default_page"].as<int>())));
+      }
+      if (doc["use_12h"].is<bool>()) cfg_.use12h = doc["use_12h"].as<bool>();
+      if (doc["temp_unit_f"].is<bool>()) cfg_.tempUnitF = doc["temp_unit_f"].as<bool>();
+      if (doc["face_down_sleep"].is<bool>()) cfg_.faceDownSleep = doc["face_down_sleep"].as<bool>();
+      if (!doc["thermal_comp_c"].isNull()) {
+        cfg_.thermalCompC = std::max(-5.0f, std::min(2.0f, doc["thermal_comp_c"].as<float>()));
+      }
+      if (doc["clock_scrub_min"].is<int>()) {
+        const int sm = doc["clock_scrub_min"].as<int>();
+        cfg_.clockScrubMin = (sm == 30 || sm == 60) ? static_cast<uint8_t>(sm) : 10u;
+      }
+      if (doc["low_bat_pct"].is<int>()) {
+        const int lb = doc["low_bat_pct"].as<int>();
+        cfg_.lowBatCutoffPct = (lb == 10 || lb == 15) ? static_cast<uint8_t>(lb) : 5u;
+      }
+      if (!doc["lat"].isNull() && !doc["lon"].isNull()) {
+        const float la = doc["lat"].as<float>(), lo = doc["lon"].as<float>();
+        if (la >= -90.0f && la <= 90.0f && lo >= -180.0f && lo <= 180.0f) {
+          cfg_.latDeg = la;
+          cfg_.lonDeg = lo;
+        }
+      }
+      sticky_prefs::setClockSceneMode(cfg_.clockSceneMode);
+      sticky_prefs::setDefaultPage(cfg_.defaultPage);
+      sticky_prefs::setCarouselMode(cfg_.carouselMode);
+      sticky_prefs::setUse12h(cfg_.use12h);
+      sticky_prefs::setTempUnitF(cfg_.tempUnitF);
+      sticky_prefs::setThermalCompC(cfg_.thermalCompC);
+      sticky_prefs::setFaceDownSleep(cfg_.faceDownSleep);
+      sticky_prefs::setClockScrubMin(cfg_.clockScrubMin);
+      sticky_prefs::setLowBatCutoffPct(cfg_.lowBatCutoffPct);
+      sticky_prefs::setRotateSec(cfg_.rotateSec);
+      sticky_prefs::setImuTapWake(cfg_.imuTapWake);
       sticky_prefs::setSleepMode(cfg_.sleepMode == 1 ? sticky_prefs::SleepMode::CustomImage
                                                      : sticky_prefs::SleepMode::Calendar);
       sticky_prefs::setClockViewMode(cfg_.clockView == 1 ? sticky_prefs::ClockViewMode::MemoView
@@ -926,14 +1441,16 @@ class WebStudioSession {
         "/api/sleep-image", HTTP_POST,
         [this]() {
           touchActivity();
-          if (uploadTooBig_ || uploadLen_ != kSleepBinBytes || !uploadBuf_) {
+          if (!authorizeAdminRequest()) { uploadBuf_.reset(); uploadLen_ = 0; return; }
+          const bool validLen = (uploadLen_ == kSleepBinBytes || uploadLen_ == kSleepGray4Bytes);
+          if (uploadTooBig_ || !validLen || !uploadBuf_) {
             uploadBuf_.reset();
             uploadLen_ = 0;
-            server_->send(400, "application/json", "{\"ok\":false,\"error\":\"need 48000 bytes\"}");
+            server_->send(400, "application/json", "{\"ok\":false,\"error\":\"need 48000 or 96000 bytes\"}");
             return;
           }
-          sticky_sd_bridge::writeBinaryExact(sticky_sleep_image::kSdSleepBinPath, uploadBuf_.get(), kSleepBinBytes);
-          sticky_sleep_image::saveToFlash(uploadBuf_.get(), sticky_sleep_image::kFlagOriginSd);
+          sticky_sd_bridge::writeBinaryExact(sticky_sleep_image::kSdSleepBinPath, uploadBuf_.get(), uploadLen_);
+          sticky_sleep_image::saveToFlashEx(uploadBuf_.get(), uploadLen_, sticky_sleep_image::kFlagOriginSd);
           uploadBuf_.reset();
           uploadLen_ = 0;
           cfg_.sleepMode = 1;
@@ -947,14 +1464,20 @@ class WebStudioSession {
           HTTPUpload& up = server_->upload();
           touchActivity();
           if (up.status == UPLOAD_FILE_START) {
+            if (!isAdminAuthorized()) {
+              uploadBuf_.reset();
+              uploadLen_ = 0;
+              uploadTooBig_ = true;
+              return;
+            }
             uploadBuf_.reset(static_cast<uint8_t*>(
-                heap_caps_malloc(kSleepBinBytes, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT)));
-            if (!uploadBuf_) uploadBuf_.reset(new (std::nothrow) uint8_t[kSleepBinBytes]);
+                heap_caps_malloc(kSleepGray4Bytes, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT)));
+            if (!uploadBuf_) uploadBuf_.reset(new (std::nothrow) uint8_t[kSleepGray4Bytes]);
             uploadLen_ = 0;
             uploadTooBig_ = !uploadBuf_;
           } else if (up.status == UPLOAD_FILE_WRITE) {
             if (!uploadTooBig_ && uploadBuf_) {
-              if (uploadLen_ + up.currentSize > kSleepBinBytes) {
+              if (uploadLen_ + up.currentSize > kSleepGray4Bytes) {
                 uploadTooBig_ = true;
               } else {
                 memcpy(uploadBuf_.get() + uploadLen_, up.buf, up.currentSize);
@@ -966,6 +1489,7 @@ class WebStudioSession {
 
     server_->on("/api/sleep-image/clear", HTTP_POST, [this]() {
       touchActivity();
+      if (!authorizeAdminRequest()) return;
       sticky_sd_bridge::removeFileIfExists(sticky_sleep_image::kSdSleepBinPath);
       sticky_sleep_image::clearFlash();
       cfg_.sleepMode = 0;
@@ -978,6 +1502,7 @@ class WebStudioSession {
 
     server_->on("/api/memo/update", HTTP_POST, [this]() {
       touchActivity();
+      if (!authorizeAdminRequest()) return;
       JsonDocument doc;
       if (deserializeJson(doc, server_->arg("plain")) != DeserializationError::Ok) {
         server_->send(400, "application/json", "{\"ok\":false,\"error\":\"bad json\"}");
@@ -990,6 +1515,7 @@ class WebStudioSession {
 
     server_->on("/api/memo/delete", HTTP_POST, [this]() {
       touchActivity();
+      if (!authorizeAdminRequest()) return;
       JsonDocument doc;
       if (deserializeJson(doc, server_->arg("plain")) != DeserializationError::Ok) {
         server_->send(400, "application/json", "{\"ok\":false,\"error\":\"bad json\"}");
@@ -1014,6 +1540,7 @@ class WebStudioSession {
 
     server_->on("/api/wifi", HTTP_POST, [this]() {
       touchActivity();
+      if (!authorizeAdminRequest()) return;
       JsonDocument doc;
       if (deserializeJson(doc, server_->arg("plain")) != DeserializationError::Ok) {
         server_->send(400, "application/json", "{\"ok\":false,\"error\":\"bad json\"}");
@@ -1081,6 +1608,7 @@ class WebStudioSession {
 
     server_->on("/api/ha-config", HTTP_POST, [this]() {
       touchActivity();
+      if (!authorizeAdminRequest()) return;
       JsonDocument doc;
       if (deserializeJson(doc, server_->arg("plain")) != DeserializationError::Ok) {
         server_->send(400, "application/json", "{\"ok\":false,\"error\":\"bad json\"}");
@@ -1115,6 +1643,7 @@ class WebStudioSession {
 
     server_->on("/api/queue/flush", HTTP_POST, [this]() {
       touchActivity();
+      if (!authorizeAdminRequest()) return;
       int rem = sticky_sd_bridge::countQueuedWavs();
       int flushed = (cb_.flushQueue && staConnected_) ? cb_.flushQueue(&rem) : 0;
       JsonDocument doc;
@@ -1140,6 +1669,7 @@ class WebStudioSession {
 
     server_->on("/api/stocks", HTTP_POST, [this]() {
       touchActivity();
+      if (!authorizeAdminRequest()) return;
       const bool ok = cb_.setStocksJson && cb_.setStocksJson(server_->arg("plain").c_str());
       dirtyScreen_ = true;
       server_->send(ok ? 200 : 400, "application/json",
@@ -1170,6 +1700,7 @@ class WebStudioSession {
 
     server_->on("/api/reader-settings", HTTP_POST, [this]() {
       touchActivity();
+      if (!authorizeAdminRequest()) return;
       JsonDocument patch;
       if (deserializeJson(patch, server_->arg("plain")) != DeserializationError::Ok) {
         server_->send(400, "application/json", "{\"ok\":false,\"error\":\"bad json\"}");
@@ -1223,8 +1754,14 @@ class WebStudioSession {
         "/api/sd/upload", HTTP_POST,
         [this]() {
           touchActivity();
+          if (!authorizeAdminRequest()) { if (sdUploadFile_) sdUploadFile_.close(); sdUploadMount_.reset(); sdUploadOk_ = false; return; }
           if (sdUploadFile_) sdUploadFile_.close();
+          if (!sdUploadOk_ && !sdUploadTmpPath_.empty() && sdUploadMount_ && sdUploadMount_->ok()) {
+            if (SD.exists(sdUploadTmpPath_.c_str())) SD.remove(sdUploadTmpPath_.c_str());
+          }
           sdUploadMount_.reset();
+          sdUploadTmpPath_.clear();
+          sdUploadFinalPath_.clear();
           const bool ok = sdUploadOk_;
           sdUploadOk_ = false;
           server_->send(ok ? 200 : 500, "application/json",
@@ -1237,6 +1774,9 @@ class WebStudioSession {
             if (sdUploadFile_) sdUploadFile_.close();
             sdUploadMount_.reset();
             sdUploadOk_ = false;
+            if (!isAdminAuthorized()) return;
+            sdUploadTmpPath_.clear();
+            sdUploadFinalPath_.clear();
             String dir = server_->hasArg("dir") ? server_->arg("dir") : "/books";
             if (!dir.startsWith("/") || dir.indexOf("..") >= 0) dir = "/books";
             String fname = up.filename;
@@ -1252,7 +1792,10 @@ class WebStudioSession {
               return;
             }
             String fullPath = (dir == "/") ? ("/" + fname) : (dir + "/" + fname);
-            sdUploadFile_ = SD.open(fullPath.c_str(), FILE_WRITE);
+            sdUploadFinalPath_ = fullPath.c_str();
+            sdUploadTmpPath_ = sdUploadFinalPath_ + ".tmp";
+            if (SD.exists(sdUploadTmpPath_.c_str())) SD.remove(sdUploadTmpPath_.c_str());
+            sdUploadFile_ = SD.open(sdUploadTmpPath_.c_str(), FILE_WRITE);
             sdUploadOk_ = static_cast<bool>(sdUploadFile_);
           } else if (up.status == UPLOAD_FILE_WRITE) {
             if (sdUploadOk_ && sdUploadFile_ && up.currentSize > 0) {
@@ -1260,21 +1803,392 @@ class WebStudioSession {
                 sdUploadOk_ = false;
               }
             }
-          } else if (up.status == UPLOAD_FILE_END || up.status == UPLOAD_FILE_ABORTED) {
-            if (sdUploadFile_) sdUploadFile_.close();
+          } else if (up.status == UPLOAD_FILE_END) {
+            if (sdUploadFile_) {
+              sdUploadFile_.flush();
+              sdUploadFile_.close();
+            }
+            if (sdUploadOk_ && sdUploadMount_ && sdUploadMount_->ok() && !sdUploadTmpPath_.empty() &&
+                !sdUploadFinalPath_.empty()) {
+              if (SD.exists(sdUploadFinalPath_.c_str())) SD.remove(sdUploadFinalPath_.c_str());
+              if (!SD.rename(sdUploadTmpPath_.c_str(), sdUploadFinalPath_.c_str())) {
+                sdUploadOk_ = false;
+                if (SD.exists(sdUploadTmpPath_.c_str())) SD.remove(sdUploadTmpPath_.c_str());
+              }
+            } else if (!sdUploadTmpPath_.empty() && sdUploadMount_ && sdUploadMount_->ok()) {
+              if (SD.exists(sdUploadTmpPath_.c_str())) SD.remove(sdUploadTmpPath_.c_str());
+            }
             sdUploadMount_.reset();
-            if (up.status == UPLOAD_FILE_ABORTED) sdUploadOk_ = false;
+          } else if (up.status == UPLOAD_FILE_ABORTED) {
+            if (sdUploadFile_) sdUploadFile_.close();
+            if (!sdUploadTmpPath_.empty() && sdUploadMount_ && sdUploadMount_->ok()) {
+              if (SD.exists(sdUploadTmpPath_.c_str())) SD.remove(sdUploadTmpPath_.c_str());
+            }
+            sdUploadMount_.reset();
+            sdUploadOk_ = false;
           }
         });
 
+
+    server_->on(
+        "/api/clock-scene", HTTP_POST,
+        [this]() {
+          touchActivity();
+          if (!authorizeAdminRequest()) { uploadBuf_.reset(); uploadLen_ = 0; return; }
+          constexpr size_t kSceneBytes = 8u + 432u * 152u;
+          const bool validHdr = uploadBuf_ && uploadLen_ == kSceneBytes &&
+                                uploadBuf_[0] == 'S' && uploadBuf_[1] == 'T' &&
+                                uploadBuf_[2] == 'K' && uploadBuf_[3] == 'S';
+          if (uploadTooBig_ || !validHdr) {
+            uploadBuf_.reset();
+            uploadLen_ = 0;
+            server_->send(400, "application/json", "{\"ok\":false,\"error\":\"invalid scene size\"}");
+            return;
+          }
+          const bool ok = sticky_sd_bridge::writeBinaryExact(
+              "/sticky/clock_scene.bin", uploadBuf_.get(), kSceneBytes);
+          uploadBuf_.reset();
+          uploadLen_ = 0;
+          if (ok) {
+            cfg_.clockSceneMode = 1;
+            sticky_prefs::setClockSceneMode(1);
+            cfg_.prefsRev = sticky_prefs::bumpPrefsRev();
+            sticky_sd_bridge::saveOta0Preferences(cfg_);
+            if (cb_.onPrefsUpdated) cb_.onPrefsUpdated(cfg_);
+            dirtyScreen_ = true;
+          }
+          server_->send(ok ? 200 : 500, "application/json",
+                        ok ? "{\"ok\":true}" : "{\"ok\":false,\"error\":\"sd write failed\"}");
+        },
+        [this]() {
+          constexpr size_t kSceneBytes = 8u + 432u * 152u;
+          HTTPUpload& up = server_->upload();
+          touchActivity();
+          if (up.status == UPLOAD_FILE_START) {
+            if (!isAdminAuthorized()) {
+              uploadBuf_.reset();
+              uploadLen_ = 0;
+              uploadTooBig_ = true;
+              return;
+            }
+            uploadBuf_.reset(static_cast<uint8_t*>(
+                heap_caps_malloc(kSceneBytes, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT)));
+            if (!uploadBuf_) uploadBuf_.reset(new (std::nothrow) uint8_t[kSceneBytes]);
+            uploadLen_ = 0;
+            uploadTooBig_ = !uploadBuf_;
+          } else if (up.status == UPLOAD_FILE_WRITE) {
+            if (!uploadTooBig_ && uploadBuf_) {
+              if (uploadLen_ + up.currentSize > kSceneBytes) {
+                uploadTooBig_ = true;
+              } else {
+                memcpy(uploadBuf_.get() + uploadLen_, up.buf, up.currentSize);
+                uploadLen_ += up.currentSize;
+              }
+            }
+          }
+        });
+
+    server_->on("/api/clock-scene", HTTP_DELETE, [this]() {
+      touchActivity();
+      if (!authorizeAdminRequest()) return;
+      cfg_.clockSceneMode = 0;
+      sticky_prefs::setClockSceneMode(0);
+      cfg_.prefsRev = sticky_prefs::bumpPrefsRev();
+      sticky_sd_bridge::saveOta0Preferences(cfg_);
+      sticky_sd_bridge::deleteSdPath("/sticky/clock_scene.bin");
+      if (cb_.onPrefsUpdated) cb_.onPrefsUpdated(cfg_);
+      dirtyScreen_ = true;
+      server_->send(200, "application/json", "{\"ok\":true}");
+    });
+
+    server_->on("/api/clock-photos", HTTP_GET, [this]() {
+      touchActivity();
+      sticky_photo_clock::PhotoClockConfig pcfg;
+      sticky_photo_clock::loadConfig(pcfg);
+      std::vector<std::string> names;
+      sticky_photo_clock::listPhotos(names);
+      JsonDocument doc;
+      doc["ok"] = true;
+      JsonObject c = doc["config"].to<JsonObject>();
+      c["style"] = pcfg.style;
+      c["cx_pct"] = pcfg.cxPct;
+      c["cy_pct"] = pcfg.cyPct;
+      c["size_pct"] = pcfg.sizePct;
+      c["show_astro"] = pcfg.showAstro;
+      c["show_date"] = pcfg.showDate;
+      c["show_lunar"] = pcfg.showLunar;
+      c["show_env"] = pcfg.showEnv;
+      c["rotate_mode"] = pcfg.rotateMode;
+      c["photo_idx"] = pcfg.photoIdx;
+      JsonArray arr = doc["photos"].to<JsonArray>();
+      for (const auto& n : names) arr.add(n);
+      std::string out;
+      serializeJson(doc, out);
+      server_->send(200, "application/json", out.c_str());
+    });
+
+    server_->on(
+        "/api/clock-photos/upload", HTTP_POST,
+        [this]() {
+          touchActivity();
+          if (!authorizeAdminRequest()) { uploadBuf_.reset(); uploadLen_ = 0; return; }
+          if (uploadTooBig_ || uploadLen_ != kSleepGray4Bytes || !uploadBuf_) {
+            uploadBuf_.reset();
+            uploadLen_ = 0;
+            server_->send(400, "application/json", "{\"ok\":false,\"error\":\"need 96000 bytes 4G photo\"}");
+            return;
+          }
+          char path[96];
+          snprintf(path, sizeof(path), "%s/ph_%lu.bin", sticky_photo_clock::kPhotoDir,
+                   static_cast<unsigned long>(millis()));
+          const bool ok = sticky_sd_bridge::writeBinaryExact(path, uploadBuf_.get(), kSleepGray4Bytes);
+          uploadBuf_.reset();
+          uploadLen_ = 0;
+          server_->send(ok ? 200 : 500, "application/json",
+                        ok ? "{\"ok\":true}" : "{\"ok\":false,\"error\":\"sd write failed\"}");
+        },
+        [this]() {
+          HTTPUpload& up = server_->upload();
+          touchActivity();
+          if (up.status == UPLOAD_FILE_START) {
+            if (!isAdminAuthorized()) {
+              uploadBuf_.reset();
+              uploadLen_ = 0;
+              uploadTooBig_ = true;
+              return;
+            }
+            uploadBuf_.reset(static_cast<uint8_t*>(
+                heap_caps_malloc(kSleepGray4Bytes, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT)));
+            if (!uploadBuf_) uploadBuf_.reset(new (std::nothrow) uint8_t[kSleepGray4Bytes]);
+            uploadLen_ = 0;
+            uploadTooBig_ = !uploadBuf_;
+          } else if (up.status == UPLOAD_FILE_WRITE) {
+            if (!uploadTooBig_ && uploadBuf_) {
+              if (uploadLen_ + up.currentSize > kSleepGray4Bytes) {
+                uploadTooBig_ = true;
+              } else {
+                memcpy(uploadBuf_.get() + uploadLen_, up.buf, up.currentSize);
+                uploadLen_ += up.currentSize;
+              }
+            }
+          }
+        });
+
+    server_->on("/api/clock-photos/config", HTTP_POST, [this]() {
+      touchActivity();
+      if (!authorizeAdminRequest()) return;
+      JsonDocument doc;
+      if (deserializeJson(doc, server_->arg("plain")) != DeserializationError::Ok) {
+        server_->send(400, "application/json", "{\"ok\":false,\"error\":\"bad json\"}");
+        return;
+      }
+      sticky_photo_clock::PhotoClockConfig pcfg;
+      sticky_photo_clock::loadConfig(pcfg);
+      if (doc["style"].is<int>()) pcfg.style = static_cast<uint8_t>(doc["style"].as<int>() & 1);
+      if (doc["cx_pct"].is<int>()) pcfg.cxPct = static_cast<uint8_t>(std::max(15, std::min(85, doc["cx_pct"].as<int>())));
+      if (doc["cy_pct"].is<int>()) pcfg.cyPct = static_cast<uint8_t>(std::max(15, std::min(85, doc["cy_pct"].as<int>())));
+      if (doc["size_pct"].is<int>()) pcfg.sizePct = static_cast<uint8_t>(std::max(0, std::min(100, doc["size_pct"].as<int>())));
+      if (doc["show_astro"].is<bool>()) pcfg.showAstro = doc["show_astro"].as<bool>();
+      if (doc["show_date"].is<bool>()) pcfg.showDate = doc["show_date"].as<bool>();
+      if (doc["show_lunar"].is<bool>()) pcfg.showLunar = doc["show_lunar"].as<bool>();
+      if (doc["show_env"].is<bool>()) pcfg.showEnv = doc["show_env"].as<bool>();
+      if (doc["rotate_mode"].is<int>()) pcfg.rotateMode = static_cast<uint8_t>(std::max(0, std::min(2, doc["rotate_mode"].as<int>())));
+      const bool ok = sticky_photo_clock::saveConfig(pcfg);
+      if (ok && (doc["enable_mode"] | false)) {
+        cfg_.clockSceneMode = 2;
+        sticky_prefs::setClockSceneMode(2);
+        cfg_.prefsRev = sticky_prefs::bumpPrefsRev();
+        sticky_sd_bridge::saveOta0Preferences(cfg_);
+        if (cb_.onPrefsUpdated) cb_.onPrefsUpdated(cfg_);
+        dirtyScreen_ = true;
+      }
+      server_->send(ok ? 200 : 500, "application/json",
+                    ok ? "{\"ok\":true}" : "{\"ok\":false,\"error\":\"sd write failed\"}");
+    });
+
+    server_->on("/api/clock-photos/delete", HTTP_POST, [this]() {
+      touchActivity();
+      if (!authorizeAdminRequest()) return;
+      JsonDocument doc;
+      if (deserializeJson(doc, server_->arg("plain")) != DeserializationError::Ok) {
+        server_->send(400, "application/json", "{\"ok\":false,\"error\":\"bad json\"}");
+        return;
+      }
+      const char* nm = doc["name"] | "";
+      if (!nm[0] || strstr(nm, "..") || strchr(nm, '/')) {
+        server_->send(400, "application/json", "{\"ok\":false,\"error\":\"invalid name\"}");
+        return;
+      }
+      char path[128];
+      snprintf(path, sizeof(path), "%s/%s", sticky_photo_clock::kPhotoDir, nm);
+      const bool ok = sticky_sd_bridge::deleteSdPath(path);
+      server_->send(ok ? 200 : 400, "application/json",
+                    ok ? "{\"ok\":true}" : "{\"ok\":false,\"error\":\"delete failed\"}");
+    });
+
+    server_->on(
+        "/api/ota-flash", HTTP_POST,
+        [this]() {
+          touchActivity();
+          if (!authorizeAdminRequest()) {
+            if (otaHandle_) {
+              esp_ota_abort(otaHandle_);
+              otaHandle_ = 0;
+            }
+            otaOk_ = false;
+            return;
+          }
+          const bool doReboot = (server_->arg("reboot") == "1");
+          if (!otaOk_ || !otaPart_ || otaBytes_ == 0) {
+            if (otaHandle_) {
+              esp_ota_abort(otaHandle_);
+              otaHandle_ = 0;
+            }
+            server_->send(400, "application/json", "{\"ok\":false,\"error\":\"ota flash failed\"}");
+            return;
+          }
+          if (esp_ota_end(otaHandle_) != ESP_OK) {
+            otaHandle_ = 0;
+            server_->send(500, "application/json", "{\"ok\":false,\"error\":\"ota verify failed\"}");
+            return;
+          }
+          otaHandle_ = 0;
+          if (doReboot) {
+            esp_ota_set_boot_partition(otaPart_);
+          }
+          server_->send(200, "application/json", "{\"ok\":true}");
+          if (doReboot) {
+            delay(250);
+            ESP.restart();
+          }
+        },
+        [this]() {
+          HTTPUpload& up = server_->upload();
+          touchActivity();
+          if (up.status == UPLOAD_FILE_START) {
+            if (otaHandle_) {
+              esp_ota_abort(otaHandle_);
+              otaHandle_ = 0;
+            }
+            otaBytes_ = 0;
+            otaPart_ = nullptr;
+            if (!isAdminAuthorized()) {
+              otaOk_ = false;
+              return;
+            }
+            const int slot = server_->arg("slot").toInt();
+            const esp_partition_subtype_t sub =
+                (slot == 2) ? ESP_PARTITION_SUBTYPE_APP_OTA_2 : ESP_PARTITION_SUBTYPE_APP_OTA_1;
+            otaPart_ = esp_partition_find_first(ESP_PARTITION_TYPE_APP, sub, nullptr);
+            const esp_partition_t* running = esp_ota_get_running_partition();
+            otaOk_ = (otaPart_ != nullptr && otaPart_ != running &&
+                      esp_ota_begin(otaPart_, OTA_SIZE_UNKNOWN, &otaHandle_) == ESP_OK);
+          } else if (up.status == UPLOAD_FILE_WRITE) {
+            if (otaOk_ && otaHandle_ && up.currentSize > 0) {
+              if (otaBytes_ == 0 && up.buf[0] != 0xE9) {
+                otaOk_ = false;
+                esp_ota_abort(otaHandle_);
+                otaHandle_ = 0;
+                return;
+              }
+              if (esp_ota_write(otaHandle_, up.buf, up.currentSize) == ESP_OK) {
+                otaBytes_ += up.currentSize;
+              } else {
+                otaOk_ = false;
+              }
+            }
+          } else if (up.status == UPLOAD_FILE_ABORTED) {
+            otaOk_ = false;
+            if (otaHandle_) {
+              esp_ota_abort(otaHandle_);
+              otaHandle_ = 0;
+            }
+          }
+        });
+
+    server_->on("/api/time", HTTP_POST, [this]() {
+      touchActivity();
+      if (!authorizeAdminRequest()) return;
+      JsonDocument doc;
+      if (deserializeJson(doc, server_->arg("plain")) != DeserializationError::Ok) {
+        server_->send(400, "application/json", "{\"ok\":false,\"error\":\"bad json\"}");
+        return;
+      }
+      const uint32_t ep = doc["epoch"] | 0u;
+      if (ep < sticky_time::kMinValidEpoch) {
+        server_->send(400, "application/json", "{\"ok\":false,\"error\":\"invalid epoch\"}");
+        return;
+      }
+      struct timeval tv{};
+      tv.tv_sec = static_cast<time_t>(ep);
+      settimeofday(&tv, nullptr);
+#if SOC_I2C_NUM > 1
+      Wire1.begin(sticky_board::kPinSensorSda, sticky_board::kPinSensorScl, 400000);
+      sticky_time::writePcf8563Utc(static_cast<time_t>(ep), Wire1);
+#else
+      Wire.begin(sticky_board::kPinSensorSda, sticky_board::kPinSensorScl, 400000);
+      sticky_time::writePcf8563Utc(static_cast<time_t>(ep), Wire);
+#endif
+      if (doc["timezone"].is<const char*>()) {
+        const char* tz = doc["timezone"] | "";
+        if (tz[0] != '\0') {
+          snprintf(cfg_.timezone, sizeof(cfg_.timezone), "%s", tz);
+          sticky_sd_bridge::saveOta0Preferences(cfg_);
+        }
+      }
+      dirtyScreen_ = true;
+      server_->send(200, "application/json", "{\"ok\":true}");
+    });
+
+    server_->on("/api/factory-reset", HTTP_POST, [this]() {
+      touchActivity();
+      if (!authorizeAdminRequest()) return;
+      nvs_handle_t h = 0;
+      if (nvs_open(sticky_i18n::kSharedNvsNs, NVS_READWRITE, &h) == ESP_OK) {
+        nvs_erase_all(h);
+        nvs_commit(h);
+        nvs_close(h);
+      }
+      sticky_sd_bridge::removeFileIfExists(sticky_sd_bridge::kOta0ConfigPath);
+      if (cb_.onFactoryReset) cb_.onFactoryReset();
+      server_->send(200, "application/json", "{\"ok\":true}");
+      delay(250);
+      ESP.restart();
+    });
+
+    server_->on("/api/ble-clear-bonds", HTTP_POST, [this]() {
+      touchActivity();
+      if (!authorizeAdminRequest()) return;
+      bool ok = false;
+      if (NimBLEDevice::isInitialized()) {
+        ok = NimBLEDevice::deleteAllBonds();
+      } else {
+        nvs_handle_t bh = 0;
+        const esp_err_t err = nvs_open("nimble_bond", NVS_READWRITE, &bh);
+        if (err == ESP_OK) {
+          ok = (nvs_erase_all(bh) == ESP_OK && nvs_commit(bh) == ESP_OK);
+          nvs_close(bh);
+        } else if (err == ESP_ERR_NVS_NOT_FOUND) {
+          ok = true;
+        }
+      }
+      server_->send(ok ? 200 : 500, "application/json",
+                    ok ? "{\"ok\":true}" : "{\"ok\":false,\"error\":\"ble bond clear failed\"}");
+    });
+
     server_->on("/api/sd/delete", HTTP_POST, [this]() {
       touchActivity();
+      if (!authorizeAdminRequest()) return;
       JsonDocument doc;
       if (deserializeJson(doc, server_->arg("plain")) != DeserializationError::Ok) {
         server_->send(400, "application/json", "{\"ok\":false,\"error\":\"bad json\"}");
         return;
       }
       const char* p = doc["path"] | "";
+      if (!p[0] || p[0] != '/' || strcmp(p, "/") == 0 || strstr(p, "..") != nullptr) {
+        server_->send(400, "application/json", "{\"ok\":false,\"error\":\"invalid path\"}");
+        return;
+      }
       const bool ok = sticky_sd_bridge::deleteSdPath(p);
       server_->send(ok ? 200 : 400, "application/json",
                     ok ? "{\"ok\":true}" : "{\"ok\":false,\"error\":\"delete failed\"}");

@@ -301,13 +301,13 @@ def _load_weather_context_snippet() -> str:
 
 
 _DEV_CODE_MAP = {
-    "L0": ("light", "light.living_desk_lamp"),
-    "L1": ("light", "light.dining_room_light"),
-    "L2": ("light", "light.bedroom_desk_lamp"),
-    "L3": ("light", "light.room_ceiling_light"),
-    "F": ("fan", "fan.smart_air_circulator"),
-    "S": ("media_player", "media_player.smart_voice_speaker"),
-    "V": ("vacuum", "vacuum.smart_robot_cleaner"),
+    "L0": ("light", os.environ.get("HA_LIGHT_0", "light.living_desk_lamp")),
+    "L1": ("light", os.environ.get("HA_LIGHT_1", "light.dining_room_light")),
+    "L2": ("light", os.environ.get("HA_LIGHT_2", "light.bedroom_desk_lamp")),
+    "L3": ("light", os.environ.get("HA_LIGHT_3", "light.room_ceiling_light")),
+    "F": ("fan", os.environ.get("HA_FAN_ENTITY", "fan.smart_air_circulator")),
+    "S": ("media_player", os.environ.get("HA_SPEAKER_ENTITY", "media_player.smart_voice_speaker")),
+    "V": ("vacuum", os.environ.get("HA_VACUUM_ENTITY", "vacuum.living_room_robot")),
     "M": ("script", "script.play_smart_music"),
     "M0": ("script", "script.stop_smart_music"),
 }
@@ -1090,7 +1090,7 @@ class NoteServer:
                 "pages": snap["pages"],
                 "us_night_page": cfg.get("us_night_page", {}),
                 "memos": load_recent_memos(limit=50),
-                "has_sleep_image": SLEEP_BIN_FILE.is_file() and SLEEP_BIN_FILE.stat().st_size == 48000,
+                "has_sleep_image": SLEEP_BIN_FILE.is_file() and SLEEP_BIN_FILE.stat().st_size in (48000, 96000),
             }
         )
 
@@ -1130,6 +1130,7 @@ class NoteServer:
         reader = await request.multipart()
         img_bytes = b""
         fit = "crop"
+        mode = "gray4"
         invert = False
         usb_push = False
         while True:
@@ -1140,6 +1141,8 @@ class NoteServer:
                 img_bytes = await part.read(decode=False)
             elif part.name == "fit":
                 fit = (await part.text()).strip() or "crop"
+            elif part.name == "mode":
+                mode = (await part.text()).strip().lower() or "gray4"
             elif part.name == "invert":
                 invert = (await part.text()).strip().lower() in ("true", "1", "yes")
             elif part.name == "usb_push":
@@ -1149,8 +1152,12 @@ class NoteServer:
         try:
             src_img = Image.open(io.BytesIO(img_bytes))
             gray = sleep_img_lib.prepare_portrait(src_img, fit=fit, invert=invert)
-            bw = sleep_img_lib.quantize_portrait(gray, dither="floyd")
-            panel_bin = sleep_img_lib.portrait_to_panel_1bit(bw)
+            if mode == "1bit":
+                bw = sleep_img_lib.quantize_portrait(gray, dither="floyd")
+                panel_bin = sleep_img_lib.portrait_to_panel_1bit(bw)
+            else:
+                g4 = sleep_img_lib.quantize_portrait_gray4(gray)
+                panel_bin = sleep_img_lib.portrait_to_panel_gray4(g4)
         except Exception as exc:
             return web.json_response({"ok": False, "error": f"image decode failed: {exc}"}, status=400)
 
@@ -1180,10 +1187,22 @@ class NoteServer:
     async def handle_studio_sleep_image_png(self, request: web.Request) -> web.Response:
         if not self._authorized(request, self.sync_token, allow_query_token=True):
             return web.json_response({"ok": False, "error": "unauthorized"}, status=401)
-        if not SLEEP_BIN_FILE.is_file() or SLEEP_BIN_FILE.stat().st_size != 48000:
+        if not SLEEP_BIN_FILE.is_file() or SLEEP_BIN_FILE.stat().st_size not in (48000, 96000):
             return web.Response(status=404)
         panel_bin = SLEEP_BIN_FILE.read_bytes()
-        img_panel = Image.frombytes("1", (800, 480), panel_bin)
+        if len(panel_bin) == 96000:
+            lsb, msb = panel_bin[:48000], panel_bin[48000:]
+            lum_lut = {0: 0, 1: 170, 2: 85, 3: 255}
+            out_px = bytearray(800 * 480)
+            for idx_b in range(48000):
+                bl, bm = lsb[idx_b], msb[idx_b]
+                base = idx_b * 8
+                for bit in range(8):
+                    hw = (((bm >> (7 - bit)) & 1) << 1) | ((bl >> (7 - bit)) & 1)
+                    out_px[base + bit] = lum_lut[hw]
+            img_panel = Image.frombytes("L", (800, 480), bytes(out_px))
+        else:
+            img_panel = Image.frombytes("1", (800, 480), panel_bin)
         portrait = img_panel.transpose(Image.ROTATE_270)
         buf = io.BytesIO()
         portrait.save(buf, format="PNG")
@@ -1192,7 +1211,7 @@ class NoteServer:
     async def handle_sleep_bin(self, request: web.Request) -> web.Response:
         if not self._authorized(request, self.sync_token):
             return web.json_response({"ok": False, "error": "unauthorized"}, status=401)
-        if not SLEEP_BIN_FILE.is_file() or SLEEP_BIN_FILE.stat().st_size != 48000:
+        if not SLEEP_BIN_FILE.is_file() or SLEEP_BIN_FILE.stat().st_size not in (48000, 96000):
             return web.Response(status=404)
         return web.Response(body=SLEEP_BIN_FILE.read_bytes(), content_type="application/octet-stream")
 

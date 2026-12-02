@@ -532,13 +532,14 @@ class Canvas {
     for (int i = 1; i < count; ++i) {
       const int curX = x + (i * (w - 1)) / (count - 1);
       const int curY = y + h - 2 - ((vals[i] - mn) * (h - 4)) / span;
-      // G1 fill below trend segment
+      // G1 fill below trend segment (pure integer interpolation + vertical span fill)
+      const int dx = curX - prevX;
+      const int dy = curY - prevY;
+      const int botY = y + h;
       for (int fx = prevX; fx <= curX; ++fx) {
-        const float t = (curX == prevX) ? 0.0f : static_cast<float>(fx - prevX) / static_cast<float>(curX - prevX);
-        const int fy = prevY + static_cast<int>(std::lround(t * static_cast<float>(curY - prevY)));
-        for (int yy = fy + 1; yy < y + h; ++yy) {
-          setPixelColor(fx, yy, sticky_ui_theme::G1);
-        }
+        const int fy = (dx == 0) ? curY : (prevY + ((fx - prevX) * dy + (dy >= 0 ? dx / 2 : -dx / 2)) / dx);
+        const int fillH = botY - (fy + 1);
+        if (fillH > 0) drawVLineColor(fx, fy + 1, fillH, 1, sticky_ui_theme::G1);
       }
       drawLineColor(prevX, prevY, curX, curY, sticky_ui_theme::G3);
       drawLineColor(prevX, prevY + 1, curX, curY + 1, sticky_ui_theme::G3);
@@ -884,7 +885,7 @@ class Canvas {
 
   void invalidatePrevFrame() { prevValid_ = false; }
 
-  void present4G() {
+  void present4G(bool fullClearBase = false) {
     const unsigned long t0 = millis();
     uint8_t* msb = disp_.getFrameBuffer();
     if (!grayEnabled_ || !lsb_ || !msb) {
@@ -895,7 +896,9 @@ class Canvas {
       return;
     }
     disp_.displayGrayscaleBase(freeink::GrayscaleMode::Absolute,
-                               freeink::FreeInkDisplay::HALF_REFRESH, false);
+                               fullClearBase ? freeink::FreeInkDisplay::FULL_REFRESH
+                                             : freeink::FreeInkDisplay::HALF_REFRESH,
+                               false);
     disp_.copyGrayscaleLsbBuffers(lsb_);
     disp_.copyGrayscaleMsbBuffers(msb);
     disp_.displayGrayBuffer(false, nullptr, true);
@@ -949,6 +952,21 @@ class Canvas {
       lastPartialMs_ = millis();
       epdMs_ += static_cast<uint32_t>(lastPartialMs_ - t0);
     }
+  }
+
+
+  // Hybrid 4G-Base + 1-Bit Window Partial Update:
+  // Seeds 0xFF everywhere outside the 8px-aligned window (so 1->1 = 0V preserves 4G artwork),
+  // seeds `prevWinFb48k` inside the window, then runs a crisp 1-bit windowed partial refresh.
+  void presentWindowOnGray4Base(int lx, int ly, int lw, int lh, const uint8_t* prevWinFb48k) {
+    uint8_t* curFb = disp_.getFrameBuffer();
+    if (!curFb || !prevWinFb48k) {
+      presentWindowLogical(lx, ly, lw, lh);
+      return;
+    }
+    disp_.seedRetainedFrame(prevWinFb48k, kFrameBytes);
+    disp_.clearGrayscaleStateForWindow();
+    presentWindowLogical(lx, ly, lw, lh);
   }
 
   // Diffs the active 1-bit framebuffer against prevFb_ and refreshes ONLY the

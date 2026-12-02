@@ -87,6 +87,17 @@ inline uint8_t readOrientationCode(TwoWire& wire = Wire) {
   return (ax >= 0) ? 1 : 3;
 }
 
+
+// Returns true when screen is placed face-down on a flat surface (Z-axis <= -0.76g).
+inline bool isFaceDown(TwoWire& wire = Wire) {
+  uint8_t raw[6] = {0};
+  if (!readRegs(wire, kRegOutXL, raw, 6)) return false;
+  const int16_t ax = static_cast<int16_t>(static_cast<uint16_t>(raw[0]) | (static_cast<uint16_t>(raw[1]) << 8));
+  const int16_t ay = static_cast<int16_t>(static_cast<uint16_t>(raw[2]) | (static_cast<uint16_t>(raw[3]) << 8));
+  const int16_t az = static_cast<int16_t>(static_cast<uint16_t>(raw[4]) | (static_cast<uint16_t>(raw[5]) << 8));
+  return (az < -12500) && (std::abs(ax) < 5500) && (std::abs(ay) < 5500);
+}
+
 // Configure 416Hz Double-Tap routed to INT1 (GPIO7) as active-LOW pulse for EXT1 ANY_LOW wakeup.
 // Returns true ONLY if IMU is configured and GPIO7 rests cleanly at HIGH.
 inline bool armDoubleTapWakeActiveLow(TwoWire& wire = Wire) {

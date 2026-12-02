@@ -889,7 +889,7 @@ index 30cd81b..d6c52e4 100644
  
  #ifdef ENABLE_SERIAL_LOG
  #ifdef CROSSPOINT_WAIT_FOR_USB_SERIAL
-@@ -775,9 +892,149 @@ void setup() {
+@@ -775,9 +892,161 @@ void setup() {
      SETTINGS.readerMenuStyle = CrossPointSettings::READER_MENU_TOOLBAR;
    }
    SETTINGS.loadFromFile();
@@ -956,15 +956,27 @@ index 30cd81b..d6c52e4 100644
 +      Storage.writeFile("/sticky/wifi_profiles.json", wifiJson);
 +    }
 +  }
++  bool hasHealthyTcFont = false;
 +  if (Storage.exists("/fonts/NotoSansTC/NotoSansTC-Regular.otf")) {
-+    bool fontDirty = false;
-+    if (SETTINGS.sdFontFamilyName[0] == '\0') {
-+      snprintf(SETTINGS.sdFontFamilyName, sizeof(SETTINGS.sdFontFamilyName), "%s", "NotoSansTC");
-+      fontDirty = true;
++    HalFile ff;
++    if (Storage.openFileForRead("FNT", "/fonts/NotoSansTC/NotoSansTC-Regular.otf", ff) && ff.fileSize() > 102400) {
++      hasHealthyTcFont = true;
 +    }
-+    if (SETTINGS.uiFontFamilyName[0] == '\0') {
-+      snprintf(SETTINGS.uiFontFamilyName, sizeof(SETTINGS.uiFontFamilyName), "%s", "NotoSansTC");
-+      fontDirty = true;
++  }
++  {
++    bool fontDirty = false;
++    if (hasHealthyTcFont) {
++      if (SETTINGS.sdFontFamilyName[0] == '\0') {
++        snprintf(SETTINGS.sdFontFamilyName, sizeof(SETTINGS.sdFontFamilyName), "%s", "NotoSansTC");
++        fontDirty = true;
++      }
++      if (SETTINGS.uiFontFamilyName[0] == '\0') {
++        snprintf(SETTINGS.uiFontFamilyName, sizeof(SETTINGS.uiFontFamilyName), "%s", "NotoSansTC");
++        fontDirty = true;
++      }
++    } else {
++      if (strcmp(SETTINGS.sdFontFamilyName, "NotoSansTC") == 0) { SETTINGS.sdFontFamilyName[0] = '\0'; fontDirty = true; }
++      if (strcmp(SETTINGS.uiFontFamilyName, "NotoSansTC") == 0) { SETTINGS.uiFontFamilyName[0] = '\0'; fontDirty = true; }
 +    }
 +    if (fontDirty) {
 +      SETTINGS.saveToFile();
@@ -1017,7 +1029,7 @@ index 30cd81b..d6c52e4 100644
 +#endif
 +    }
 +    (void)firstSettingsBoot;
-+    sticky_cp_i18n::syncBuiltInUiLang(I18N, SETTINGS, activeLoc == sticky_i18n::Locale::EnUs);
++    sticky_cp_i18n::syncBuiltInUiLang(I18N, SETTINGS, !hasHealthyTcFont || activeLoc == sticky_i18n::Locale::EnUs);
 +    if (!appliedSdTz) {
 +#ifdef STICKY_TIMEZONE
 +      sticky_time::ensureTimeZoneApplied(STICKY_TIMEZONE);

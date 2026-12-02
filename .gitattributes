@@ -1,0 +1,10 @@
+# Enforce consistent cross-platform line endings so Windows cmd.exe never breaks .bat files
+* text=auto
+*.bat text eol=crlf
+*.cmd text eol=crlf
+*.sh text eol=lf
+*.py text eol=lf
+*.cpp text eol=lf
+*.h text eol=lf
+*.yaml text eol=lf
+*.json text eol=lf

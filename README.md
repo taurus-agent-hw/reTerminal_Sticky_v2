@@ -1,5 +1,8 @@
 # reTerminal Sticky — 32MB Tri-Boot E-Paper Dashboard, AI Voice Terminal & E-Reader
 
+> **v2.8.2 更新重點**：新增 **4 灰階相框腕錶時鐘**（圓形指針＋可選日月相副盤＋網頁拖拉排版）、**每 10 分鐘十分位數自動 4G 清刷**、**Wi-Fi 遠端 OTA**、**免中樞手機藍芽／電腦 USB 雙向股價同步**（`web_flasher/sync.html` & `start_usb_stock_sync.bat`），以及 Windows 根目錄一鍵保留設定更新工具 **`update_sticky.bat`**（雙擊執行，PowerShell 中請輸入 `.\update_sticky.bat`）。
+
+
 **Languages**: [繁體中文](./README.md) | [简体中文](./README.zh-CN.md) | [English](./README.en.md) | [日本語](./README.ja.md) | [한국어](./README.ko.md) | [Español](./README.es.md) | [Deutsch](./README.de.md) | [Français](./README.fr.md)
 
 [![Target Hardware](https://img.shields.io/badge/Hardware-Seeed%20reTerminal%20Sticky%20(ESP32--S3R8)-2ea44f)](https://www.seeedstudio.com/sticky/docs/zh/device-guide/hardware-overview/)
@@ -9,7 +12,7 @@
 [![Web USB Flasher](https://img.shields.io/badge/Web_Flasher-USB_One--Click-ff6f00?logo=espressif)](https://taurus-agent-hw.github.io/reTerminal_Sticky_v2/flash/)
 [![Buy Me A Coffee](https://img.shields.io/badge/Buy%20Me%20A%20Coffee-taurus.lhw-FFDD00?logo=buy-me-a-coffee&logoColor=black)](https://buymeacoffee.com/taurus.lhw)
 
-針對 **Seeed Studio reTerminal Sticky**（`ESP32-S3R8`, 512KB SRAM / 8MB Octal PSRAM, 32MB QSPI Flash, 3.97" 800×480 4 灰階電子紙, GT911 電容觸控, LSM6DS3TR-C IMU, CH343P USB-UART0, 750mAh 電池）打造的 **三系統雙模（Tri-Boot `v2.7`）** 客製化韌體與 **Raspberry Pi（Home Assistant / Gemini / OpenClaw AI / Caddy HTTPS / BLE）** 全端整合方案。
+針對 **Seeed Studio reTerminal Sticky**（`ESP32-S3R8`, 512KB SRAM / 8MB Octal PSRAM, 32MB QSPI Flash, 3.97" 800×480 4 灰階電子紙, GT911 電容觸控, LSM6DS3TR-C IMU, CH343P USB-UART0, 750mAh 電池）打造的 **三系統雙模（Tri-Boot `v2.6`）** 客製化韌體與 **Raspberry Pi（Home Assistant / Gemini / OpenClaw AI / Caddy HTTPS / BLE）** 全端整合方案。
 
 ---
 
@@ -21,12 +24,7 @@
 | :--- | :--- | :--- | :--- | :--- |
 | **`ota_0`** *(預設)*<br>`0x020000` · `4.00 MB` | **BLE 看板 ＋ CH343P USB 副屏雙模** | BLE Peripheral（主動 `RX WRITE_NR` ＋ `TX_CHAR` 回傳 BQ27220／EPD／喚醒遙測）＋ 台股開盤失聯 Burst Wi-Fi；接 USB 監聽 `UART0 @ 921600` `"STKY"` 幀頭自動切副屏 | 時鐘頁 8px 對齊 `displayWindow` 局刷（去遮罩＋延後 Flash 快取寫入）；股票頁 Mode B 真 4 灰階 | **時間為主軸極簡看板**：頂部純圖示電池（`<=20%` 才示警／USB 閃電）＋右上單一 `≡` 選單鍵＋底部置中 `▬ • • •` 膠囊；放大版**天象天氣拱窗**（日月軌道與下層雲雨錯位不重疊、地平線 `↑`/`↓` 時間、零文字註解）；直式 **`156px`**／橫式 **`168px`**（上主 55%／下輔 45%）巨型等寬時鐘＋`MM/DD [週X] 農 M/D`（六日實心黑膠囊）；**北歐線條房屋**區分室內溫濕與屋外高低溫＋條件式降雨；無框 3 時段 **`44px` 大圖預報**（夜間自動切換彎月／月雲） |
 | **`ota_1`**<br>`0x420000` · `4.81 MB` | **Wi-Fi 即時 AI 語音與家電控制終端** (ESPHome) | 2.4GHz Wi-Fi（`fast_connect`）＋ Noise 加密 API ＋ 可逆式 Captive Portal；直連 Pi 單次 `gemini-2.5-flash-lite`（零思考＋精簡代碼 JSON）分流家電／備忘／問答；支援 **純家電面板鎖定（Home Lock）** | `seeed-reterminal-sticky-gray4` **`20MHz` SPI** ＋ 去遮罩 `monochrome_partial_updates: true` ＋ `15ms` 狀態去重 | 頁 0 錄音即時秒數 ＋「純文字回覆」靜音切換 ＋ 底部語音按鈕；頁 1 **每頁 4 格大字開關**（`1/2 ▶` 翻頁）＋ 動態 NVS 家電實體（免重編）＋ 樂觀即時翻色＋ Layer 2 滑桿；統一右上 `≡` ＋底部 `▬ • •` 頁次；新增 `Awake` / `EPD Refresh` / `Home Lock` 診斷感測器 |
-| **`ota_2`**<br>`0x8F0000` · `7.00 MB` | **CrossMux 繁中電子書 ＋ 60s 語音筆記** | 平時無線全關；傳筆記暫開 Wi-Fi 走私有 Root CA HTTPS；佇列優先落盤 `/notes/queue/`，成功搬移 `/notes/archive/`（保留 50 筆）並同步摘要給 `ota_0`／`sticky_memos.json` | 4 灰階文字抗鋸齒 (CFF `.otf`) ＋ 4 灰階 `.xtch` | 內建 **`en,ZH_TW` 雙語**（完整 `674` 個繁中 UI 詞條）；閱讀 `.epub` / `.txt` / `.xtch`；**短按 `OK` 或雙擊右上** 啟動 **60 秒 PSRAM 非連續 64 KB 分塊（`30 × 64 KB`）零 SPI2 錄音**；`≡` 選單支援一鍵補傳與極速切槽（`fast_switch`） |
-
-> **v2.7 StickyUI Studio、Web USB 線上刷機與多語系整合升級**：
-> - **StickyUI Studio 與 GitHub Pages 線上模擬器**：新增 [`stickyui_studio/`](./stickyui_studio/README.md) 原子化自由畫布 UI 編輯器、1:1 三系統互動模擬器、235 PPI 硬體防呆檢查與 6 大框架匯出工具，並透過 Pi `/ui-studio/` 託管與專案雲端同步。
-> - **Web USB 一鍵刷機與零機密 CI**：新增 [`web_flasher/`](./web_flasher/index.html)（ESP Web Tools）與 GitHub Actions 自動化建置通用版三系統韌體及發布 Pages。
-> - **韌體手感與快取強化**：調整 `OK` 長按門檻為 `800ms / 3000ms / 4200ms`（搭配 `ota_1` 視覺提示膠囊）、`sticky_frame_cache.h` 改為 O(1) 單筆墓碑失效減少 Flash 抹寫、新增 `ota_0` RTC BSSID/Channel 快速重連與 `15dBm` 省電發射功率、整併 USB 副屏至 `ota_0` 並移除舊版獨立 `ota_3_usb_display`，同時補齊 8 國語言 README 導覽。
+| **`ota_2`**<br>`0x8F0000` · `7.00 MB` | **CrossMux 繁中電子書 ＋ 60s 語音筆記** | 平時無線全關；傳筆記暫開 Wi-Fi 走私有 Root CA HTTPS；佇列優先落盤 `/notes/queue/`，成功搬移 `/notes/archive/`（保留 50 筆）並同步摘要給 `ota_0`／`sticky_memos.json` | 4 灰階文字抗鋸齒 (CFF `.otf`) ＋ 4 灰階 `.xtch` | 內建 **`en,ZH_TW` 雙語**（完整 `674` 個繁中 UI 詞條）；閱讀 `.epub` / `.txt` / `.xtch`；**短按 `OK` 或雙擊右上** 啟動 **60 秒 PSRAM 非連續 64 KB 分塊（`30 × 64 KB`）零 SPI2 錄音**；`≡` 選單支援一鍵補傳與模式快速切換（`fast_switch`） |
 
 > **v2.6 極致響應與電量監控升級**：
 > - **零卡頓互動體驗**：移除全螢幕 `drawBackdropScrim1Bit()` 網點遮罩、延後 `ota_0` 48KB 幀快取寫入至休眠前、`ota_0` 互動窗口維持 `160–240 MHz`，並將 `ota_1` 電子紙 SPI 時脈提升至 `20MHz` 與啟用 `Home Control` 狀態指紋去重。
@@ -46,12 +44,8 @@
 
 ```text
 reTerminal_Sticky/
-├── README.md                          # 專案入口總覽、快速部署、編譯與燒錄指南（另附多語系 README.*.md）
-├── LICENSE                            # GNU AGPL-3.0 授權條款
+├── README.md                          # 專案入口總覽、快速部署、編譯與燒錄指南
 ├── .gitignore                         # 排除憑證實值、個人股票檔、執行期快取、編譯產物與備份
-├── .github/
-│   ├── FUNDING.yml                    # GitHub Sponsor 贊助設定
-│   └── workflows/                     # CI 通用韌體建置與 GitHub Pages 自動部署工作流
 ├── config/
 │   ├── partitions.csv                 # 32MB Tri-Boot 非對稱分區表 (App + Coredump <= 16MB)
 │   ├── stocks.example.json            # 自選股看板範例範本（複製為 config/stocks.json 使用，不進版控）
@@ -88,13 +82,24 @@ reTerminal_Sticky/
 │   ├── gen_sticky_calendar_font.py    # 產生 Style-2 萬年日曆休眠畫面專用點陣字庫 (sticky_calendar_font.h)
 │   ├── gen_sticky_fonts.py            # 產生 ota_0 20/26/28/30/36/42/88/120/142/156/168px 點陣字庫
 │   └── gen_sticky_note_font.py        # 產生 ota_2 錄音橫幅 20px 輕量字庫
-├── stickyui_studio/                   # StickyUI Studio 瀏覽器視覺化 UI 編輯器與三系統模擬器 (React + Vite)
-├── web_flasher/                       # 瀏覽器 Web USB 線上刷機頁面與 manifest.json (ESP Web Tools)
 └── systemd/
     ├── caddy_sticky.snippet           # Caddy HTTPS/WSS 反向代理範本
     ├── sticky-ble-publisher.service
     └── sticky-notes-webhook.service
 ```
+
+---
+
+
+### 純單機模式（免樹莓派）vs. 完整樹莓派後端對照
+透過 **Web USB 刷機頁**刷入通用版韌體後，即使家中沒有架設樹莓派或 Home Assistant，仍可直接使用多數核心功能：
+
+| 功能模組 | 純單機模式（僅靠 Sticky 本機 AP 熱點） | 搭配樹莓派 / Home Assistant 後端 |
+| :--- | :--- | :--- |
+| **`ota_0` 時鐘與天文氣象** | ✅ 離線萬年農曆、NOAA 日出日落、月相、SHT40 室內溫濕度、本機設定與自訂休眠圖 | ✅ 額外同步外部即時天氣預報、國定假日表與行事曆 |
+| **`ota_0` 台美股看板 / USB 副屏** | ✅ USB-C 雙模副屏（`STKY/EVNT` 支援觸控與側鍵反向回傳） | ✅ BLE／Burst Wi-Fi 即時推播 3 頁台美股、夜盤與 13:38 定格 |
+| **`ota_1` AI 語音與家電控制** | ⚠️ 僅顯示設備狀態頁與 AP 配網 | ✅ 完整 Fast-PTT Gemini 語音問答與 2 層 HA 家電控制 |
+| **`ota_2` 電子書與語音筆記** | ✅ 完整離線閱讀 `.epub`/`.txt`/`.xtch` 與 SD 卡 60 秒錄音佇列 | ✅ 自動上傳錄音並由 Gemini 轉錄摘要回流至 `ota_0` |
 
 ---
 
@@ -235,7 +240,7 @@ ${STICKY_VENV_PYTHON} scripts/set_sleep_image.py --clear --usb /dev/ttyACM0
 
 [![Buy Me A Coffee](https://img.shields.io/badge/Buy%20Me%20A%20Coffee-taurus.lhw-FFDD00?style=for-the-badge&logo=buy-me-a-coffee&logoColor=black)](https://buymeacoffee.com/taurus.lhw)
 
-## StickyUI Studio 視覺化編輯器與三系統模擬器（整合版）
+### 6. StickyUI Studio 視覺化編輯器與三系統模擬器（整合版）
 - **完整三語說明**：請見 [stickyui_studio/README.md](./stickyui_studio/README.md)（含繁體中文／简体中文／English、235 PPI 硬體防呆與 6 種框架匯出規格）。
 - **線上免安裝模擬（GitHub Pages）**：已內建 [`.github/workflows/deploy-stickyui-pages.yml`](./.github/workflows/deploy-stickyui-pages.yml)，於 GitHub 開啟 **Settings → Pages → Source: GitHub Actions** 後，即可透過 `https://taurus-agent-hw.github.io/reTerminal_Sticky_v2/` 直接在瀏覽器互動模擬 `ota_0`～`ota_2` 三系統畫面。
 - **本機建置與樹莓派託管**（需 Node.js 20.19+）：
@@ -244,6 +249,6 @@ ${STICKY_VENV_PYTHON} scripts/set_sleep_image.py --clear --usb /dev/ttyACM0
   ```
   建置完成後，啟動 `pi_services/sticky_notes_webhook.py` 即可由 `/ui-studio/` 開啟（或從 `/studio` 導覽列一鍵進入），並在匯出視窗直接推送 480×800 休眠圖（`/api/studio/sleep-image`）或雲端同步專案（`/api/ui-studio/project`）。
 
-## 瀏覽器 Web USB 線上刷機（ESP Web Tools）
+### 7. 瀏覽器 Web USB 線上刷機（ESP Web Tools）
 - 已內建 [`web_flasher/index.html`](./web_flasher/index.html) 與 [`web_flasher/manifest.json`](./web_flasher/manifest.json)，並由 GitHub Actions 自動發布至 `/flash/`。
 - 使用者使用桌面版 Chrome / Edge 接上 USB-C 即可免安裝工具鏈刷入無密碼通用版 Tri-Boot 韌體，再透過 `ota_0` AP 熱點或 `ota_1` Improv Serial 設定個人 Wi-Fi。

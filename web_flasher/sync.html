@@ -1,0 +1,272 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>reTerminal Sticky v2 — 隨身藍芽 / USB 同步工具</title>
+  <style>
+    :root { --bg:#f4f4f1; --card:#fff; --ink:#161817; --muted:#5c6360; --line:#d8dcd9; }
+    * { box-sizing:border-box; }
+    body { margin:0; background:var(--bg); color:var(--ink); font:15px/1.5 -apple-system,BlinkMacSystemFont,"Noto Sans TC",sans-serif; }
+    .wrap { max-width:740px; margin:24px auto; padding:0 16px; display:grid; gap:16px; }
+    .card { background:var(--card); border:1px solid var(--line); border-radius:14px; padding:18px 20px; }
+    h1 { margin:0 0 6px; font-size:21px; }
+    h2 { margin:0 0 10px; font-size:16px; }
+    p, .small { color:var(--muted); font-size:13px; margin:4px 0; }
+    .row { display:grid; grid-template-columns:repeat(auto-fit,minmax(160px,1fr)); gap:10px; margin-top:8px; }
+    label { display:block; font-size:12px; color:var(--muted); margin-bottom:3px; }
+    input, textarea, select { width:100%; padding:8px 10px; border:1px solid var(--line); border-radius:8px; font:inherit; }
+    .btns { display:flex; flex-wrap:wrap; gap:10px; margin-top:12px; }
+    button, a.btn { cursor:pointer; border:1px solid #161817; background:#161817; color:#fff; padding:9px 14px; border-radius:8px; font-size:14px; font-weight:600; text-decoration:none; display:inline-block; }
+    button.sec, a.btn.sec { background:#fff; color:#161817; border-color:var(--line); }
+    #log { background:#111; color:#e6efe6; padding:10px 12px; border-radius:8px; font-family:monospace; font-size:12px; min-height:70px; white-space:pre-wrap; }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <div class="card">
+      <h1>reTerminal Sticky 隨身同步工具 (BLE + USB)</h1>
+      <p>出門在外不需家中樹莓派或 Home Assistant：直接用手機 <strong>Web Bluetooth</strong> 或電腦 <strong>USB-C (Web Serial)</strong> 幫 Sticky 對時、同步天氣或更新看板。</p>
+      <div class="btns">
+        <button onclick="connectBle()">🔵 連接手機藍芽 (BLE)</button>
+        <button class="sec" onclick="connectUsb()">🔌 連接電腦 USB (921600)</button>
+        <a class="btn sec" href="./">← 返回刷機頁</a>
+        <a class="btn sec" href="https://buymeacoffee.com/taurus.lhw" target="_blank" rel="noopener noreferrer" style="background:#FFDD00;border-color:#e5c700;color:#111">☕ 請作者喝杯咖啡</a>
+      </div>
+      <p id="connSt" style="margin-top:10px;font-weight:600">尚未連線</p>
+    </div>
+
+    <div class="card">
+      <h2>1. 快速對時 ＋ 天氣預報</h2>
+      <div class="row">
+        <div><label>時區 (IANA)</label><input id="tz" value="Asia/Taipei"></div>
+        <div><label>今日最低溫 (°C)</label><input id="tmin" type="number" value="18"></div>
+        <div><label>今日最高溫 (°C)</label><input id="tmax" type="number" value="26"></div>
+        <div><label>降雨機率 (%)</label><input id="pop" type="number" min="0" max="100" value="20"></div>
+      </div>
+      <div class="btns">
+        <button onclick="sendTimeWeather()">同步目前時間與天氣</button>
+      </div>
+    </div>
+
+    <div class="card">
+      <h2>2. 自訂 JSON 封包 (股價 / 公告 / 備忘錄)</h2>
+      <p class="small">格式與 Sticky BLE / Pi Sync JSON 相同，可更新單頁股票 <code>pages</code>、天氣 <code>weather</code> 或公告 <code>notice</code>。</p>
+      <textarea id="jsonBox" rows="7">{
+  "pages": [
+    {
+      "p": 1,
+      "title": "自選台股",
+      "items": [
+        {"c": "2330", "n": "台積電", "z": "1050", "d": "+15 (+1.45%)"},
+        {"c": "0050", "n": "元大台灣50", "z": "198.5", "d": "+1.2 (+0.61%)"}
+      ]
+    }
+  ]
+}</textarea>
+      <div class="btns">
+        <button class="sec" onclick="readDeviceStocks()">📥 讀取裝置內股票清單 (BLE/USB)</button>
+        <button onclick="sendCustomJson()">📤 傳送 JSON 同步至裝置</button>
+        <button class="sec" id="autoBtn" onclick="toggleAutoSync()">⏱️ 開啟每 60 秒自動對時推播</button>
+      </div>
+    </div>
+
+    <div class="card">
+      <h2>連線紀錄</h2>
+      <div id="log">等待連線...</div>
+    </div>
+  </div>
+
+<script>
+const SVC_UUID = '7e570001-6b61-4d42-9c31-535449434b59';
+const RX_UUID  = '7e570002-6b61-4d42-9c31-535449434b59';
+const TX_UUID  = '7e570003-6b61-4d42-9c31-535449434b59';
+let bleRx = null, bleTx = null, bleRxBytes = new Uint8Array(0);
+let usbPort = null, usbWriter = null, autoTimer = null;
+
+function log(msg) {
+  const el = document.getElementById('log');
+  el.textContent = `[${new Date().toLocaleTimeString()}] ${msg}\n` + el.textContent;
+}
+
+async function connectBle() {
+  if (!navigator.bluetooth) { log('此瀏覽器不支援 Web Bluetooth（Android 請用 Chrome，iOS 請用 Bluefy）'); return; }
+  try {
+    log('搜尋 Sticky BLE...');
+    const dev = await navigator.bluetooth.requestDevice({
+      filters: [{ services: [SVC_UUID] }],
+      optionalServices: [SVC_UUID]
+    });
+    const srv = await dev.gatt.connect();
+    const svc = await srv.getPrimaryService(SVC_UUID);
+    bleRx = await svc.getCharacteristic(RX_UUID);
+    bleTx = await svc.getCharacteristic(TX_UUID);
+    await bleTx.startNotifications();
+    bleTx.addEventListener('characteristicvaluechanged', e => {
+      const u8 = new Uint8Array(e.target.value.buffer, e.target.value.byteOffset, e.target.value.byteLength);
+      const merged = new Uint8Array(bleRxBytes.length + u8.length);
+      merged.set(bleRxBytes, 0);
+      merged.set(u8, bleRxBytes.length);
+      bleRxBytes = merged;
+      const nl = bleRxBytes.indexOf(0x0A);
+      if (nl !== -1) {
+        const line = new TextDecoder('utf-8').decode(bleRxBytes.slice(0, nl)).trim();
+        bleRxBytes = bleRxBytes.slice(nl + 1);
+        try {
+          const obj = JSON.parse(line);
+          if (obj.t === 'stocks' && obj.pages) {
+            document.getElementById('jsonBox').value = JSON.stringify({ pages: obj.pages }, null, 2);
+            log('已從 Sticky 藍芽讀回 ' + obj.pages.length + ' 頁股票清單！');
+          }
+        } catch (_) {}
+      }
+    });
+    document.getElementById('connSt').textContent = `已連線藍芽：${dev.name || 'Sticky'}`;
+    log('BLE 連線成功！（支援雙向讀取股票清單）');
+  } catch (e) {
+    log('BLE 連線失敗: ' + e);
+  }
+}
+
+async function connectUsb() {
+  if (!navigator.serial) { log('此瀏覽器不支援 Web Serial（請使用桌面版 Chrome / Edge）'); return; }
+  try {
+    usbPort = await navigator.serial.requestPort();
+    await usbPort.open({ baudRate: 921600 });
+    usbWriter = usbPort.writable.getWriter();
+    document.getElementById('connSt').textContent = '已連線 USB Serial (921600)';
+    log('USB 連線成功！');
+  } catch (e) {
+    log('USB 連線失敗: ' + e);
+  }
+}
+
+function crc32(bytes) {
+  let c = 0xFFFFFFFF;
+  for (let i = 0; i < bytes.length; i++) {
+    c ^= bytes[i];
+    for (let k = 0; k < 8; k++) c = (c >>> 1) ^ (0xEDB88320 & -(c & 1));
+  }
+  return (c ^ 0xFFFFFFFF) >>> 0;
+}
+
+async function sendPayload(obj) {
+  const txt = JSON.stringify(obj) + '\n';
+  const raw = new TextEncoder().encode(txt);
+  if (bleRx) {
+    // Chunk into <=180B writes for BLE MTU safety
+    for (let off = 0; off < raw.length; off += 180) {
+      await bleRx.writeValue(raw.slice(off, off + 180));
+    }
+    log(`已透過 BLE 送出 ${raw.length} bytes`);
+    return;
+  }
+  if (usbWriter) {
+    // STKY FrameHdr (22 bytes): magic(4) + cmd(1=0x0A) + flags(1=0) + x,y,w,h(8=0) + len(4) + crc32(4) + payload
+    const hdr = new Uint8Array(22);
+    const dv = new DataView(hdr.buffer);
+    hdr[0]=0x53; hdr[1]=0x54; hdr[2]=0x4B; hdr[3]=0x59;
+    hdr[4]=0x0A; hdr[5]=0x00;
+    dv.setUint32(14, raw.length, true);
+    dv.setUint32(18, crc32(raw), true);
+    const pkt = new Uint8Array(22 + raw.length);
+    pkt.set(hdr, 0); pkt.set(raw, 22);
+    await usbWriter.write(pkt);
+    log(`已透過 USB 送出 CMD_SYNC_JSON (${raw.length} bytes)`);
+    return;
+  }
+  log('請先連接藍芽或 USB！');
+}
+
+async function sendTimeWeather() {
+  const epoch = Math.floor(Date.now() / 1000);
+  const offsetMin = -new Date().getTimezoneOffset();
+  const payload = {
+    time: { epoch, tz: document.getElementById('tz').value.trim(), utc_offset_sec: offsetMin * 60 },
+    weather: {
+      weather_ts: epoch,
+      weather_code: 1,
+      weather_tmin: Number(document.getElementById('tmin').value),
+      weather_tmax: Number(document.getElementById('tmax').value),
+      weather_pop: Number(document.getElementById('pop').value)
+    }
+  };
+  await sendPayload(payload);
+}
+
+async function sendCustomJson() {
+  try {
+    const obj = JSON.parse(document.getElementById('jsonBox').value);
+    obj.time = obj.time || { epoch: Math.floor(Date.now() / 1000), tz: document.getElementById('tz').value.trim() };
+    await sendPayload(obj);
+  } catch (e) {
+    log('JSON 格式錯誤: ' + e);
+  }
+}
+
+async function readDeviceStocks() {
+  if (bleRx) {
+    bleRxBytes = new Uint8Array(0);
+    const raw = new TextEncoder().encode(JSON.stringify({ t: 'get_stocks' }) + '\n');
+    await bleRx.writeValue(raw);
+    log('已透過 BLE 查詢裝置內股票清單...');
+    return;
+  }
+  if (usbWriter && usbPort && usbPort.readable) {
+    const hdr = new Uint8Array(22);
+    hdr[0]=0x53; hdr[1]=0x54; hdr[2]=0x4B; hdr[3]=0x59;
+    hdr[4]=0x0B; // CMD_GET_STOCKS
+    await usbWriter.write(hdr);
+    log('已透過 USB 查詢裝置內股票清單...');
+    const reader = usbPort.readable.getReader();
+    let acc = new Uint8Array(0);
+    const deadline = Date.now() + 2500;
+    const timer = setTimeout(() => { reader.cancel().catch(() => {}); }, 2600);
+    try {
+      while (Date.now() < deadline) {
+        const { value, done } = await reader.read();
+        if (done || !value) break;
+        const next = new Uint8Array(acc.length + value.length);
+        next.set(acc, 0); next.set(value, acc.length);
+        acc = next;
+        for (let i = 0; i + 8 <= acc.length; i++) {
+          if (acc[i]===0x4A && acc[i+1]===0x53 && acc[i+2]===0x4E && acc[i+3]===0x31) {
+            const jlen = new DataView(acc.buffer, acc.byteOffset + i + 4, 4).getUint32(0, true);
+            if (i + 8 + jlen <= acc.length) {
+              const txt = new TextDecoder().decode(acc.slice(i + 8, i + 8 + jlen));
+              const obj = JSON.parse(txt);
+              if (obj.pages) {
+                document.getElementById('jsonBox').value = JSON.stringify({ pages: obj.pages }, null, 2);
+                log('已從 Sticky USB 讀回 ' + obj.pages.length + ' 頁股票清單！');
+              }
+              return;
+            }
+          }
+        }
+      }
+    } finally {
+      clearTimeout(timer);
+      reader.releaseLock();
+    }
+    return;
+  }
+  log('請先連接藍芽或 USB！');
+}
+
+function toggleAutoSync() {
+  const btn = document.getElementById('autoBtn');
+  if (autoTimer) {
+    clearInterval(autoTimer);
+    autoTimer = null;
+    btn.textContent = '⏱️ 開啟每 60 秒自動對時推播';
+    log('已停止自動定時推播');
+  } else {
+    sendCustomJson();
+    autoTimer = setInterval(sendCustomJson, 60000);
+    btn.textContent = '⏹️ 停止自動推播 (運作中)';
+    log('已啟動每 60 秒自動對時與看板推播');
+  }
+}
+</script>
+</body>
+</html>

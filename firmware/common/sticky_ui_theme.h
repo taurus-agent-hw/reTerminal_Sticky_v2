@@ -17,10 +17,10 @@ enum GrayColor : uint8_t {
   G0 = 3,  // Pure White (#FFFFFF)
 };
 
-// Map logical 2-bit GrayColor to Sticky SSD2677 0xFA OTP wire bits (msb<<1 | lsb).
-// On panel 0xFA OTP, 0b01 drives Light Gray while 0b10 drives Dark Gray.
+// Map logical 2-bit GrayColor directly to Sticky panel wire bits (msb<<1 | lsb):
+//   G3=0b00 (Black), G2=0b01 (Dark Gray), G1=0b10 (Light Gray), G0=0b11 (White).
 inline constexpr uint8_t toStickyGrayWire(uint8_t gray4) {
-  return (gray4 == 1u) ? 2u : ((gray4 == 2u) ? 1u : (gray4 & 3u));
+  return gray4 & 3u;
 }
 
 // Mode A ordered spatial dither (pure 1-bit B&W pixels, zero blotching under FAST_REFRESH).

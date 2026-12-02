@@ -131,7 +131,7 @@ void StickySystemMenuActivity::loop() {
   const bool acceptTap = menuLayoutReady && (millis() - openedAtMs > 250);
   if (menuLayoutReady && !autoFlushChecked) {
     autoFlushChecked = true;
-    if (queuedNotesCount > 0 && (gpio.isUsbConnected() || WiFi.status() == WL_CONNECTED)) {
+    if (queuedNotesCount > 0 && WiFi.status() == WL_CONNECTED) {
       triggerQueueFlush();
       return;
     }
@@ -344,7 +344,7 @@ void StickySystemMenuActivity::render(RenderLock&&) {
     const int pillX = cardX + (cardW - pillW) / 2;
     const int pillY = footerTop + 6;
     renderer.fillRoundedRect(pillX, pillY, pillW, 38, 12, Color::Black);
-    const char* closeLbl = sticky_i18n::isEnglish() ? "[ X  Close Menu ]" : "[ X  關閉選單 ]";
+    const char* closeLbl = sticky_i18n::isEn() ? "[ X  Close Menu ]" : "[ X  關閉選單 ]";
     renderer.drawCenteredText(UI_10_FONT_ID, pillY + 9, closeLbl, false);
   } else {
     const char* footTxt = !statusMsg.empty() ? statusMsg.c_str() : tr.btn_close_menu_back;

@@ -218,18 +218,9 @@ def send_windows_click(x: int, y: int) -> None:
 
 
 def open_serial_no_reset(port: str, baud: int = 921600) -> serial.Serial:
-    ser = serial.Serial()
-    ser.port = port
-    ser.baudrate = baud
-    ser.timeout = 0.2
-    ser.write_timeout = 2.0
-    ser.dsrdtr = False
-    ser.rtscts = False
-    ser.dtr = False
-    ser.rts = False
-    ser.open()
-    ser.dtr = False
-    ser.rts = False
+    # Keep DTR/RTS untouched like Web Serial so CH343P does not pulse EN and reset ESP32-S3
+    ser = serial.Serial(port, baud, timeout=0.2, write_timeout=2.0, rtscts=False, dsrdtr=False)
+    time.sleep(0.25)
     return ser
 
 
@@ -663,6 +654,7 @@ def main() -> None:
     ap.add_argument("--list-monitors", action="store_true", help="List available desktop monitors and exit")
     ap.add_argument("--monitor", type=int, default=0, help="Monitor index for --mirror-screen (0=primary)")
     ap.add_argument("--region", default=None, help="Crop region X,Y,W,H relative to selected monitor")
+    ap.add_argument("--window", default=None, help="Windows only: capture specific window matching title substring")
     ap.add_argument(
         "--orientation",
         choices=["landscape", "portrait", "auto"],

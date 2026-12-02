@@ -259,7 +259,7 @@ class SystemMenu {
       const int pillY = g.footerTop + 6;
       const int pillH = 38;
       canvas.fillRoundRectColor(pillX, pillY, pillW, pillH, 12, sticky_ui_theme::G3);
-      const char* closeLbl = sticky_i18n::isEnglish() ? "[ X  Close Menu ]" : "[ ✕  關閉選單 ]";
+      const char* closeLbl = sticky_i18n::isEn() ? "[ X  Close Menu ]" : "[ ✕  關閉選單 ]";
       canvas.drawCenteredTextColor(kFont20, g.cardX + g.cardW / 2, pillY + 9, closeLbl,
                                    sticky_ui_theme::G0, false);
     } else {
@@ -335,11 +335,39 @@ class SystemMenu {
       }
     } else {
       sticky_prefs::setSleepCalendarActive(false);
-      if (fb && sticky_sleep_image::loadFromFlash(fb, sticky_sleep_image::kFrameBytes)) {
-        disp.displayBuffer(freeink::FreeInkDisplay::FULL_REFRESH);
-        sticky_prefs::setGlassOwner(0u);
-        sticky_frame_cache::saveLastFrame(fb, sticky_sleep_image::kFrameBytes);
-      } else {
+      bool rendered = false;
+      sticky_sleep_image::Header hdr{};
+      if (fb && sticky_sleep_image::hasValidFlashImage(&hdr)) {
+        if (hdr.length == sticky_sleep_image::kGray4Bytes && canvas.hasGray4()) {
+          uint8_t* gbuf = static_cast<uint8_t*>(
+              heap_caps_malloc(sticky_sleep_image::kGray4Bytes, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
+          if (!gbuf) gbuf = static_cast<uint8_t*>(malloc(sticky_sleep_image::kGray4Bytes));
+          size_t got = 0;
+          if (gbuf && sticky_sleep_image::loadFromFlashEx(gbuf, sticky_sleep_image::kGray4Bytes, &got) &&
+              got == sticky_sleep_image::kGray4Bytes) {
+            uint8_t* lsb = const_cast<uint8_t*>(canvas.lsbBuffer());
+            memcpy(lsb, gbuf, sticky_sleep_image::kFrameBytes);
+            memcpy(fb, gbuf + sticky_sleep_image::kFrameBytes, sticky_sleep_image::kFrameBytes);
+            disp.displayGrayscaleBase(freeink::GrayscaleMode::Absolute,
+                                      freeink::FreeInkDisplay::FULL_REFRESH, false);
+            disp.copyGrayscaleLsbBuffers(lsb);
+            disp.copyGrayscaleMsbBuffers(fb);
+            disp.displayGrayBuffer(false, nullptr, true);
+            delay(150);
+            sticky_frame_cache::invalidate();
+            sticky_prefs::setGlassOwner(0xFEu);
+            rendered = true;
+          }
+          if (gbuf) free(gbuf);
+        } else if (hdr.length == sticky_sleep_image::kFrameBytes &&
+                   sticky_sleep_image::loadFromFlash(fb, sticky_sleep_image::kFrameBytes)) {
+          disp.displayBuffer(freeink::FreeInkDisplay::FULL_REFRESH);
+          sticky_prefs::setGlassOwner(0u);
+          sticky_frame_cache::saveLastFrame(fb, sticky_sleep_image::kFrameBytes);
+          rendered = true;
+        }
+      }
+      if (!rendered) {
         sticky_frame_cache::invalidate();
         sticky_prefs::setGlassOwner(0xFEu);
         const auto& tr = sticky_i18n::trBundle();

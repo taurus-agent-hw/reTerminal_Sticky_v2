@@ -633,7 +633,7 @@ inline void renderStyle2CalendarGray4(uint8_t* panelFb, uint8_t* lsbOpt, const s
     if (envLeft[0] != '\0') {
       detail::drawTextColor(panelFb, lsbOpt, sticky_cal_font::kCalFont22, 34, footDivY + 14, envLeft, kG3, false, rotIdx);
     } else {
-      char dateFallback[20];
+      char dateFallback[24];
       snprintf(dateFallback, sizeof(dateFallback), "%04d.%02d.%02d", year, month, mday);
       detail::drawTextColor(panelFb, lsbOpt, sticky_cal_font::kCalFont22, 34, footDivY + 14, dateFallback, kG3, false, rotIdx);
     }
@@ -660,7 +660,7 @@ inline void renderStyle2CalendarGray4(uint8_t* panelFb, uint8_t* lsbOpt, const s
 
     // Bottom-left summary under divider: weather + Indoor Temp/Hum & Battery % (no "OK")
     detail::fillRectColor(panelFb, lsbOpt, 28, 366, 314, 1, kG3, rotIdx);
-    char footTelem[68] = "";
+    char footTelem[84] = "";
     if (envLeft[0] != '\0' && batRight[0] != '\0') {
       snprintf(footTelem, sizeof(footTelem), "%s  ·  %s", envLeft, batRight);
     } else if (envLeft[0] != '\0') {
