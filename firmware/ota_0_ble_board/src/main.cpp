@@ -1767,6 +1767,20 @@ void buildActiveStocksJson(std::string& out) {
   serializeJson(doc, out);
 }
 
+RTC_DATA_ATTR sticky_photo_clock::PhotoClockConfig rtcPhotoCfg{};
+RTC_DATA_ATTR bool rtcPhotoCfgValid = false;
+RTC_DATA_ATTR bool rtcPhotoAlbumReady = false;
+
+sticky_photo_clock::PhotoClockConfig cachedPhotoCfg;
+bool photoCfgLoaded = false;
+std::vector<std::string> cachedPhotoList;
+std::string cachedPhotoLoadedName;
+uint8_t* cachedPhotoBuf = nullptr;
+uint8_t lastPhotoRotateHour = 255;
+uint8_t lastPhotoRotateDay = 255;
+
+void ensurePhotoClockState(bool forceReload = false);
+
 void processBlePacket(const std::string& line) {
   JsonDocument doc;
   if (deserializeJson(doc, line) != DeserializationError::Ok) return;
@@ -3755,19 +3769,7 @@ void drawNordicHouseWeather(int x, int peakY, int groundY, int totalW,
   }
 }
 
-RTC_DATA_ATTR sticky_photo_clock::PhotoClockConfig rtcPhotoCfg{};
-RTC_DATA_ATTR bool rtcPhotoCfgValid = false;
-RTC_DATA_ATTR bool rtcPhotoAlbumReady = false;
-
-sticky_photo_clock::PhotoClockConfig cachedPhotoCfg;
-bool photoCfgLoaded = false;
-std::vector<std::string> cachedPhotoList;
-std::string cachedPhotoLoadedName;
-uint8_t* cachedPhotoBuf = nullptr;
-uint8_t lastPhotoRotateHour = 255;
-uint8_t lastPhotoRotateDay = 255;
-
-void ensurePhotoClockState(bool forceReload = false) {
+void ensurePhotoClockState(bool forceReload) {
   if (!photoCfgLoaded && rtcPhotoCfgValid && !forceReload) {
     cachedPhotoCfg = rtcPhotoCfg;
     photoCfgLoaded = true;
