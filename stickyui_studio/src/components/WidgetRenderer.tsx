@@ -12,18 +12,21 @@ import {
   Folder,
   Image as ImageIcon,
   Lightbulb,
+  Menu,
   Mic,
   Moon,
   MoreHorizontal,
   Pin,
   Power,
   Radio,
+  RefreshCw,
   Settings,
   SlidersHorizontal,
   Sparkles,
   StickyNote,
   Sun,
   Thermometer,
+  Umbrella,
   Usb,
   Volume2,
   Wifi,
@@ -99,6 +102,124 @@ export function renderEInkIcon(
       return <Sparkles {...props} />;
     case 'chevron_right':
       return <ChevronRight {...props} />;
+    case 'hamburger':
+      return <Menu {...props} />;
+    case 'umbrella':
+      return <Umbrella {...props} />;
+    case 'refresh_cw':
+      return <RefreshCw {...props} />;
+    case 'battery_minimal':
+      return (
+        <svg width={size} height={Math.round(size * 0.5)} viewBox="0 0 36 18" fill="none">
+          <rect x="1" y="2" width="29" height="14" stroke={color} strokeWidth="2" />
+          <rect x="30" y="6" width="3.5" height="6" fill={color} />
+          <rect x="4" y="5" width="20" height="8" fill={color} />
+        </svg>
+      );
+    case 'sky_arch':
+      return (
+        <svg width="100%" height="100%" viewBox="0 0 288 152" preserveAspectRatio="xMidYMid meet">
+          {/* Zenith tick */}
+          <line x1="144" y1="2" x2="144" y2="8" stroke={color} strokeWidth="2" />
+          {/* Double horology arch bezel */}
+          <path d="M 12 140 A 132 132 0 0 1 276 140" fill="none" stroke={color} strokeWidth="2.4" />
+          <path d="M 16 140 A 128 128 0 0 1 272 140" fill="none" stroke={color} strokeWidth="1" />
+          {/* 45° cardinal ticks */}
+          {[0, 45, 90, 135, 180].map((deg) => {
+            const rad = (deg * Math.PI) / 180;
+            const x0 = 144 - Math.cos(rad) * 121;
+            const y0 = 140 - Math.sin(rad) * 121;
+            const x1 = 144 - Math.cos(rad) * 128;
+            const y1 = 140 - Math.sin(rad) * 128;
+            return <line key={deg} x1={x0} y1={y0} x2={x1} y2={y1} stroke={color} strokeWidth="2" />;
+          })}
+          {/* Crisp 2px horizon baseline */}
+          <line x1="2" y1="140" x2="286" y2="140" stroke={color} strokeWidth="2" />
+          {/* Concentric sharp Sun orb + 8 rays */}
+          <g transform="translate(106, 62)">
+            <circle cx="0" cy="0" r="14" fill={color} />
+            <circle cx="0" cy="0" r="10.5" fill={EPD_PALETTE.G0} />
+            <circle cx="0" cy="0" r="7.5" fill={color} />
+            {[0, 45, 90, 135, 180, 225, 270, 315].map((d) => {
+              const r = (d * Math.PI) / 180;
+              return (
+                <line
+                  key={d}
+                  x1={Math.cos(r) * 18}
+                  y1={Math.sin(r) * 18}
+                  x2={Math.cos(r) * 23}
+                  y2={Math.sin(r) * 23}
+                  stroke={color}
+                  strokeWidth="2"
+                />
+              );
+            })}
+          </g>
+          {/* Lower-right bold carved cloud */}
+          <g transform="translate(184, 114)">
+            <circle cx="-13" cy="2" r="12.5" fill={color} />
+            <circle cx="-2" cy="-5" r="16.5" fill={color} />
+            <circle cx="13" cy="3" r="12.5" fill={color} />
+            <rect x="-13" y="-2" width="26" height="17" fill={color} />
+            <circle cx="-13" cy="2" r="9.5" fill={EPD_PALETTE.G0} />
+            <circle cx="-2" cy="-5" r="13.5" fill={EPD_PALETTE.G0} />
+            <circle cx="13" cy="3" r="9.5" fill={EPD_PALETTE.G0} />
+            <rect x="-13" y="0" width="26" height="12.5" fill={EPD_PALETTE.G0} />
+          </g>
+        </svg>
+      );
+    case 'nordic_house':
+      return (
+        <svg width="100%" height="100%" viewBox="0 0 220 156" preserveAspectRatio="none">
+          <defs>
+            <pattern id="nordicGableDither" width="4" height="4" patternUnits="userSpaceOnUse">
+              <rect width="1" height="1" fill={color} />
+            </pattern>
+          </defs>
+          {/* 12.5% dithered upper gable triangle only; pure white wall interior */}
+          <polygon points="110,4 12,50 208,50" fill="url(#nordicGableDither)" />
+          <line x1="2" y1="50" x2="110" y2="2" stroke={color} strokeWidth="3.2" strokeLinecap="round" />
+          <line x1="110" y1="2" x2="218" y2="50" stroke={color} strokeWidth="3.2" strokeLinecap="round" />
+          <line x1="12" y1="46" x2="12" y2="154" stroke={color} strokeWidth="3" />
+          <line x1="208" y1="46" x2="208" y2="154" stroke={color} strokeWidth="3" />
+        </svg>
+      );
+    case 'pine_tree':
+      return (
+        <svg width="100%" height="100%" viewBox="0 0 28 34" preserveAspectRatio="xMidYMax meet">
+          <line x1="14" y1="22" x2="14" y2="34" stroke={color} strokeWidth="3" />
+          <polygon points="14,2 3,22 25,22" fill="none" stroke={color} strokeWidth="2.2" strokeLinejoin="round" />
+        </svg>
+      );
+    case 'qr_ap': {
+      const n = 21;
+      const cell = 6;
+      const cells: React.ReactElement[] = [];
+      for (let r = 0; r < n; r++) {
+        for (let c = 0; c < n; c++) {
+          const inTL = r < 7 && c < 7;
+          const inTR = r < 7 && c >= n - 7;
+          const inBL = r >= n - 7 && c < 7;
+          let dark = false;
+          if (inTL || inTR || inBL) {
+            const lr = inBL ? r - (n - 7) : r;
+            const lc = inTR ? c - (n - 7) : c;
+            dark = lr === 0 || lr === 6 || lc === 0 || lc === 6 || (lr >= 2 && lr <= 4 && lc >= 2 && lc <= 4);
+          } else {
+            dark = ((r * 17 + c * 31 + r * c) % 3) === 0;
+          }
+          if (dark) {
+            cells.push(<rect key={`${r}-${c}`} x={c * cell} y={r * cell} width={cell} height={cell} fill={color} />);
+          }
+        }
+      }
+      return (
+        <svg width="100%" height="100%" viewBox={`0 0 ${n * cell} ${n * cell}`} preserveAspectRatio="xMidYMid meet">
+          <rect width={n * cell} height={n * cell} fill={EPD_PALETTE.G0} />
+          {cells}
+        </svg>
+      );
+    }
     default:
       return <Sparkles {...props} />;
   }
@@ -475,13 +596,22 @@ export const WidgetRenderer: React.FC<WidgetRendererProps> = ({
     }
 
     case 'icon': {
+      const isFullFrameArt =
+        binding.icon === 'sky_arch' ||
+        binding.icon === 'nordic_house' ||
+        binding.icon === 'pine_tree' ||
+        binding.icon === 'qr_ap';
       const iconSize = Math.max(14, Math.min(widget.w, widget.h) - (style.border_width > 0 ? 12 : 4));
       return (
         <div
           className={`w-full h-full flex items-center justify-center ${bgPres.className}`}
           style={baseContainerStyle}
         >
-          {renderEInkIcon(binding.icon, iconSize, fgColor, style.stroke_width ?? 2.2)}
+          {isFullFrameArt ? (
+            <div className="w-full h-full">{renderEInkIcon(binding.icon, iconSize, fgColor, style.stroke_width ?? 2.2)}</div>
+          ) : (
+            renderEInkIcon(binding.icon, iconSize, fgColor, style.stroke_width ?? 2.2)
+          )}
         </div>
       );
     }
@@ -544,67 +674,100 @@ export const WidgetRenderer: React.FC<WidgetRendererProps> = ({
     }
 
     case 'calendar_grid': {
-      const cal = binding.calendar ?? { year: 2026, month: 11, today: 28, highlightWeekend: true };
+      const cal = binding.calendar ?? { year: 2026, month: 10, today: 10, highlightWeekend: true };
       const headers = ['日', '一', '二', '三', '四', '五', '六'];
       const firstDay = new Date(cal.year, cal.month - 1, 1).getDay();
       const daysInMonth = new Date(cal.year, cal.month, 0).getDate();
+      const rowsUsed = Math.min(6, Math.max(5, Math.ceil((firstDay + daysInMonth) / 7)));
+      const totalSlots = rowsUsed * 7;
       const cells: (number | null)[] = [
         ...Array.from({ length: firstDay }, () => null),
         ...Array.from({ length: daysInMonth }, (_, i) => i + 1),
       ];
-      while (cells.length < 35) cells.push(null);
+      while (cells.length < totalSlots) cells.push(null);
 
-      const weekendBgClass =
-        displayMode === '1bit_dither' ? 'epd-dither-12-5' : '';
-      const weekendBgColor =
-        displayMode === '4g_grayscale' ? EPD_PALETTE.G1 : undefined;
+      // Exact 2026 Taiwan national holidays for matching sticky_sleep_calendar.h Style 2
+      const twHolidays2026: Record<number, number[]> = {
+        1: [1],
+        2: [16, 17, 18, 19, 20, 27, 28],
+        4: [3, 4, 5, 6],
+        5: [1],
+        6: [19],
+        9: [25, 28],
+        10: [9, 10, 25, 26],
+        12: [25],
+      };
+      const monthHolidays = cal.year === 2026 ? (twHolidays2026[cal.month] ?? []) : [];
+
+      const weekendBgClass = displayMode === '1bit_dither' ? 'epd-dither-12-5' : '';
+      const weekendBgColor = displayMode === '4g_grayscale' ? EPD_PALETTE.G1 : undefined;
 
       return (
         <div
-          className={`w-full h-full flex flex-col overflow-hidden p-2 ${bgPres.className}`}
+          className={`relative w-full h-full flex flex-col overflow-hidden ${bgPres.className}`}
           style={baseContainerStyle}
         >
-          <div className="grid grid-cols-7 pb-1.5 border-b-2" style={{ borderColor: EPD_PALETTE.G3 }}>
+          {/* Full-height G1 weekend vertical columns (Sun=0, Sat=6) — exact sticky_sleep_calendar.h Style 2 */}
+          {cal.highlightWeekend && (
+            <>
+              <div
+                className={`absolute top-0 bottom-0 left-[3px] rounded-[10px] pointer-events-none ${weekendBgClass}`}
+                style={{ width: 'calc((100% / 7) - 6px)', backgroundColor: weekendBgColor }}
+              />
+              <div
+                className={`absolute top-0 bottom-0 right-[3px] rounded-[10px] pointer-events-none ${weekendBgClass}`}
+                style={{ width: 'calc((100% / 7) - 6px)', backgroundColor: weekendBgColor }}
+              />
+            </>
+          )}
+
+          {/* Weekday header row + 1px divider */}
+          <div className="relative z-10 grid grid-cols-7 pt-1.5 pb-2 border-b" style={{ borderColor: EPD_PALETTE.G3 }}>
             {headers.map((h, idx) => (
               <div
                 key={h}
-                className="text-center font-extrabold"
+                className="text-center"
                 style={{
-                  fontSize: `${Math.max(16, style.font_size - 2)}px`,
-                  color:
-                    idx === 0 || idx === 6
-                      ? displayMode === '4g_grayscale'
-                        ? EPD_PALETTE.G2
-                        : EPD_PALETTE.G3
-                      : EPD_PALETTE.G3,
+                  fontSize: `${Math.max(18, style.font_size)}px`,
+                  fontWeight: idx === 0 || idx === 6 ? 800 : 500,
+                  color: EPD_PALETTE.G3,
                 }}
               >
                 {h}
               </div>
             ))}
           </div>
-          <div className="flex-1 grid grid-cols-7 grid-rows-5 gap-1 pt-1.5 font-mono-tabular">
-            {cells.slice(0, 35).map((day, idx) => {
+
+          {/* Day cells: pure numbers, solid black pill for today, white 2px-border pill for Taiwan holidays */}
+          <div
+            className="relative z-10 flex-1 grid grid-cols-7 pt-1 font-mono-tabular"
+            style={{ gridTemplateRows: `repeat(${rowsUsed}, minmax(0, 1fr))` }}
+          >
+            {cells.slice(0, totalSlots).map((day, idx) => {
               const col = idx % 7;
               const isWeekend = col === 0 || col === 6;
               const isToday = day === cal.today;
+              const isHoliday = day !== null && !isToday && monthHolidays.includes(day);
               return (
-                <div
-                  key={idx}
-                  className={`flex items-center justify-center rounded-md font-bold ${
-                    !isToday && cal.highlightWeekend && isWeekend ? weekendBgClass : ''
-                  }`}
-                  style={{
-                    fontSize: `${style.font_size}px`,
-                    backgroundColor: isToday
-                      ? EPD_PALETTE.G3
-                      : cal.highlightWeekend && isWeekend
-                        ? weekendBgColor
-                        : 'transparent',
-                    color: isToday ? EPD_PALETTE.G0 : EPD_PALETTE.G3,
-                  }}
-                >
-                  {day ?? ''}
+                <div key={idx} className="flex items-center justify-center p-1">
+                  {day !== null && (
+                    <div
+                      className="w-full h-full flex items-center justify-center rounded-[10px]"
+                      style={{
+                        fontSize: `${style.font_size}px`,
+                        fontWeight: isToday || isHoliday || isWeekend ? 800 : 500,
+                        backgroundColor: isToday
+                          ? EPD_PALETTE.G3
+                          : isHoliday
+                            ? EPD_PALETTE.G0
+                            : 'transparent',
+                        border: isHoliday ? `2px solid ${EPD_PALETTE.G3}` : 'none',
+                        color: isToday ? EPD_PALETTE.G0 : EPD_PALETTE.G3,
+                      }}
+                    >
+                      {day}
+                    </div>
+                  )}
                 </div>
               );
             })}

@@ -1,4 +1,4 @@
-export type Partition = 'ota_0' | 'ota_1' | 'ota_2' | 'global';
+export type Partition = 'ota_0' | 'ota_1' | 'ota_2' | 'ota_3' | 'global';
 
 export type Orientation = 'portrait' | 'landscape';
 
@@ -73,7 +73,15 @@ export type EInkIconName =
   | 'folder'
   | 'check_square'
   | 'sparkles'
-  | 'chevron_right';
+  | 'chevron_right'
+  | 'sky_arch'
+  | 'nordic_house'
+  | 'pine_tree'
+  | 'battery_minimal'
+  | 'hamburger'
+  | 'qr_ap'
+  | 'umbrella'
+  | 'refresh_cw';
 
 export interface WidgetStyle {
   bg: BackgroundTone;

@@ -1,14 +1,21 @@
 # reTerminal Sticky — 32MB Tri-Boot E-Paper Dashboard, AI Voice Terminal & E-Reader
 
-**Languages**: [繁體中文](./README.md) | [简体中文](./README.zh-CN.md) | [English](./README.en.md) | [日本語](./README.ja.md) | [한국어](./README.ko.md) | [Español](./README.es.md) | [Deutsch](./README.de.md) | [Français](./README.fr.md)
+**Languages**: [繁體中文](../../README.md) | [简体中文](./README.zh-CN.md) | [English](./README.en.md) | [日本語](./README.ja.md) | [한국어](./README.ko.md) | [Español](./README.es.md) | [Deutsch](./README.de.md) | [Français](./README.fr.md)
 
 [![StickyUI Studio Simulator](https://img.shields.io/badge/Live_Simulator-StickyUI_Studio-8A2BE2?logo=github)](https://taurus-agent-hw.github.io/reTerminal_Sticky_v2/)
 [![Web USB Flasher](https://img.shields.io/badge/Web_Flasher-USB_One--Click-ff6f00?logo=espressif)](https://taurus-agent-hw.github.io/reTerminal_Sticky_v2/flash/)
 [![Buy Me A Coffee](https://img.shields.io/badge/Buy%20Me%20A%20Coffee-taurus.lhw-FFDD00?logo=buy-me-a-coffee&logoColor=black)](https://buymeacoffee.com/taurus.lhw)
 
 [![Target Hardware](https://img.shields.io/badge/Hardware-Seeed%20reTerminal%20Sticky%20(ESP32--S3R8)-2ea44f)](https://www.seeedstudio.com/sticky/docs/zh/device-guide/hardware-overview/)
-[![Flash Layout](https://img.shields.io/badge/Flash-32MB%20DIO%20%40%2080MHz%20(Tri--Boot)-blue)](./config/partitions.csv)
-[![PSRAM](https://img.shields.io/badge/PSRAM-8MB%20Octal%20PSRAM-orange)](./docs/03_%E7%B3%BB%E7%B5%B1%E6%9E%B6%E6%A7%8B%E8%88%87%E8%85%B3%E6%9C%AC%E7%B8%BD%E8%A1%A8.md)
+[![Flash Layout](https://img.shields.io/badge/Flash-32MB%20DIO%20%40%2080MHz%20(Tri--Boot)-blue)](../../config/partitions.csv)
+[![PSRAM](https://img.shields.io/badge/PSRAM-8MB%20Octal%20PSRAM-orange)](../ARCHITECTURE.md)
+
+### Live Web Tools (GitHub Pages)
+- **Web USB One-Click Flasher**: <https://taurus-agent-hw.github.io/reTerminal_Sticky_v2/flash/> (Chrome / Edge via USB-C)
+- **Hubless BLE / USB Stock Sync**: <https://taurus-agent-hw.github.io/reTerminal_Sticky_v2/flash/sync.html>
+- **StickyUI Studio Simulator**: <https://taurus-agent-hw.github.io/reTerminal_Sticky_v2/>
+
+> **First-Time GitHub Setup**: Enable **Settings → Pages → Source: GitHub Actions**, then push a release tag (e.g. `git tag v2.8.2 && git push origin v2.8.2`) so `build-generic-firmware.yml` publishes `.bin` assets into `/flash/firmware/`.
 
 A custom **Tri-Boot (`v2.8.2`)** firmware suite and **Raspberry Pi (Home Assistant / Gemini / OpenClaw AI / Caddy HTTPS / BLE)** full-stack integration for the **Seeed Studio reTerminal Sticky** (`ESP32-S3R8`, 512KB SRAM / 8MB Octal PSRAM, 32MB QSPI Flash, 3.97" 800×480 4-grayscale e-paper display, GT911 capacitive touch, LSM6DS3TR-C IMU, CH343P USB-UART0, 750mAh battery).
 
@@ -51,7 +58,7 @@ reTerminal_Sticky/
 │   ├── ha_sticky_package.yaml         # Home Assistant bidirectional dashboard, notifications & page-control package
 │   └── sticky_wifi_secrets.h.example  # ota_0 / ota_2 compile-time Wi-Fi & TLS CA template
 ├── docs/
-│   └── 03_系統架構與腳本總表.md         # v2.8.2 Hardware pins, Tri-Boot partitions, SD layout & full module index (ZH-TW)
+│   └── ARCHITECTURE.md         # v2.8.2 Hardware pins, Tri-Boot partitions, SD layout & full module index (ZH-TW)
 ├── firmware/
 │   ├── common/                        # Shared HAL, IMU, MultiBoot, calendar sleep, chunked audio, prefs, SD bridge & fonts
 │   ├── ota_0_ble_board/               # ota_0: BLE dashboard + USB secondary display + AP/STA Web Studio (PlatformIO)
@@ -158,8 +165,8 @@ envsubst < systemd/sticky-ble-publisher.service > ~/.config/systemd/user/sticky-
 envsubst < systemd/sticky-notes-webhook.service > ~/.config/systemd/user/sticky-notes-webhook.service
 systemctl --user daemon-reload && systemctl --user enable --now sticky-ble-publisher.service sticky-notes-webhook.service
 ```
-- **Home Assistant**: Import [config/ha_sticky_package.yaml](./config/ha_sticky_package.yaml) into HA `packages/` and set `sticky_sync_auth: "Bearer <YOUR_STICKY_SYNC_TOKEN>"` in HA `secrets.yaml`.
-- **Caddy HTTPS**: See [systemd/caddy_sticky.snippet](./systemd/caddy_sticky.snippet) and inject `${STICKY_DOMAIN}`, `${STICKY_CADDY_PORT}`, `${STICKY_WEBHOOK_PORT}`, `${STICKY_TLS_CERT}`, and `${STICKY_TLS_KEY}`.
+- **Home Assistant**: Import [config/ha_sticky_package.yaml](../../config/ha_sticky_package.yaml) into HA `packages/` and set `sticky_sync_auth: "Bearer <YOUR_STICKY_SYNC_TOKEN>"` in HA `secrets.yaml`.
+- **Caddy HTTPS**: See [systemd/caddy_sticky.snippet](../../systemd/caddy_sticky.snippet) and inject `${STICKY_DOMAIN}`, `${STICKY_CADDY_PORT}`, `${STICKY_WEBHOOK_PORT}`, `${STICKY_TLS_CERT}`, and `${STICKY_TLS_KEY}`.
 
 
 ## References & Acknowledgments
@@ -177,7 +184,6 @@ This project draws architectural and design inspiration from the following open-
 - **Scheduling & Perpetual Calendar**:
   - [fatihak/InkyPi](https://github.com/fatihak/InkyPi)
   - [xiaolu1990/ESP_Calendar](https://github.com/xiaolu1990/ESP_Calendar)
-  - [85916131/InkCalendar](https://github.com/85916131/InkCalendar)
 - **ESP32-S3 Voice Interaction & VAD**:
   - [78/xiaozhi-esp32](https://github.com/78/xiaozhi-esp32)
   - [esphome/home-assistant-voice-pe](https://github.com/esphome/home-assistant-voice-pe)
@@ -185,7 +191,7 @@ This project draws architectural and design inspiration from the following open-
 
 ## License
 
-This project is licensed under the **GNU Affero General Public License v3.0 (AGPL-3.0)** — see the [LICENSE](./LICENSE) file for details.
+This project is licensed under the **GNU Affero General Public License v3.0 (AGPL-3.0)** — see the [LICENSE](../../LICENSE) file for details.
 
 ## Support This Project
 
@@ -194,10 +200,10 @@ If you find this project helpful, consider buying me a coffee to support ongoing
 [![Buy Me A Coffee](https://img.shields.io/badge/Buy%20Me%20A%20Coffee-taurus.lhw-FFDD00?style=for-the-badge&logo=buy-me-a-coffee&logoColor=black)](https://buymeacoffee.com/taurus.lhw)
 
 ## StickyUI Studio — Browser UI Designer & v2 Firmware Simulator
-- Full trilingual documentation: [stickyui_studio/README.md](./stickyui_studio/README.md)
-- **Live Browser Simulation (GitHub Pages)**: Includes [`.github/workflows/deploy-stickyui-pages.yml`](./.github/workflows/deploy-stickyui-pages.yml) to publish the interactive Tri-Boot simulator automatically on GitHub Pages.
+- Full trilingual documentation: [stickyui_studio/README.md](../../stickyui_studio/README.md)
+- **Live Browser Simulation (GitHub Pages)**: Includes [`.github/workflows/deploy-stickyui-pages.yml`](../../.github/workflows/deploy-stickyui-pages.yml) to publish the interactive Tri-Boot simulator automatically on GitHub Pages.
 - **Local / Raspberry Pi Hosting** (Node.js 20.19+): Run `cd stickyui_studio && npm install && npm run build`, then open `/ui-studio/` on your Pi webhook server.
 
 ## Browser Web USB Flasher (ESP Web Tools)
-- Pre-configured [`web_flasher/index.html`](./web_flasher/index.html) and [`web_flasher/manifest.json`](./web_flasher/manifest.json) published automatically to `/flash/` via GitHub Pages.
+- Pre-configured [`web_flasher/index.html`](../../web_flasher/index.html) and [`web_flasher/manifest.json`](../../web_flasher/manifest.json) published automatically to `/flash/` via GitHub Pages.
 - Plug in via USB-C using desktop Chrome/Edge to flash generic Tri-Boot binaries without installing local toolchains, then configure Wi-Fi via `ota_0` Web Studio AP or `ota_1` Improv Serial.

@@ -41,9 +41,10 @@ export const ZH_TW = {
     uploadImage: '匯入圖案',
   },
   partitions: {
-    ota_0: 'ota_0 看板 / 副屏',
+    ota_0: 'ota_0 看板',
     ota_1: 'ota_1 智慧',
     ota_2: 'ota_2 閱讀',
+    ota_3: 'ota_3 副屏',
     global: '全域',
   },
   sidebar: {

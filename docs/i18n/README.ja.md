@@ -1,6 +1,6 @@
 # reTerminal Sticky — 32MB トライブート電子ペーパーダッシュボード・AI音声端末・電子書籍リーダー
 
-**Languages**: [繁體中文](./README.md) | [简体中文](./README.zh-CN.md) | [English](./README.en.md) | [日本語](./README.ja.md) | [한국어](./README.ko.md) | [Español](./README.es.md) | [Deutsch](./README.de.md) | [Français](./README.fr.md)
+**Languages**: [繁體中文](../../README.md) | [简体中文](./README.zh-CN.md) | [English](./README.en.md) | [日本語](./README.ja.md) | [한국어](./README.ko.md) | [Español](./README.es.md) | [Deutsch](./README.de.md) | [Français](./README.fr.md)
 
 [![StickyUI Studio Simulator](https://img.shields.io/badge/Live_Simulator-StickyUI_Studio-8A2BE2?logo=github)](https://taurus-agent-hw.github.io/reTerminal_Sticky_v2/)
 [![Web USB Flasher](https://img.shields.io/badge/Web_Flasher-USB_One--Click-ff6f00?logo=espressif)](https://taurus-agent-hw.github.io/reTerminal_Sticky_v2/flash/)
@@ -16,7 +16,7 @@
 | `ota_2` | `0x8F0000` · 7.00 MB | CrossMux 電子書籍リーダー（EPUB/TXT/XTCH）＋ 60秒 PSRAM 音声メモ録音 |
 
 ## ブラウザシミュレータ & Web USB フラッシャー（GitHub Pages）
-- **StickyUI Studio**：`stickyui_studio/` に同梱（詳細は [stickyui_studio/README.md](./stickyui_studio/README.md)）。GitHub Pages（Source: GitHub Actions）を有効にすると、ブラウザ上で実機 UI をそのままシミュレーションできます。
+- **StickyUI Studio**：`stickyui_studio/` に同梱（詳細は [stickyui_studio/README.md](../../stickyui_studio/README.md)）。GitHub Pages（Source: GitHub Actions）を有効にすると、ブラウザ上で実機 UI をそのままシミュレーションできます。
 - **Web USB フラッシャー**：`web_flasher/`（ESP Web Tools / WebSerial）により、デスクトップ版 Chrome / Edge から USB-C 接続のみで汎用ファームウェアを直接書き込み可能です。
 
 ## クイックスタート

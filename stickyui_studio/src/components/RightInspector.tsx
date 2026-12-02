@@ -5,6 +5,8 @@ import {
   ImagePlus,
   Link2,
   PackagePlus,
+  PanelRightClose,
+  Pin,
   RefreshCw,
   Ungroup,
   Wrench,
@@ -29,6 +31,8 @@ import { renderEInkIcon } from './WidgetRenderer';
 interface RightInspectorProps {
   store: StudioStore;
   onOpenSavePrefab: () => void;
+  pinned?: boolean;
+  onTogglePin?: () => void;
 }
 
 const BG_SWATCHES: { value: BackgroundTone; label: string; color?: string; cls?: string }[] = [
@@ -48,27 +52,53 @@ const GRAY_SWATCHES: { value: GrayTone; label: string; color: string }[] = [
   { value: 'G3', label: 'G3', color: EPD_PALETTE.G3 },
 ];
 
-export const RightInspector: React.FC<RightInspectorProps> = ({ store, onOpenSavePrefab }) => {
+export const RightInspector: React.FC<RightInspectorProps> = ({
+  store,
+  onOpenSavePrefab,
+  pinned = true,
+  onTogglePin,
+}) => {
   const replaceImgRef = useRef<HTMLInputElement>(null);
   const { activePage, selectedWidgets, lintIssues } = store;
 
   // 0. Real-Device Virtual Hardware Simulator Controls when in Simulation mode
   if (store.studioMode === 'preview' && store.simSource === 'firmware') {
-    return <VirtualHardwarePanel store={store} />;
+    return (
+      <VirtualHardwarePanel
+        store={store}
+        pinned={pinned}
+        onTogglePin={onTogglePin}
+      />
+    );
   }
+
+  const renderPinBtn = () =>
+    onTogglePin ? (
+      <button
+        type="button"
+        onClick={onTogglePin}
+        title={pinned ? '收合右側面板' : '釘選右側面板'}
+        className="h-7 w-7 rounded-md border border-slate-200 bg-white hover:bg-slate-100 text-slate-600 flex items-center justify-center shrink-0"
+      >
+        {pinned ? <PanelRightClose size={14} /> : <Pin size={13} />}
+      </button>
+    ) : null;
 
   // 1. Page Settings + UX Linter (Nothing Selected)
   if (selectedWidgets.length === 0) {
     return (
-      <aside className="w-[300px] bg-white border-l border-slate-200 flex flex-col shrink-0 overflow-y-auto studio-scroll">
+      <aside className="w-[300px] h-full bg-white border-l border-slate-200 flex flex-col shrink-0 overflow-y-auto studio-scroll">
         <div className="p-3.5 border-b border-slate-200 space-y-3">
-          <div className="flex items-center justify-between">
-            <h2 className="text-xs font-extrabold text-slate-900 uppercase tracking-wider">
-              {ZH_TW.inspector.pageSettings}
-            </h2>
-            <span className="text-[11px] font-mono-tabular text-slate-500">
-              {activePage.width}×{activePage.height}
-            </span>
+          <div className="flex items-center justify-between gap-2">
+            <div>
+              <h2 className="text-xs font-extrabold text-slate-900 uppercase tracking-wider">
+                {ZH_TW.inspector.pageSettings}
+              </h2>
+              <span className="text-[11px] font-mono-tabular text-slate-500">
+                {activePage.width}×{activePage.height}
+              </span>
+            </div>
+            {renderPinBtn()}
           </div>
 
           <div className="space-y-1">
@@ -98,6 +128,7 @@ export const RightInspector: React.FC<RightInspectorProps> = ({ store, onOpenSav
                 <option value="ota_0">{ZH_TW.partitions.ota_0}</option>
                 <option value="ota_1">{ZH_TW.partitions.ota_1}</option>
                 <option value="ota_2">{ZH_TW.partitions.ota_2}</option>
+                <option value="ota_3">{ZH_TW.partitions.ota_3}</option>
                 <option value="global">{ZH_TW.partitions.global}</option>
               </select>
             </div>
@@ -257,14 +288,17 @@ export const RightInspector: React.FC<RightInspectorProps> = ({ store, onOpenSav
     const groupName = selectedWidgets[0]?.groupName;
     const isGrouped = selectedWidgets.some((w) => Boolean(w.groupId));
     return (
-      <aside className="w-[300px] bg-white border-l border-slate-200 p-3.5 space-y-4 shrink-0 overflow-y-auto studio-scroll">
-        <div>
-          <h2 className="text-xs font-extrabold text-slate-900 uppercase tracking-wider">
-            {groupName ? `群組：${groupName}` : ZH_TW.inspector.multiSelectTitle}
-          </h2>
-          <p className="text-xs text-slate-500 mt-1">
-            共選取 {selectedWidgets.length} 個原子零件。雙擊畫布內文字可直接改字，或點下方拆解自由微調。
-          </p>
+      <aside className="w-[300px] h-full bg-white border-l border-slate-200 p-3.5 space-y-4 shrink-0 overflow-y-auto studio-scroll">
+        <div className="flex items-start justify-between gap-2">
+          <div>
+            <h2 className="text-xs font-extrabold text-slate-900 uppercase tracking-wider">
+              {groupName ? `群組：${groupName}` : ZH_TW.inspector.multiSelectTitle}
+            </h2>
+            <p className="text-xs text-slate-500 mt-1">
+              共選取 {selectedWidgets.length} 個原子零件。雙擊畫布內文字可直接改字，或點下方拆解自由微調。
+            </p>
+          </div>
+          {renderPinBtn()}
         </div>
 
         <div className="grid grid-cols-1 gap-2">
@@ -357,7 +391,7 @@ export const RightInspector: React.FC<RightInspectorProps> = ({ store, onOpenSav
   };
 
   return (
-    <aside className="w-[300px] bg-white border-l border-slate-200 flex flex-col shrink-0 overflow-y-auto studio-scroll">
+    <aside className="w-[300px] h-full bg-white border-l border-slate-200 flex flex-col shrink-0 overflow-y-auto studio-scroll">
       {/* Header */}
       <div className="p-3 border-b border-slate-200 space-y-2 bg-slate-50/70">
         <div className="flex items-center justify-between gap-2">
@@ -373,6 +407,7 @@ export const RightInspector: React.FC<RightInspectorProps> = ({ store, onOpenSav
           <span className="text-[10px] font-mono font-bold px-1.5 py-1 rounded bg-slate-200 text-slate-700 shrink-0">
             {widget.type}
           </span>
+          {renderPinBtn()}
         </div>
 
         {widget.groupId && (

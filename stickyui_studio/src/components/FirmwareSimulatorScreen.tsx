@@ -32,12 +32,10 @@ import {
   FirmwareAction,
   FirmwareSimState,
   FirmwareSlot,
-  formatLunarDayShortZh,
   formatLunarEn,
   formatLunarZh,
   getLocalSettingRows,
   gregorianToLunar,
-  moonPhaseLabel,
   READER_BOOKS_DEFAULT,
   STOCK_PAGES_DEFAULT,
   TAIWAN_HOLIDAYS_2026,
@@ -98,6 +96,35 @@ function parseSimDate(iso: string): {
   return { date: d, year, month, day, weekday, hhmm };
 }
 
+const MinimalBatterySvg: React.FC<{ pct: number; charging: boolean; usb: boolean }> = ({
+  pct,
+  charging,
+  usb,
+}) => {
+  const fillW = Math.max(0, Math.min(24, Math.round((pct * 24) / 100)));
+  return (
+    <div className="flex items-center gap-1.5">
+      <svg width="34" height="16" viewBox="0 0 34 16" className="block">
+        <rect x="1" y="1" width="29" height="14" fill="none" stroke={G3} strokeWidth="2" />
+        <rect x="30" y="5" width="3" height="6" fill={G3} />
+        {fillW > 0 && <rect x="3.5" y="3.5" width={fillW} height="9" fill={G3} />}
+        {(charging || usb) && (
+          <path
+            d="M 16 1 L 10 9 L 15 9 L 13 15 L 21 7 L 16 7 Z"
+            fill={G3}
+            stroke={G0}
+            strokeWidth="1.4"
+            strokeLinejoin="round"
+          />
+        )}
+      </svg>
+      {!charging && !usb && pct <= 20 && (
+        <span className="text-[16px] font-black font-mono leading-none">! {pct}%</span>
+      )}
+    </div>
+  );
+};
+
 const SkyArchSvg: React.FC<{
   isDay: boolean;
   arcPos: number;
@@ -107,11 +134,12 @@ const SkyArchSvg: React.FC<{
   displayMode: DisplayMode;
   compact?: boolean;
 }> = ({ isDay, arcPos, sunriseMin, sunsetMin, displayMode, compact }) => {
-  const w = compact ? 240 : 300;
-  const h = compact ? 106 : 136;
+  const outerR = compact ? 106 : 126;
+  const w = (outerR + 18) * 2;
+  const hy = outerR + 12;
+  const h = hy + 26;
   const cx = w / 2;
-  const hy = h - 10;
-  const outerR = compact ? 92 : 118;
+  const innerR = outerR - 4;
   const arcDeg = 28 + Math.max(0, Math.min(1, arcPos)) * 124;
   const rad = (arcDeg * Math.PI) / 180;
   const orbitR = outerR * 0.66;
@@ -121,69 +149,49 @@ const SkyArchSvg: React.FC<{
   return (
     <svg width={w} height={h} viewBox={`0 0 ${w} ${h}`} className="block mx-auto">
       <defs>
-        <pattern id="nightStipple" width="4" height="4" patternUnits="userSpaceOnUse">
+        <pattern id="nightStippleV26" width="4" height="4" patternUnits="userSpaceOnUse">
           <rect width="4" height="4" fill={G0} />
-          <rect x="0" y="0" width="1.5" height="1.5" fill={G3} />
+          <rect x="0" y="0" width="1.6" height="1.6" fill={G3} />
         </pattern>
       </defs>
       {/* Night dome fill */}
       {!isDay && (
         <path
-          d={`M ${cx - outerR + 4} ${hy} A ${outerR - 4} ${outerR - 4} 0 0 1 ${cx + outerR - 4} ${hy} Z`}
-          fill={displayMode === '1bit_dither' ? 'url(#nightStipple)' : G2}
+          d={`M ${cx - innerR} ${hy} A ${innerR} ${innerR} 0 0 1 ${cx + innerR} ${hy} Z`}
+          fill={displayMode === '1bit_dither' ? 'url(#nightStippleV26)' : G2}
         />
       )}
       {/* Double Horology Arch Bezel */}
-      <path
-        d={`M ${cx - outerR} ${hy} A ${outerR} ${outerR} 0 0 1 ${cx + outerR} ${hy}`}
-        fill="none"
-        stroke={G3}
-        strokeWidth="2.5"
-      />
-      <path
-        d={`M ${cx - outerR + 5} ${hy} A ${outerR - 5} ${outerR - 5} 0 0 1 ${cx + outerR - 5} ${hy}`}
-        fill="none"
-        stroke={G3}
-        strokeWidth="1"
-      />
-      {/* Cardinal Ticks */}
+      <path d={`M ${cx - outerR} ${hy} A ${outerR} ${outerR} 0 0 1 ${cx + outerR} ${hy}`} fill="none" stroke={G3} strokeWidth="2.4" />
+      <path d={`M ${cx - innerR} ${hy} A ${innerR} ${innerR} 0 0 1 ${cx + innerR} ${hy}`} fill="none" stroke={G3} strokeWidth="1" />
+      {/* Cardinal Ticks (0, 45, 90, 135, 180) */}
       {[0, 45, 90, 135, 180].map((deg) => {
         const r = (deg * Math.PI) / 180;
-        const x0 = cx - Math.cos(r) * (outerR - 12);
-        const y0 = hy - Math.sin(r) * (outerR - 12);
-        const x1 = cx - Math.cos(r) * (outerR - 5);
-        const y1 = hy - Math.sin(r) * (outerR - 5);
-        return (
-          <line
-            key={deg}
-            x1={x0}
-            y1={y0}
-            x2={x1}
-            y2={y1}
-            stroke={isDay ? G3 : G0}
-            strokeWidth="2"
-          />
-        );
+        const x0 = cx - Math.cos(r) * (innerR - 7);
+        const y0 = hy - Math.sin(r) * (innerR - 7);
+        const x1 = cx - Math.cos(r) * innerR;
+        const y1 = hy - Math.sin(r) * innerR;
+        return <line key={deg} x1={x0} y1={y0} x2={x1} y2={y1} stroke={isDay ? G3 : G0} strokeWidth="2" />;
       })}
-      {/* Horizon line + Zenith mark */}
+      {/* Crisp 2px horizon baseline + zenith tick */}
       <line x1={cx - outerR - 10} y1={hy} x2={cx + outerR + 10} y2={hy} stroke={G3} strokeWidth="2" />
       <line x1={cx} y1={hy - outerR - 6} x2={cx} y2={hy - outerR} stroke={G3} strokeWidth="2" />
 
       {/* Sun or Moon Orb */}
       {isDay ? (
         <g>
-          <circle cx={bx} cy={by} r={12} fill={G3} />
-          <circle cx={bx} cy={by} r={8.5} fill={G0} />
-          <circle cx={bx} cy={by} r={5} fill={G3} />
+          <circle cx={bx} cy={by} r={13} fill={G3} />
+          <circle cx={bx} cy={by} r={9.5} fill={G0} />
+          <circle cx={bx} cy={by} r={6.5} fill={G3} />
           {[0, 45, 90, 135, 180, 225, 270, 315].map((deg) => {
             const a = (deg * Math.PI) / 180;
             return (
               <line
                 key={deg}
-                x1={bx + Math.cos(a) * 15}
-                y1={by + Math.sin(a) * 15}
-                x2={bx + Math.cos(a) * 20}
-                y2={by + Math.sin(a) * 20}
+                x1={bx + Math.cos(a) * 17}
+                y1={by + Math.sin(a) * 17}
+                x2={bx + Math.cos(a) * 22}
+                y2={by + Math.sin(a) * 22}
                 stroke={G3}
                 strokeWidth="2"
               />
@@ -192,15 +200,32 @@ const SkyArchSvg: React.FC<{
         </g>
       ) : (
         <g>
-          <circle cx={bx} cy={by} r={12} fill={G0} stroke={G3} strokeWidth="2" />
-          <circle cx={bx + 4} cy={by - 2} r={9} fill={G3} />
+          {[[-76, -34], [-52, -72], [-14, -84], [26, -78], [60, -56], [82, -26]].map(([dx, dy], i) => (
+            <circle key={i} cx={cx + (dx * outerR) / 116} cy={hy + (dy * outerR) / 116} r={1.8} fill={G0} />
+          ))}
+          <circle cx={bx} cy={by} r={16} fill={G0} stroke={G3} strokeWidth="2" />
+          <circle cx={bx + 5} cy={by - 2} r={12} fill={G3} />
         </g>
       )}
-      <text x={cx - outerR + 8} y={hy - 4} fontSize="11" fontWeight="700" fill={isDay ? G3 : G0} fontFamily="monospace">
-        {formatHHMM(sunriseMin)}
+
+      {/* Lower-right bold carved cloud (never overlaps orb) */}
+      <g transform={`translate(${bx > cx + outerR / 6 ? cx - outerR * 0.3 : cx + outerR * 0.3}, ${hy - 24})`}>
+        <circle cx="-13" cy="2" r="12" fill={G3} />
+        <circle cx="-2" cy="-5" r="16" fill={G3} />
+        <circle cx="13" cy="3" r="12" fill={G3} />
+        <rect x="-13" y="-2" width="26" height="16" fill={G3} />
+        <circle cx="-13" cy="2" r="9" fill={G0} />
+        <circle cx="-2" cy="-5" r="13" fill={G0} />
+        <circle cx="13" cy="3" r="9" fill={G0} />
+        <rect x="-13" y="0" width="26" height="12" fill={G0} />
+      </g>
+
+      {/* Minimalist sunrise / sunset horizon labels BELOW horizon (zero Chinese captions) */}
+      <text x={cx - outerR - 6} y={hy + 20} fontSize="16" fontWeight="700" fill={G3} fontFamily="monospace">
+        ↑{formatHHMM(sunriseMin)}
       </text>
-      <text x={cx + outerR - 8} y={hy - 4} textAnchor="end" fontSize="11" fontWeight="700" fill={isDay ? G3 : G0} fontFamily="monospace">
-        {formatHHMM(sunsetMin)}
+      <text x={cx + outerR + 6} y={hy + 20} textAnchor="end" fontSize="16" fontWeight="700" fill={G3} fontFamily="monospace">
+        ↓{formatHHMM(sunsetMin)}
       </text>
     </svg>
   );
@@ -212,52 +237,55 @@ const NordicHouseWeatherSvg: React.FC<{
   outdoorMin: number;
   outdoorMax: number;
   outdoorPop: number;
-  isEn: boolean;
-}> = ({ indoorTemp, indoorHum, outdoorMin, outdoorMax, outdoorPop, isEn }) => {
+}> = ({ indoorTemp, indoorHum, outdoorMin, outdoorMax, outdoorPop }) => {
   return (
-    <div className="relative w-full h-[142px] px-4">
-      <svg viewBox="0 0 432 142" className="w-full h-full">
-        {/* Ground baseline */}
-        <line x1="8" y1="134" x2="424" y2="134" stroke={G3} strokeWidth="2.5" />
-        {/* Nordic House Silhouette (left half) */}
-        <path
-          d="M 28 134 L 28 62 L 122 14 L 216 62 L 216 134"
-          fill="none"
-          stroke={G3}
-          strokeWidth="3"
-          strokeLinejoin="round"
-        />
-        {/* Chimney */}
-        <path d="M 176 41 L 176 22 L 194 22 L 194 50" fill="none" stroke={G3} strokeWidth="2.5" />
-        {/* Indoor Temperature & Humidity inside house */}
-        <text x="122" y="50" textAnchor="middle" fontSize="12" fontWeight="700" fill={G3}>
-          {isEn ? 'INDOOR' : '室內 SHT4x'}
-        </text>
-        <text x="122" y="92" textAnchor="middle" fontSize="34" fontWeight="900" fill={G3} fontFamily="monospace">
+    <div className="relative w-full h-[154px] px-4">
+      <svg viewBox="0 0 432 154" className="w-full h-full">
+        <defs>
+          <pattern id="gableDitherV26" width="4" height="4" patternUnits="userSpaceOnUse">
+            <rect width="1" height="1" fill={G3} />
+          </pattern>
+        </defs>
+        {/* Frameless architectural Nordic low-pitched roof house — NO outer box, NO 室內/室外 labels */}
+        <polygon points="110,6 12,52 208,52" fill="url(#gableDitherV26)" />
+        <line x1="2" y1="52" x2="110" y2="4" stroke={G3} strokeWidth="3.2" strokeLinecap="round" />
+        <line x1="110" y1="4" x2="218" y2="52" stroke={G3} strokeWidth="3.2" strokeLinecap="round" />
+        <line x1="12" y1="48" x2="12" y2="146" stroke={G3} strokeWidth="3" />
+        <line x1="208" y1="48" x2="208" y2="146" stroke={G3} strokeWidth="3" />
+
+        {/* Continuous 3px ground baseline separating indoor & outdoor floor */}
+        <line x1="0" y1="146" x2="432" y2="146" stroke={G3} strokeWidth="3" />
+
+        {/* Inside house: Big indoor temp + water droplet humidity */}
+        <text x="110" y="96" textAnchor="middle" fontSize="42" fontWeight="800" fill={G3} fontFamily="monospace">
           {indoorTemp.toFixed(1)}°
         </text>
-        <text x="122" y="120" textAnchor="middle" fontSize="18" fontWeight="700" fill={G3} fontFamily="monospace">
-          {Math.round(indoorHum)}% RH
-        </text>
+        <g transform="translate(74, 114)">
+          <path d="M 7 1 C 7 1 13 8 13 12 A 6 6 0 0 1 1 12 C 1 8 7 1 7 1 Z" fill="none" stroke={G3} strokeWidth="2" />
+          <text x="20" y="16" fontSize="24" fontWeight="700" fill={G3} fontFamily="monospace">
+            {Math.round(indoorHum)}%
+          </text>
+        </g>
 
-        {/* Outdoor Pine Tree Silhouette (right edge) */}
-        <path
-          d="M 392 134 L 392 110 M 372 110 L 392 78 L 412 110 Z M 377 86 L 392 58 L 407 86 Z"
-          fill="none"
-          stroke={G3}
-          strokeWidth="2.5"
-          strokeLinejoin="round"
-        />
-        {/* Outdoor Temp Range & Rain POP */}
-        <text x="300" y="50" textAnchor="middle" fontSize="12" fontWeight="700" fill={G3}>
-          {isEn ? 'OUTDOOR' : '室外氣象'}
-        </text>
-        <text x="300" y="92" textAnchor="middle" fontSize="30" fontWeight="900" fill={G3} fontFamily="monospace">
+        {/* Minimal geometric Nordic pine tree on far right ground */}
+        <g transform="translate(402, 114)">
+          <line x1="12" y1="20" x2="12" y2="32" stroke={G3} strokeWidth="3" />
+          <polygon points="12,1 1,20 23,20" fill="none" stroke={G3} strokeWidth="2.2" strokeLinejoin="round" />
+        </g>
+
+        {/* Outdoor open zone: Min–Max range + conditional umbrella POP (>=10%) */}
+        <text x="312" y="96" textAnchor="middle" fontSize="34" fontWeight="800" fill={G3} fontFamily="monospace">
           {outdoorMin}°–{outdoorMax}°
         </text>
-        <text x="300" y="120" textAnchor="middle" fontSize="18" fontWeight="700" fill={G3} fontFamily="monospace">
-          {isEn ? `POP ${outdoorPop}%` : `降雨 ${outdoorPop}%`}
-        </text>
+        {outdoorPop >= 10 && (
+          <g transform="translate(274, 114)">
+            <path d="M 1 10 A 8 8 0 0 1 17 10 Z" fill="none" stroke={G3} strokeWidth="1.8" />
+            <path d="M 9 10 L 9 16 A 2 2 0 0 1 5 16" fill="none" stroke={G3} strokeWidth="1.8" />
+            <text x="24" y="16" fontSize="24" fontWeight="700" fill={G3} fontFamily="monospace">
+              {outdoorPop}%
+            </text>
+          </g>
+        )}
       </svg>
     </div>
   );
@@ -369,114 +397,176 @@ export const FirmwareSimulatorScreen: React.FC<FirmwareSimulatorScreenProps> = (
     );
   }
 
-  // 2. Deep Sleep Screen (Style-2 Perpetual Lunar Calendar OR Custom Image)
+  // 2. Deep Sleep Screen (Exact sticky_sleep_calendar.h Style-2 Frameless Editorial OR Custom Image)
   if (sim.sleeping) {
     const firstWeekday = new Date(Date.UTC(parsed.year, parsed.month - 1, 1)).getUTCDay();
     const daysInMonth = new Date(Date.UTC(parsed.year, parsed.month, 0)).getUTCDate();
+    const rowsUsed = Math.min(6, Math.max(5, Math.ceil((firstWeekday + daysInMonth) / 7)));
+    const totalSlots = rowsUsed * 7;
     const cells: (number | null)[] = [];
     for (let i = 0; i < firstWeekday; i++) cells.push(null);
     for (let d = 1; d <= daysInMonth; d++) cells.push(d);
-    while (cells.length % 7 !== 0) cells.push(null);
+    while (cells.length < totalSlots) cells.push(null);
+
+    const todayKey = `${parsed.year}${String(parsed.month).padStart(2, '0')}${String(parsed.day).padStart(2, '0')}`;
+    const todayHoliday = TAIWAN_HOLIDAYS_2026[todayKey];
+    const weekdaysFullZh = ['星期日', '星期一', '星期二', '星期三', '星期四', '星期五', '星期六'];
+    const weekdaysFullEn = ['SUNDAY', 'MONDAY', 'TUESDAY', 'WEDNESDAY', 'THURSDAY', 'FRIDAY', 'SATURDAY'];
+    const gridCols = isEn ? ['S', 'M', 'T', 'W', 'T', 'F', 'S'] : ['日', '一', '二', '三', '四', '五', '六'];
+    const ymStr = isEn
+      ? `${['JAN', 'FEB', 'MAR', 'APR', 'MAY', 'JUN', 'JUL', 'AUG', 'SEP', 'OCT', 'NOV', 'DEC'][parsed.month - 1]} ${parsed.year}`
+      : `${parsed.year}年${parsed.month}月`;
+    const wdLabel = isEn ? weekdaysFullEn[parsed.weekday] : weekdaysFullZh[parsed.weekday];
+    const metaLine = `${isEn ? formatLunarEn(lunar) : formatLunarZh(lunar)}${todayHoliday ? ` · ${todayHoliday}` : ''}`;
+    const weatherLine = `${isEn ? 'Partly Cloudy' : '多雲'} ${sim.outdoorMin}°–${sim.outdoorMax}° · ${sim.outdoorPop}%`;
+    const envLeft = isEn
+      ? `In ${sim.indoorTemp.toFixed(1)}°C · ${Math.round(sim.indoorHum)}%`
+      : `室內 ${sim.indoorTemp.toFixed(1)}°C · ${Math.round(sim.indoorHum)}%`;
+    const batRight = isEn
+      ? `Bat ${sim.batteryPct}%${sim.charging ? '+' : ''}`
+      : `電量 ${sim.batteryPct}%${sim.charging ? '充' : ''}`;
+
+    const renderEditorialGrid = () => (
+      <div className="relative flex-1 flex flex-col">
+        {/* Full-height G1 weekend vertical columns (Sun=0, Sat=6) */}
+        <div
+          className="absolute top-0 bottom-0 left-[3px] rounded-[10px] pointer-events-none"
+          style={{ width: 'calc((100% / 7) - 6px)', ...cardBgStyle(displayMode, 'G1') }}
+        />
+        <div
+          className="absolute top-0 bottom-0 right-[3px] rounded-[10px] pointer-events-none"
+          style={{ width: 'calc((100% / 7) - 6px)', ...cardBgStyle(displayMode, 'G1') }}
+        />
+        <div className="relative z-10 grid grid-cols-7 text-center pt-1.5 pb-2 border-b border-[#161817]">
+          {gridCols.map((colLbl, idx) => (
+            <div
+              key={`${colLbl}_${idx}`}
+              className={`text-[20px] ${idx === 0 || idx === 6 ? 'font-black' : 'font-semibold'}`}
+            >
+              {colLbl}
+            </div>
+          ))}
+        </div>
+        <div
+          className="relative z-10 flex-1 grid grid-cols-7 pt-1 font-mono"
+          style={{ gridTemplateRows: `repeat(${rowsUsed}, minmax(0, 1fr))` }}
+        >
+          {cells.slice(0, totalSlots).map((dayNum, idx) => {
+            if (!dayNum) return <div key={`empty_${idx}`} />;
+            const key = `${parsed.year}${String(parsed.month).padStart(2, '0')}${String(dayNum).padStart(2, '0')}`;
+            const isHoliday = Boolean(TAIWAN_HOLIDAYS_2026[key]);
+            const isToday = dayNum === parsed.day;
+            const isWeekend = idx % 7 === 0 || idx % 7 === 6;
+            return (
+              <div key={dayNum} className="flex items-center justify-center p-1">
+                <div
+                  className="w-full h-full rounded-[10px] flex items-center justify-center text-[21px]"
+                  style={{
+                    fontWeight: isToday || isHoliday || isWeekend ? 800 : 500,
+                    backgroundColor: isToday ? G3 : isHoliday ? G0 : 'transparent',
+                    color: isToday ? G0 : G3,
+                    border: !isToday && isHoliday ? `2px solid ${G3}` : 'none',
+                  }}
+                >
+                  {dayNum}
+                </div>
+              </div>
+            );
+          })}
+        </div>
+      </div>
+    );
 
     return (
       <button
         type="button"
         data-testid="sim-sleep-screen"
         onClick={() => dispatch({ type: 'WAKE_FROM_SLEEP' })}
-        className="w-full h-full text-left flex flex-col justify-between p-5 cursor-pointer"
+        className="w-full h-full text-left flex flex-col justify-between cursor-pointer"
         style={{ backgroundColor: G0, color: G3 }}
       >
         {sim.nvs.sleepStyle === 'calendar' ? (
-          <>
-            <div className="flex items-end justify-between border-b-2 border-[#161817] pb-3">
-              <div>
-                <div className="text-[13px] font-mono font-bold tracking-widest uppercase">
-                  {parsed.year} · {isEn ? 'PERPETUAL CALENDAR' : '萬年曆休眠待機'}
+          isLand ? (
+            /* Landscape 800x480 Two-Column Editorial Calendar (sticky_sleep_calendar.h) */
+            <div data-testid="sim-sleep-calendar" className="w-full h-full flex px-7 py-6 gap-6">
+              <div className="w-[314px] flex flex-col justify-between shrink-0">
+                <div>
+                  <div className="text-[28px] font-black pb-2.5 border-b border-[#161817]">{ymStr}</div>
+                  <div className="flex justify-center mt-3">
+                    <span
+                      className="px-5 py-1.5 rounded-[10px] text-[24px] font-black"
+                      style={{ backgroundColor: G3, color: G0 }}
+                    >
+                      {wdLabel}
+                    </span>
+                  </div>
+                  <div className="text-[138px] font-black font-mono leading-[0.92] text-center mt-2">
+                    {parsed.day}
+                  </div>
+                  <div className="text-[20px] font-bold text-center mt-2">{metaLine}</div>
                 </div>
-                <div className="text-[48px] font-black leading-none font-mono mt-1">
-                  {String(parsed.month).padStart(2, '0')}
-                  <span className="text-[22px] font-bold ml-2">
-                    {isEn ? `/ ${parsed.day}` : `月 ${parsed.day} 日`}
+                <div className="border-t border-[#161817] pt-2.5 text-center space-y-1">
+                  <div className="text-[17px] font-semibold flex items-center justify-center gap-1.5">
+                    <Cloud size={17} />
+                    <span>{weatherLine}</span>
+                  </div>
+                  <div className="text-[16px] font-mono font-semibold">
+                    {envLeft} · {batRight}
+                  </div>
+                </div>
+              </div>
+              <div className="w-[1px] bg-[#161817] my-1 shrink-0" />
+              <div className="flex-1 flex flex-col">{renderEditorialGrid()}</div>
+            </div>
+          ) : (
+            /* Portrait 480x800 Frameless Editorial Calendar (sticky_sleep_calendar.h) */
+            <div data-testid="sim-sleep-calendar" className="w-full h-full flex flex-col justify-between px-8 py-7">
+              <div>
+                <div className="flex items-center justify-between pb-3 border-b border-[#161817]">
+                  <span className="text-[30px] font-black leading-none">{ymStr}</span>
+                  <span
+                    className="px-4 py-1.5 rounded-[10px] text-[24px] font-black leading-none"
+                    style={{ backgroundColor: G3, color: G0 }}
+                  >
+                    {wdLabel}
                   </span>
                 </div>
-              </div>
-              <div className="text-right">
-                <div className="text-[18px] font-extrabold">
-                  {isEn ? formatLunarEn(lunar) : formatLunarZh(lunar)}
+                <div className="text-[148px] font-black font-mono leading-[0.95] text-center mt-3">
+                  {parsed.day}
                 </div>
-                <div className="text-[14px] font-bold mt-0.5">
-                  {tr.weekdays[parsed.weekday]} · {moonPhaseLabel(astro.moonPhaseIdx, sim.nvs.locale)}
+                <div className={`text-[21px] text-center mt-1 ${todayHoliday ? 'font-black' : 'font-semibold'}`}>
+                  {metaLine}
+                </div>
+                <div className="text-[19px] font-semibold text-center mt-1.5 pb-4 border-b border-[#161817] flex items-center justify-center gap-2">
+                  <Cloud size={19} />
+                  <span>{weatherLine}</span>
                 </div>
               </div>
-            </div>
 
-            {/* 7-column calendar grid with weekend band & 2026 Taiwan Holidays */}
-            <div className="flex-1 flex flex-col justify-center py-2">
-              <div className="grid grid-cols-7 text-center text-[14px] font-black border-b border-[#161817] pb-1.5 mb-1.5">
-                {tr.weekdays.map((wd, idx) => (
-                  <div
-                    key={wd}
-                    className="py-1 rounded"
-                    style={idx === 0 || idx === 6 ? cardBgStyle(displayMode, 'G1') : undefined}
-                  >
-                    {wd.replace('週', '')}
-                  </div>
-                ))}
-              </div>
-              <div className="grid grid-cols-7 gap-1 flex-1">
-                {cells.map((dayNum, idx) => {
-                  if (!dayNum) return <div key={`empty_${idx}`} />;
-                  const key = `${parsed.year}${String(parsed.month).padStart(2, '0')}${String(dayNum).padStart(2, '0')}`;
-                  const holiday = TAIWAN_HOLIDAYS_2026[key];
-                  const cellLunar = gregorianToLunar(parsed.year, parsed.month, dayNum);
-                  const isToday = dayNum === parsed.day;
-                  const isWeekend = idx % 7 === 0 || idx % 7 === 6;
-                  return (
-                    <div
-                      key={dayNum}
-                      className="rounded-lg flex flex-col items-center justify-center py-1 px-0.5 border"
-                      style={{
-                        borderColor: isToday ? G3 : 'transparent',
-                        ...(isToday
-                          ? { backgroundColor: G3, color: G0 }
-                          : isWeekend
-                            ? cardBgStyle(displayMode, 'G1')
-                            : {}),
-                      }}
-                    >
-                      <span className="text-[20px] font-black font-mono leading-none">{dayNum}</span>
-                      <span className="text-[10px] font-bold leading-tight mt-0.5 truncate max-w-full">
-                        {holiday ? holiday.slice(0, 3) : formatLunarDayShortZh(cellLunar)}
-                      </span>
-                    </div>
-                  );
-                })}
+              <div className="flex-1 flex flex-col py-3">{renderEditorialGrid()}</div>
+
+              <div className="border-t border-[#161817] pt-3 flex items-center justify-between text-[20px] font-mono font-semibold">
+                <span>{envLeft}</span>
+                <span>{batRight}</span>
               </div>
             </div>
-
-            <div className="border-t border-[#161817] pt-2.5 flex items-center justify-between text-[13px] font-bold">
-              <span>{tr.wakeHint}</span>
-              <span className="font-mono">
-                {sim.batteryPct}% · Taurus x LHW
-              </span>
-            </div>
-          </>
+          )
         ) : (
-          <div className="w-full h-full flex flex-col items-center justify-center border-4 border-[#161817] rounded-2xl p-8 text-center">
-            <div className="text-[14px] font-mono font-bold tracking-[0.3em] uppercase mb-3">
-              DEEP SLEEP · CUSTOM WALLPAPER
-            </div>
-            <div className="text-[54px] font-black tracking-tight leading-none font-mono">
-              {parsed.hhmm}
-            </div>
-            <div className="text-[22px] font-bold mt-4">
-              {parsed.year}/{String(parsed.month).padStart(2, '0')}/{String(parsed.day).padStart(2, '0')} · {tr.weekdays[parsed.weekday]}
-            </div>
-            <div className="text-[18px] font-semibold mt-2">
-              {isEn ? formatLunarEn(lunar) : formatLunarZh(lunar)}
-            </div>
-            <div className="mt-10 px-4 py-2 border-2 border-[#161817] rounded-full text-[15px] font-bold">
-              {tr.wakeHint}
+          <div className="w-full h-full flex flex-col items-center justify-center p-8 text-center">
+            <div className="w-full h-full flex flex-col items-center justify-center border-2 border-[#161817] rounded-2xl p-8">
+              <div className="text-[13px] font-mono font-bold tracking-[0.28em] uppercase mb-3 opacity-75">
+                DEEP SLEEP · CUSTOM ARTWORK
+              </div>
+              <div className="text-[76px] font-black tracking-tight leading-none font-mono">
+                {parsed.hhmm}
+              </div>
+              <div className="text-[22px] font-bold mt-4">
+                {parsed.year}/{String(parsed.month).padStart(2, '0')}/{String(parsed.day).padStart(2, '0')} · {wdLabel}
+              </div>
+              <div className="text-[18px] font-semibold mt-2">{metaLine}</div>
+              <div className="mt-10 text-[16px] font-mono font-semibold">
+                {envLeft} · {batRight}
+              </div>
             </div>
           </div>
         )}
@@ -505,7 +595,8 @@ export const FirmwareSimulatorScreen: React.FC<FirmwareSimulatorScreenProps> = (
       { idx: 0, label: tr.titleOta0, active: sim.slot === 'ota_0' },
       { idx: 1, label: tr.titleOta1, active: sim.slot === 'ota_1' },
       { idx: 2, label: tr.titleOta2, active: sim.slot === 'ota_2' },
-      { idx: 3, label: tr.btnDeepSleep, active: false },
+      { idx: 3, label: tr.titleOta3, active: sim.slot === 'ota_3' },
+      { idx: 4, label: tr.btnDeepSleep, active: false },
     ];
     return (
       <div
@@ -567,7 +658,7 @@ export const FirmwareSimulatorScreen: React.FC<FirmwareSimulatorScreenProps> = (
             </div>
           </div>
 
-          {/* 4 Tri-Boot + Sleep Rows */}
+          {/* 5 Quad-Boot + Sleep Rows */}
           <div className="space-y-2">
             {rows.map((row) => {
               const selected = sim.menuSelectedIdx === row.idx;
@@ -845,27 +936,72 @@ export const FirmwareSimulatorScreen: React.FC<FirmwareSimulatorScreenProps> = (
         );
       }
 
-      // clockView === 0: Authentic Pure Design Clock (drawClockPage)
+      // clockView === 0: Exact v2.6 Pure Design Clock (drawClockPage)
+      const wkSingleZh = ['日', '一', '二', '三', '四', '五', '六'][parsed.weekday] ?? '六';
+      const wkSingleEn = ['S', 'M', 'T', 'W', 'T', 'F', 'S'][parsed.weekday] ?? 'S';
+      const isWeekend = parsed.weekday === 0 || parsed.weekday === 6;
+      const mmdd = `${String(parsed.month).padStart(2, '0')}/${String(parsed.day).padStart(2, '0')}`;
+      const lunarShort = lunar.valid
+        ? `${lunar.isLeap ? '農 閏' : '農 '}${lunar.month}/${lunar.day}`
+        : '';
+
+      const renderMinimalistDateRow = () => (
+        <div className="flex items-center justify-center gap-3 mt-1">
+          <span className="text-[25px] font-semibold font-mono leading-none">{mmdd}</span>
+          <span
+            className="w-9 h-9 rounded-[10px] flex items-center justify-center text-[22px] font-bold leading-none"
+            style={
+              isWeekend
+                ? { backgroundColor: G3, color: G0 }
+                : { backgroundColor: G0, color: G3, border: `2px solid ${G3}` }
+            }
+          >
+            {isEn ? wkSingleEn : wkSingleZh}
+          </span>
+          {lunarShort && <span className="text-[24px] font-semibold leading-none">{lunarShort}</span>}
+        </div>
+      );
+
+      const renderUnboxedForecast = (compactForecast?: boolean) => (
+        <div className={`grid grid-cols-3 ${compactForecast ? 'pt-2' : 'py-2'}`}>
+          {sim.forecast.map((slot) => (
+            <div key={slot.labelZh} className="flex flex-col items-center gap-1.5">
+              <span className="text-[18px] font-mono font-semibold">{slot.labelZh}</span>
+              {slot.kind === 'sun' ? (
+                <Sun size={compactForecast ? 34 : 40} strokeWidth={2} />
+              ) : slot.kind === 'rain' ? (
+                <CloudRain size={compactForecast ? 34 : 40} strokeWidth={2} />
+              ) : (
+                <Cloud size={compactForecast ? 34 : 40} strokeWidth={2} />
+              )}
+              <span className="text-[26px] font-bold font-mono leading-none">{slot.temp}°</span>
+              {slot.pop >= 10 && (
+                <span className="text-[16px] font-semibold font-mono flex items-center gap-1">
+                  <Umbrella size={14} />
+                  {slot.pop}%
+                </span>
+              )}
+            </div>
+          ))}
+        </div>
+      );
+
       return (
         <div
           data-testid="sim-ota0-clock"
           className="w-full h-full flex flex-col justify-between px-5 py-4"
           style={{ color: G3 }}
         >
-          {/* Minimalist Header: Battery + Memo switch + ••• Menu */}
+          {/* Exact v2.6 Minimalist Header: Pure battery shell (no % text in 21..100%) + Memo + Menu */}
           <div className="flex items-center justify-between">
-            <div className="flex items-center gap-1.5 text-[16px] font-mono font-extrabold">
-              {sim.charging ? <BatteryCharging size={18} /> : <Battery size={18} />}
-              <span>{sim.batteryPct}%</span>
-              {sim.usbPower && <Usb size={15} />}
-            </div>
+            <MinimalBatterySvg pct={sim.batteryPct} charging={sim.charging} usb={sim.usbPower} />
             <div className="flex items-center gap-2">
               <button
                 type="button"
                 data-testid="sim-open-memo-btn"
                 onClick={() => dispatch({ type: 'TOGGLE_CLOCK_VIEW' })}
-                className="h-9 px-3 rounded-lg border-2 border-[#161817] text-[13px] font-extrabold cursor-pointer"
-                style={cardBgStyle(displayMode, 'G1')}
+                className="h-9 px-2.5 rounded-lg text-[14px] font-bold hover:opacity-75 cursor-pointer"
+                style={{ color: G3 }}
               >
                 {tr.titleMemo}
               </button>
@@ -874,8 +1010,9 @@ export const FirmwareSimulatorScreen: React.FC<FirmwareSimulatorScreenProps> = (
           </div>
 
           {isLand ? (
-            <div className="flex-1 grid grid-cols-2 gap-4 items-center">
-              <div className="flex flex-col items-center">
+            <div className="flex-1 flex flex-col justify-between py-1">
+              {/* Landscape Time-First Hero Top (~55%) */}
+              <div className="grid grid-cols-[260px_1fr] items-center gap-2">
                 <SkyArchSvg
                   isDay={astro.isDay}
                   arcPos={astro.arcPos}
@@ -885,44 +1022,28 @@ export const FirmwareSimulatorScreen: React.FC<FirmwareSimulatorScreenProps> = (
                   displayMode={displayMode}
                   compact
                 />
-                <div className="text-[106px] font-black font-mono leading-none tracking-tight -mt-2">
-                  {parsed.hhmm}
-                </div>
-                <div className="text-[18px] font-extrabold mt-2">
-                  {parsed.month}/{parsed.day} {tr.weekdays[parsed.weekday]} ·{' '}
-                  {isEn ? formatLunarEn(lunar) : formatLunarZh(lunar)}
+                <div className="flex flex-col items-center">
+                  <div className="text-[124px] font-black font-mono leading-[0.88] tracking-tighter">
+                    {parsed.hhmm}
+                  </div>
+                  {renderMinimalistDateRow()}
                 </div>
               </div>
-              <div className="flex flex-col gap-3">
+              {/* Landscape Aligned Bottom Companion (~45%): Frameless Nordic House + Unboxed Forecast */}
+              <div className="grid grid-cols-2 items-end gap-4">
                 <NordicHouseWeatherSvg
                   indoorTemp={sim.indoorTemp}
                   indoorHum={sim.indoorHum}
                   outdoorMin={sim.outdoorMin}
                   outdoorMax={sim.outdoorMax}
                   outdoorPop={sim.outdoorPop}
-                  isEn={isEn}
                 />
-                <div
-                  className="grid grid-cols-3 rounded-2xl py-3 px-2 divide-x divide-[#161817]/30"
-                  style={cardBgStyle(displayMode, 'G1')}
-                >
-                  {sim.forecast.map((slot) => (
-                    <div key={slot.labelZh} className="flex flex-col items-center gap-1">
-                      <span className="text-[13px] font-mono font-bold">{slot.labelZh}</span>
-                      {slot.kind === 'sun' ? <Sun size={24} /> : slot.kind === 'rain' ? <CloudRain size={24} /> : <Cloud size={24} />}
-                      <span className="text-[18px] font-black font-mono">{slot.temp}°</span>
-                      <span className="text-[12px] font-bold flex items-center gap-0.5">
-                        <Umbrella size={11} />
-                        {slot.pop}%
-                      </span>
-                    </div>
-                  ))}
-                </div>
+                {renderUnboxedForecast(true)}
               </div>
             </div>
           ) : (
             <div className="flex-1 flex flex-col justify-evenly">
-              {/* Upper Sky Arch + Giant Clock + Minimalist Date Row */}
+              {/* Portrait Band 1: Sky Arch + Giant 144px Clock + Minimalist Date Row */}
               <div className="flex flex-col items-center">
                 <SkyArchSvg
                   isDay={astro.isDay}
@@ -934,49 +1055,24 @@ export const FirmwareSimulatorScreen: React.FC<FirmwareSimulatorScreenProps> = (
                 />
                 <div
                   data-testid="sim-clock-digits"
-                  className="text-[126px] font-black font-mono leading-[0.95] tracking-tighter mt-1"
+                  className="text-[138px] font-black font-mono leading-[0.9] tracking-tighter mt-1"
                 >
                   {parsed.hhmm}
                 </div>
-                <div className="text-[22px] font-extrabold tracking-wide mt-2">
-                  {parsed.month}月{parsed.day}日 {tr.weekdays[parsed.weekday]} ·{' '}
-                  {isEn ? formatLunarEn(lunar) : formatLunarZh(lunar)}
-                </div>
+                {renderMinimalistDateRow()}
               </div>
 
-              {/* Nordic House Indoor vs Outdoor */}
+              {/* Portrait Band 2: Frameless Nordic House Indoor vs Outdoor */}
               <NordicHouseWeatherSvg
                 indoorTemp={sim.indoorTemp}
                 indoorHum={sim.indoorHum}
                 outdoorMin={sim.outdoorMin}
                 outdoorMax={sim.outdoorMax}
                 outdoorPop={sim.outdoorPop}
-                isEn={isEn}
               />
 
-              {/* 3-Slot Unboxed Forecast Strip */}
-              <div
-                className="grid grid-cols-3 rounded-2xl py-4 px-2 divide-x divide-[#161817]/35"
-                style={cardBgStyle(displayMode, 'G1')}
-              >
-                {sim.forecast.map((slot) => (
-                  <div key={slot.labelZh} className="flex flex-col items-center gap-1.5">
-                    <span className="text-[15px] font-mono font-bold">{slot.labelZh}</span>
-                    {slot.kind === 'sun' ? (
-                      <Sun size={30} strokeWidth={2.2} />
-                    ) : slot.kind === 'rain' ? (
-                      <CloudRain size={30} strokeWidth={2.2} />
-                    ) : (
-                      <Cloud size={30} strokeWidth={2.2} />
-                    )}
-                    <span className="text-[24px] font-black font-mono leading-none">{slot.temp}°</span>
-                    <span className="text-[14px] font-bold font-mono flex items-center gap-1">
-                      <Umbrella size={13} />
-                      {slot.pop}%
-                    </span>
-                  </div>
-                ))}
-              </div>
+              {/* Portrait Band 3: Unboxed 3-Slot Forecast Strip */}
+              {renderUnboxedForecast(false)}
             </div>
           )}
 
@@ -1001,7 +1097,7 @@ export const FirmwareSimulatorScreen: React.FC<FirmwareSimulatorScreenProps> = (
     }
 
     // Pages 1..3: Authentic 3-Page 12-Stock Dashboard (drawStockPage)
-    const stockGroup = sim.stockPages[sim.ota0Page - 1] ?? sim.stockPages[0] ?? STOCK_PAGES_DEFAULT[0];
+    const stockGroup = STOCK_PAGES_DEFAULT[sim.ota0Page - 1] ?? STOCK_PAGES_DEFAULT[0];
     return (
       <div
         data-testid={`sim-ota0-stock-${sim.ota0Page}`}
@@ -1384,69 +1480,171 @@ export const FirmwareSimulatorScreen: React.FC<FirmwareSimulatorScreenProps> = (
       </div>
     );
 
-    // Page 0: AI Voice Assistant
+    // Page 0: AI Voice Assistant (Exact v2.6 ota_1_voice.yaml layout)
     if (sim.ota1Page === 0) {
+      const voiceExamples = isEn
+        ? ['What is the weather tomorrow?', 'Turn on the living room light', 'Set a 10 minute timer']
+        : ['「請問明天會下雨嗎？」', '「幫我打開客廳檯燈」', '「設定 10 分鐘計時器」'];
       return (
         <div data-testid="sim-ota1-voice" className="w-full h-full flex flex-col justify-between p-5 gap-3" style={{ color: G3 }}>
-          {renderOta1Header(tr.titleVoiceChat)}
+          {/* Portrait/Landscape Top Clock + Date + Menu */}
+          <div className="flex items-start justify-between border-b border-[#161817] pb-2.5">
+            <div>
+              <div className="text-[52px] font-black font-mono leading-[0.9]">{parsed.hhmm}</div>
+              <div className="text-[16px] font-mono font-bold mt-1">
+                {parsed.year}-{String(parsed.month).padStart(2, '0')}-{String(parsed.day).padStart(2, '0')}
+              </div>
+            </div>
+            {renderMenuButton()}
+          </div>
 
-          <div className="flex-1 flex flex-col justify-between py-2 gap-3">
+          <div className="flex-1 flex flex-col justify-between gap-2.5">
+            {/* Dithered Status Pill */}
             <div
-              className="rounded-xl border-2 border-[#161817] px-4 py-3 text-[18px] font-black flex items-center gap-2.5"
+              className="rounded-[10px] border border-[#161817] px-3.5 py-2 text-[16px] font-bold text-center truncate"
               style={sim.voiceStatus === 'listening' ? { backgroundColor: G3, color: G0 } : cardBgStyle(displayMode, 'G1')}
             >
-              <Mic size={22} />
-              <span>
-                {sim.voiceStatus === 'listening'
-                  ? tr.voiceListening
-                  : sim.voiceStatus === 'done'
-                    ? tr.voiceReplyDone
-                    : tr.voiceIdleHint}
-              </span>
+              {sim.voiceStatus === 'listening'
+                ? tr.voiceListening
+                : sim.voiceStatus === 'done'
+                  ? tr.voiceReplyDone
+                  : tr.voiceIdleHint}
             </div>
 
-            <div className="flex-1 rounded-2xl border-2 border-[#161817] p-4 flex flex-col gap-3" style={{ backgroundColor: G0 }}>
-              <div>
-                <div className="text-[13px] font-mono font-bold uppercase opacity-70">
-                  {isEn ? 'USER VOICE' : '語音提問'}
+            {/* Active Q&A or Clickable Example Chips */}
+            {sim.voiceLastReply ? (
+              <div className="flex-1 flex flex-col gap-2.5">
+                <div
+                  className="rounded-[10px] border border-[#161817] px-3.5 py-2.5 text-[18px] font-bold"
+                  style={cardBgStyle(displayMode, 'G1')}
+                >
+                  {sim.voiceLastQuestion}
                 </div>
-                <div className="text-[20px] font-extrabold mt-1">{sim.voiceLastQuestion}</div>
-              </div>
-              <div className="border-t border-[#161817]/30 pt-3">
-                <div className="text-[13px] font-mono font-bold uppercase opacity-70">
-                  {isEn ? 'ASSIST REPLY' : 'AI 執行回覆'}
-                </div>
-                <div data-testid="sim-voice-reply" className="text-[22px] font-black mt-1 leading-snug">
+                <div
+                  data-testid="sim-voice-reply"
+                  className="flex-1 text-[21px] font-bold leading-snug px-1"
+                >
                   {sim.voiceLastReply}
                 </div>
+                <div className="grid grid-cols-1 gap-1.5">
+                  {voiceExamples.slice(0, isLand ? 1 : 2).map((ex) => (
+                    <button
+                      key={ex}
+                      type="button"
+                      onClick={() => dispatch({ type: 'VOICE_SEND_COMMAND', text: ex.replace(/[「」]/g, '') })}
+                      className="h-11 rounded-[10px] border border-[#161817] text-[15px] font-bold cursor-pointer"
+                      style={cardBgStyle(displayMode, 'G1')}
+                    >
+                      {ex}
+                    </button>
+                  ))}
+                </div>
               </div>
-            </div>
+            ) : (
+              <div className="flex-1 flex flex-col gap-2.5 pt-1">
+                <div className="text-[16px] font-bold">
+                  {isEn ? 'Try asking:' : '試著點擊範例或按下方按鈕開始對話：'}
+                </div>
+                {voiceExamples.map((ex) => (
+                  <button
+                    key={ex}
+                    type="button"
+                    onClick={() => dispatch({ type: 'VOICE_SEND_COMMAND', text: ex.replace(/[「」]/g, '') })}
+                    className="h-14 rounded-xl border border-[#161817] text-[18px] font-bold cursor-pointer"
+                    style={cardBgStyle(displayMode, 'G1')}
+                  >
+                    {ex}
+                  </button>
+                ))}
+              </div>
+            )}
 
+            {/* Text-Only Reply Toggle Row */}
+            <button
+              type="button"
+              onClick={() => dispatch({ type: 'UPDATE_NVS', patch: { textOnlyReply: !sim.nvs.textOnlyReply } })}
+              className="h-12 rounded-xl border border-[#161817] px-4 flex items-center justify-between cursor-pointer"
+              style={cardBgStyle(displayMode, 'G1')}
+            >
+              <span className="text-[16px] font-bold">
+                {isEn ? 'Text-Only Reply (Mute TTS)' : '僅文字回覆 (關閉語音朗讀)'}
+              </span>
+              <span
+                className="w-[48px] h-[24px] rounded-full border-2 border-[#161817] p-0.5 flex items-center"
+                style={{ backgroundColor: sim.nvs.textOnlyReply ? G3 : G0 }}
+              >
+                <span
+                  className="w-4 h-4 rounded-full block transition-all"
+                  style={{
+                    backgroundColor: sim.nvs.textOnlyReply ? G0 : G3,
+                    marginLeft: sim.nvs.textOnlyReply ? 'auto' : '0px',
+                  }}
+                />
+              </span>
+            </button>
+
+            {/* Primary Black Voice Action Button */}
             <button
               type="button"
               data-testid="sim-voice-ptt-btn"
               onClick={() => dispatch({ type: 'VOICE_START_OR_STOP' })}
-              className="w-full h-[78px] rounded-2xl border-[3px] border-[#161817] text-[22px] font-black flex items-center justify-center gap-2.5 cursor-pointer"
+              className="w-full h-[68px] rounded-xl text-[20px] font-black flex items-center justify-center gap-2.5 cursor-pointer"
               style={{ backgroundColor: G3, color: G0 }}
             >
-              <Mic size={24} />
+              <Mic size={22} />
               <span>{sim.voiceStatus === 'listening' ? tr.voiceStopBtn : tr.voiceStartBtn}</span>
             </button>
+
+            {/* Unified Bottom Nav Bar (exact v2.6 ota_1_voice.yaml) */}
+            <div className="grid grid-cols-2 border-t border-[#161817] pt-2 text-[16px] font-bold divide-x divide-[#161817]">
+              <button
+                type="button"
+                data-testid="sim-ota1-tab-2"
+                onClick={() => dispatch({ type: 'SET_OTA1_PAGE', page: 2 })}
+                className="py-1 text-center cursor-pointer"
+              >
+                {isEn ? '← Device Status' : '← 設備狀態'}
+              </button>
+              <button
+                type="button"
+                data-testid="sim-ota1-tab-1"
+                onClick={() => dispatch({ type: 'SET_OTA1_PAGE', page: 1 })}
+                className="py-1 text-center cursor-pointer"
+              >
+                {isEn ? 'Home Control →' : '家電控制 →'}
+              </button>
+            </div>
           </div>
         </div>
       );
     }
 
-    // Page 1 Layer 1: Exact 6 HA Smart Home Cards
+    // Page 1 Layer 1: Exact v2.6 Paginated 2x2 HA Smart Home Cards (with Left Black Accent Bar for ON)
     if (sim.ota1Page === 1) {
+      const slotOffset = sim.haHomePageIdx * 4;
+      const visibleDevices = sim.haDevices.slice(slotOffset, slotOffset + 4);
       return (
-        <div data-testid="sim-ota1-ha-l1" className="w-full h-full flex flex-col justify-between p-5 gap-3" style={{ color: G3 }}>
-          {renderOta1Header(tr.titleSmartHome)}
+        <div data-testid="sim-ota1-ha-l1" className="w-full h-full flex flex-col justify-between p-4 gap-3" style={{ color: G3 }}>
+          {/* Header: Title + [第 1/2 頁] Pagination Pill + Menu */}
+          <div className="flex items-center justify-between border-b border-[#161817] pb-2.5">
+            <span className="text-[26px] font-black">{tr.titleSmartHome}</span>
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                data-testid="sim-ha-page-toggle"
+                onClick={() => dispatch({ type: 'HA_SET_PAGE', page: sim.haHomePageIdx === 0 ? 1 : 0 })}
+                className="h-9 px-3 rounded-[10px] border border-[#161817] text-[15px] font-bold cursor-pointer"
+                style={cardBgStyle(displayMode, 'G1')}
+              >
+                {isEn ? `P ${sim.haHomePageIdx + 1}/2 ▶` : `第 ${sim.haHomePageIdx + 1}/2 頁`}
+              </button>
+              {renderMenuButton()}
+            </div>
+          </div>
 
-          <div className="text-[14px] font-bold opacity-80">{tr.haTapHint}</div>
-
-          <div className={`flex-1 grid gap-3 ${isLand ? 'grid-cols-3 grid-rows-2' : 'grid-cols-2 grid-rows-3'}`}>
-            {sim.haDevices.map((dev) => {
+          {/* 2x2 Tactile Cards (Page 1: 4 Lights, Page 2: Circ. Fan & Speaker) */}
+          <div className="flex-1 grid grid-cols-2 grid-rows-2 gap-3.5">
+            {visibleDevices.map((dev) => {
               const active = dev.kind === 'speaker' ? Boolean(dev.playing) : dev.on;
               const subMetric =
                 dev.kind === 'light'
@@ -1458,39 +1656,45 @@ export const FirmwareSimulatorScreen: React.FC<FirmwareSimulatorScreenProps> = (
                 <div
                   key={dev.idx}
                   data-testid={`sim-ha-card-${dev.idx}`}
-                  className="rounded-2xl border-[2.5px] border-[#161817] p-3.5 flex flex-col justify-between relative"
+                  className="rounded-[14px] p-4 flex flex-col justify-between relative overflow-hidden"
                   style={
                     active
-                      ? { backgroundColor: G3, color: G0 }
-                      : { ...cardBgStyle(displayMode, 'G1'), color: G3 }
+                      ? { backgroundColor: G0, color: G3, border: `3px solid ${G3}` }
+                      : { ...cardBgStyle(displayMode, 'G1'), color: G3, border: `1px solid ${G3}` }
                   }
                 >
-                  <div className="flex items-start justify-between gap-1">
+                  {/* Exact v2.6 Left Solid Black Accent Bar when ON */}
+                  {active && (
+                    <div
+                      className="absolute left-1.5 top-3.5 bottom-3.5 w-2 rounded-full pointer-events-none"
+                      style={{ backgroundColor: G3 }}
+                    />
+                  )}
+
+                  <div className="flex items-start justify-between pl-2.5">
                     <button
                       type="button"
                       onClick={() => dispatch({ type: 'HA_TOGGLE_DEVICE', idx: dev.idx })}
-                      className="flex items-center gap-2 text-left cursor-pointer"
+                      className="flex items-center gap-2 cursor-pointer"
                     >
                       {dev.kind === 'light' ? (
-                        <Lightbulb size={28} strokeWidth={2.2} />
+                        <Lightbulb size={26} strokeWidth={2.2} />
                       ) : dev.kind === 'fan' ? (
-                        <Fan size={28} strokeWidth={2.2} />
+                        <Fan size={26} strokeWidth={2.2} />
                       ) : (
-                        <Speaker size={28} strokeWidth={2.2} />
+                        <Speaker size={26} strokeWidth={2.2} />
                       )}
+                      {dev.kind === 'speaker' && (active ? <Play size={16} /> : <Pause size={16} />)}
                     </button>
                     <button
                       type="button"
                       data-testid={`sim-ha-detail-btn-${dev.idx}`}
                       aria-label={`細調 ${dev.nameZh}`}
                       onClick={() => dispatch({ type: 'HA_OPEN_DETAIL', idx: dev.idx })}
-                      className="w-9 h-9 rounded-lg border flex items-center justify-center cursor-pointer"
-                      style={{
-                        borderColor: active ? G0 : G3,
-                        color: active ? G0 : G3,
-                      }}
+                      className="w-10 h-10 rounded-lg border border-[#161817]/60 flex items-center justify-center cursor-pointer"
+                      style={{ backgroundColor: G0, color: G3 }}
                     >
-                      <Sliders size={16} />
+                      <Sliders size={18} />
                     </button>
                   </div>
 
@@ -1498,17 +1702,37 @@ export const FirmwareSimulatorScreen: React.FC<FirmwareSimulatorScreenProps> = (
                     type="button"
                     data-testid={`sim-ha-toggle-${dev.idx}`}
                     onClick={() => dispatch({ type: 'HA_TOGGLE_DEVICE', idx: dev.idx })}
-                    className="text-left mt-2 cursor-pointer"
+                    className="text-left pl-2.5 mt-auto cursor-pointer"
                   >
-                    <div className="text-[22px] font-black leading-tight">
+                    <div className="text-[25px] font-black leading-tight">
                       {isEn ? dev.nameEn : dev.nameZh}
                     </div>
-                    <div className="text-[13px] font-mono font-bold opacity-85 mt-1">{subMetric}</div>
-                    <div className="text-[16px] font-black mt-2">{active ? tr.haOn : tr.haOff}</div>
+                    <div className="text-[14px] font-mono font-semibold opacity-80 mt-1.5">{subMetric}</div>
+                    <div className="text-[18px] font-black mt-3">{active ? tr.haOn : tr.haOff}</div>
                   </button>
                 </div>
               );
             })}
+          </div>
+
+          {/* Unified Bottom Nav Bar (exact v2.6 ota_1_voice.yaml) */}
+          <div className="grid grid-cols-2 border-t border-[#161817] pt-2 text-[16px] font-bold divide-x divide-[#161817]">
+            <button
+              type="button"
+              data-testid="sim-ota1-tab-0"
+              onClick={() => dispatch({ type: 'SET_OTA1_PAGE', page: 0 })}
+              className="py-1 text-center cursor-pointer"
+            >
+              {isEn ? '← Voice Chat' : '← 語音對話'}
+            </button>
+            <button
+              type="button"
+              data-testid="sim-ota1-tab-2"
+              onClick={() => dispatch({ type: 'SET_OTA1_PAGE', page: 2 })}
+              className="py-1 text-center cursor-pointer"
+            >
+              {isEn ? 'Device Status →' : '設備狀態 →'}
+            </button>
           </div>
         </div>
       );
@@ -1812,6 +2036,7 @@ export const FirmwareSimulatorScreen: React.FC<FirmwareSimulatorScreenProps> = (
       {sim.slot === 'ota_0' && renderOta0()}
       {sim.slot === 'ota_1' && renderOta1()}
       {sim.slot === 'ota_2' && renderOta2()}
+      {sim.slot === 'ota_3' && renderOta3()}
       {renderMenuOverlay()}
     </div>
   );

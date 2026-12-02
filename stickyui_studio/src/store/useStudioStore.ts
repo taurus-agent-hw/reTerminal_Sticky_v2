@@ -33,7 +33,7 @@ import { AlignCommand, alignTo8Px, alignWidgets, transformPageOrientation } from
 import { loadUploadedImageFile } from '../utils/imageProcessor';
 import { applyLintFix, lintPage } from '../utils/linter';
 
-const STORAGE_KEY = 'stickyui_studio_project_v3';
+const STORAGE_KEY = 'stickyui_studio_project_v26_r2';
 const MAX_HISTORY = 45;
 
 function uid(prefix: string): string {
@@ -1084,7 +1084,6 @@ export function useStudioStore() {
     } else if (firmwareSim.slot === 'ota_0') {
       if (firmwareSim.ota0SubView === 'settings') targetId = 'p_local_settings';
       else if (firmwareSim.ota0SubView === 'web_studio') targetId = 'p_web_studio';
-      else if (firmwareSim.ota0SubView === 'usb_display') targetId = 'p_usb_subdisplay';
       else if (firmwareSim.ota0Page > 0) targetId = 'p_stock_board';
       else targetId = 'p_clock_weather';
     } else if (firmwareSim.slot === 'ota_1') {
@@ -1093,6 +1092,8 @@ export function useStudioStore() {
       else targetId = 'p_device_status';
     } else if (firmwareSim.slot === 'ota_2') {
       targetId = firmwareSim.ota2View === 'reader' ? 'p_reader_full' : 'p_bookshelf';
+    } else if (firmwareSim.slot === 'ota_3') {
+      targetId = 'p_usb_subdisplay';
     }
     const found = project.pages.find((p) => p.id === targetId);
     if (found) setActivePageId(found.id);
@@ -1106,6 +1107,7 @@ export function useStudioStore() {
       ota_0: 'ota_0',
       ota_1: 'ota_1',
       ota_2: 'ota_2',
+      ota_3: 'ota_3',
       global: firmwareSim.slot,
     };
     const nextSlot = slotMap[activePage.partition] ?? 'ota_0';
@@ -1115,8 +1117,6 @@ export function useStudioStore() {
         next = firmwareReducer(next, { type: 'TOGGLE_MENU', open: true });
       } else if (activePage.id === 'p_calendar') {
         next = firmwareReducer(next, { type: 'ENTER_SLEEP', style: 'calendar' });
-      } else if (activePage.id === 'p_usb_subdisplay') {
-        next = firmwareReducer(next, { type: 'OTA0_OPEN_USB_DISPLAY' });
       } else if (activePage.id === 'p_stock_board') {
         next = firmwareReducer(next, { type: 'SET_OTA0_PAGE', page: 1 });
       } else if (activePage.id === 'p_local_settings') {

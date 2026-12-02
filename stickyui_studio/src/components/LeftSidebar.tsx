@@ -1,4 +1,4 @@
-import React, { useRef, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   Activity,
   ArrowDown,
@@ -6,6 +6,8 @@ import {
   BookOpen,
   Box,
   CalendarDays,
+  ChevronDown,
+  ChevronRight,
   Circle,
   Clock,
   Cpu,
@@ -25,6 +27,8 @@ import {
   Moon,
   MousePointerClick,
   Package,
+  PanelLeftClose,
+  Pin,
   Settings,
   SlidersHorizontal,
   Sparkles,
@@ -46,12 +50,15 @@ import { renderEInkIcon } from './WidgetRenderer';
 
 interface LeftSidebarProps {
   store: StudioStore;
+  pinned?: boolean;
+  onTogglePin?: () => void;
 }
 
 type SidebarTab = 'basic' | 'icons' | 'kits' | 'layers';
+type SimSectionKey = 'ota_0' | 'ota_1' | 'ota_2_3';
 
 function paletteIcon(type: WidgetType): React.ReactNode {
-  const cls = 'text-slate-700 shrink-0';
+  const cls = 'text-slate-600 shrink-0';
   switch (type) {
     case 'rect':
       return <Square size={14} className={cls} />;
@@ -82,11 +89,30 @@ function paletteIcon(type: WidgetType): React.ReactNode {
   }
 }
 
-export const LeftSidebar: React.FC<LeftSidebarProps> = ({ store }) => {
+export const LeftSidebar: React.FC<LeftSidebarProps> = ({
+  store,
+  pinned = true,
+  onTogglePin,
+}) => {
   const [tab, setTab] = useState<SidebarTab>('basic');
+  const [openSimSection, setOpenSimSection] = useState<SimSectionKey>('ota_0');
+  const [showKeyTips, setShowKeyTips] = useState(false);
+  const [openBasicSec, setOpenBasicSec] = useState<Record<string, boolean>>({
+    shapes: true,
+    text_media: true,
+    controls: true,
+  });
   const imgInputRef = useRef<HTMLInputElement>(null);
 
-  // When running the real v2 firmware simulator, replace design drawing palette with direct Screen Navigator
+  // Sync active accordion section automatically when firmware partition changes
+  useEffect(() => {
+    const slot = store.firmwareSim.slot;
+    if (slot === 'ota_0') setOpenSimSection('ota_0');
+    else if (slot === 'ota_1') setOpenSimSection('ota_1');
+    else setOpenSimSection('ota_2_3');
+  }, [store.firmwareSim.slot]);
+
+  // Simulation Mode: Clean collapsible accordion Screen Navigator
   if (store.studioMode === 'preview' && store.simSource === 'firmware') {
     const sim = store.firmwareSim;
     const isOta0Clock = !sim.sleeping && !sim.menuOpen && sim.slot === 'ota_0' && sim.ota0SubView === 'dashboard' && sim.ota0Page === 0 && sim.nvs.clockView === 0;
@@ -97,7 +123,7 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({ store }) => {
     const isOta1Page = (p: 0 | 1 | 2) => !sim.sleeping && !sim.menuOpen && sim.slot === 'ota_1' && sim.ota1Page === p;
     const isOta2Shelf = !sim.sleeping && !sim.menuOpen && sim.slot === 'ota_2' && sim.ota2View === 'bookshelf';
     const isOta2Reader = !sim.sleeping && !sim.menuOpen && sim.slot === 'ota_2' && sim.ota2View === 'reader';
-    const isOta0Usb = !sim.sleeping && !sim.menuOpen && sim.slot === 'ota_0' && sim.ota0SubView === 'usb_display';
+    const isOta3 = !sim.sleeping && !sim.menuOpen && sim.slot === 'ota_3';
 
     const jumpOta0Main = (page: number, clockView: 0 | 1 = 0) => {
       if (sim.sleeping) store.dispatchFirmware({ type: 'WAKE_FROM_SLEEP' });
@@ -123,195 +149,238 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({ store }) => {
       if (sim.menuOpen) store.dispatchFirmware({ type: 'TOGGLE_MENU', open: false });
       if (sim.slot !== 'ota_2') store.dispatchFirmware({ type: 'BOOT_SLOT', slot: 'ota_2', instant: true });
       if (openFirstBook) {
-        store.dispatchFirmware({ type: 'READER_OPEN_BOOK', bookId: sim.activeBookId || 'bk_atomic' });
+        store.dispatchFirmware({ type: 'READER_OPEN_BOOK', bookId: sim.activeBookId || 'book_atomic' });
       } else {
         store.dispatchFirmware({ type: 'READER_BACK_SHELF' });
       }
     };
 
     const navItemCls = (active: boolean) =>
-      `w-full flex items-center gap-2 px-2.5 py-2 rounded-lg text-[11px] font-medium transition-colors text-left ${
+      `w-full flex items-center gap-2.5 px-3 py-2 rounded-lg text-xs font-bold transition-colors text-left ${
         active
           ? 'bg-slate-900 text-white shadow-xs'
-          : 'bg-white border border-slate-200 text-slate-700 hover:border-slate-400 hover:bg-slate-50'
+          : 'bg-white border border-slate-200/80 text-slate-700 hover:border-slate-400 hover:bg-slate-50'
       }`;
+
+    const toggleAccordion = (key: SimSectionKey) => {
+      setOpenSimSection(key);
+    };
 
     return (
       <aside
         data-testid="firmware-screen-navigator"
-        className="w-[264px] bg-white border-r border-slate-200 flex flex-col shrink-0 select-none"
+        className="w-[260px] h-full bg-white border-r border-slate-200 flex flex-col shrink-0 select-none"
       >
-        <div className="px-3.5 py-3 border-b border-slate-200 bg-slate-50/80">
-          <div className="text-xs font-bold text-slate-900">實機畫面快速導覽</div>
-          <p className="text-[10px] text-slate-500 mt-0.5 leading-relaxed">
-            一鍵直達 v2 四系統所有畫面，亦可直接點擊螢幕與右側實體三鍵互動。
-          </p>
+        <div className="px-3.5 py-3 border-b border-slate-200 bg-slate-50/90 flex items-center justify-between gap-2">
+          <div>
+            <div className="text-xs font-extrabold text-slate-900">畫面導覽</div>
+            <div className="text-[10px] text-slate-500 mt-0.5">v2.6 四系統快速直達</div>
+          </div>
+          {onTogglePin && (
+            <button
+              type="button"
+              onClick={onTogglePin}
+              title={pinned ? '收合左側面板' : '釘選左側面板'}
+              className="h-7 w-7 rounded-md border border-slate-200 bg-white hover:bg-slate-100 text-slate-600 flex items-center justify-center shrink-0"
+            >
+              {pinned ? <PanelLeftClose size={14} /> : <Pin size={13} />}
+            </button>
+          )}
         </div>
 
-        <div className="flex-1 overflow-y-auto p-3 space-y-3.5">
-          {/* ota_0 */}
-          <section>
-            <div className="text-[10px] font-bold text-slate-400 uppercase tracking-wider mb-1.5">
-              ota_0 · BLE 省電看板
-            </div>
-            <div className="space-y-1">
-              <button type="button" data-testid="nav-ota0-clock" onClick={() => jumpOta0Main(0, 0)} className={navItemCls(isOta0Clock)}>
-                <Clock size={13} className="shrink-0" />
-                <span className="truncate">時鐘氣象與星象弧</span>
-              </button>
-              <button type="button" data-testid="nav-ota0-memo" onClick={() => jumpOta0Main(0, 1)} className={navItemCls(isOta0Memo)}>
-                <StickyNote size={13} className="shrink-0" />
-                <span className="truncate">語音備忘錄與今日行程</span>
-              </button>
-              <div className="grid grid-cols-3 gap-1">
-                {[1, 2, 3].map((p) => (
-                  <button
-                    key={p}
-                    type="button"
-                    data-testid={`nav-ota0-stock-${p}`}
-                    onClick={() => jumpOta0Main(p)}
-                    className={`flex items-center justify-center gap-1 py-1.5 rounded-lg text-[10px] font-bold transition-colors ${
-                      isOta0Stock(p)
-                        ? 'bg-slate-900 text-white'
-                        : 'bg-white border border-slate-200 text-slate-700 hover:border-slate-400'
-                    }`}
-                  >
-                    <TrendingUp size={11} />
-                    <span>股市 P{p}</span>
-                  </button>
-                ))}
-              </div>
-              <button
-                type="button"
-                data-testid="nav-ota0-settings"
-                onClick={() => {
-                  if (sim.sleeping) store.dispatchFirmware({ type: 'WAKE_FROM_SLEEP' });
-                  if (sim.slot !== 'ota_0') store.dispatchFirmware({ type: 'BOOT_SLOT', slot: 'ota_0', instant: true });
-                  store.dispatchFirmware({ type: 'MENU_OPEN_SETTINGS' });
-                }}
-                className={navItemCls(isOta0Settings)}
-              >
-                <Settings size={13} className="shrink-0" />
-                <span className="truncate">本機快速設定 (雙頁)</span>
-              </button>
-              <button
-                type="button"
-                data-testid="nav-ota0-web"
-                onClick={() => {
-                  if (sim.sleeping) store.dispatchFirmware({ type: 'WAKE_FROM_SLEEP' });
-                  if (sim.slot !== 'ota_0') store.dispatchFirmware({ type: 'BOOT_SLOT', slot: 'ota_0', instant: true });
-                  store.dispatchFirmware({ type: 'MENU_OPEN_WEB_STUDIO' });
-                }}
-                className={navItemCls(isOta0Web)}
-              >
-                <Wifi size={13} className="shrink-0" />
-                <span className="truncate">網頁配網熱點 (QR)</span>
-              </button>
-            </div>
-          </section>
-
-          {/* ota_1 */}
-          <section>
-            <div className="text-[10px] font-bold text-slate-400 uppercase tracking-wider mb-1.5">
-              ota_1 · AI 語音與 HA 家電
-            </div>
-            <div className="space-y-1">
-              <button type="button" data-testid="nav-ota1-ha" onClick={() => jumpOta1(1)} className={navItemCls(isOta1Page(1))}>
-                <Home size={13} className="shrink-0" />
-                <span className="truncate">HA 智慧家電 (6 設備 + 細調)</span>
-              </button>
-              <button type="button" data-testid="nav-ota1-voice" onClick={() => jumpOta1(0)} className={navItemCls(isOta1Page(0))}>
-                <Mic size={13} className="shrink-0" />
-                <span className="truncate">AI 語音對話 (Fast-PTT)</span>
-              </button>
-              <button type="button" data-testid="nav-ota1-status" onClick={() => jumpOta1(2)} className={navItemCls(isOta1Page(2))}>
-                <Cpu size={13} className="shrink-0" />
-                <span className="truncate">系統與硬體狀態</span>
-              </button>
-            </div>
-          </section>
-
-          {/* ota_2 & ota_3 */}
-          <section>
-            <div className="text-[10px] font-bold text-slate-400 uppercase tracking-wider mb-1.5">
-              ota_2 閱讀器 / ota_0 副屏
-            </div>
-            <div className="space-y-1">
-              <button type="button" data-testid="nav-ota2-shelf" onClick={() => jumpOta2(false)} className={navItemCls(isOta2Shelf)}>
-                <BookOpen size={13} className="shrink-0" />
-                <span className="truncate">CrossPoint 電子書櫃</span>
-              </button>
-              <button type="button" data-testid="nav-ota2-reader" onClick={() => jumpOta2(true)} className={navItemCls(isOta2Reader)}>
-                <FileText size={13} className="shrink-0" />
-                <span className="truncate">滿版閱讀與語音筆記</span>
-              </button>
-              <button
-                type="button"
-                data-testid="nav-ota3-usb"
-                onClick={() => {
-                  if (sim.sleeping) store.dispatchFirmware({ type: 'WAKE_FROM_SLEEP' });
-                  if (sim.menuOpen) store.dispatchFirmware({ type: 'TOGGLE_MENU', open: false });
-                  store.dispatchFirmware({ type: 'OTA0_OPEN_USB_DISPLAY' });
-                }}
-                className={navItemCls(isOta0Usb)}
-              >
-                <Monitor size={13} className="shrink-0" />
-                <span className="truncate">USB Serial 921600 副屏</span>
-              </button>
-            </div>
-          </section>
-
-          {/* Global overlays */}
-          <section>
-            <div className="text-[10px] font-bold text-slate-400 uppercase tracking-wider mb-1.5">
-              全域系統疊層
-            </div>
-            <div className="grid grid-cols-2 gap-1.5">
-              <button
-                type="button"
-                data-testid="nav-global-menu"
-                onClick={() => store.dispatchFirmware({ type: 'TOGGLE_MENU', open: !sim.menuOpen })}
-                className={`flex items-center justify-center gap-1 py-2 rounded-lg text-[11px] font-bold transition-colors ${
-                  sim.menuOpen
-                    ? 'bg-slate-900 text-white'
-                    : 'bg-white border border-slate-200 text-slate-700 hover:border-slate-400'
-                }`}
-              >
-                <Menu size={12} />
-                <span>浮動選單</span>
-              </button>
-              <button
-                type="button"
-                data-testid="nav-global-sleep"
-                onClick={() =>
-                  sim.sleeping
-                    ? store.dispatchFirmware({ type: 'WAKE_FROM_SLEEP' })
-                    : store.dispatchFirmware({ type: 'ENTER_SLEEP' })
-                }
-                className={`flex items-center justify-center gap-1 py-2 rounded-lg text-[11px] font-bold transition-colors ${
-                  sim.sleeping
-                    ? 'bg-blue-600 text-white'
-                    : 'bg-white border border-slate-200 text-slate-700 hover:border-slate-400'
-                }`}
-              >
-                <Moon size={12} />
-                <span>{sim.sleeping ? '喚醒螢幕' : '萬年曆休眠'}</span>
-              </button>
-            </div>
-          </section>
-
-          {/* Keyboard cheat sheet */}
-          <div className="rounded-lg bg-slate-50 border border-slate-200 p-2.5 text-[10px] text-slate-600 space-y-1">
-            <div className="font-bold text-slate-800">鍵盤操作實體鍵</div>
-            <div className="flex justify-between"><span>上下翻頁 / 選單移動</span><kbd className="font-mono font-bold text-slate-800">↑ / ↓</kbd></div>
-            <div className="flex justify-between"><span>OK 確認鍵</span><kbd className="font-mono font-bold text-slate-800">Enter</kbd></div>
-            <div className="flex justify-between"><span>開啟 / 關閉 ••• 選單</span><kbd className="font-mono font-bold text-slate-800">M</kbd></div>
+        <div className="flex-1 overflow-y-auto studio-scroll p-3 space-y-2.5">
+          {/* Quick Global Overlays at top for fast reach */}
+          <div className="grid grid-cols-2 gap-1.5 pb-1">
+            <button
+              type="button"
+              data-testid="nav-global-menu"
+              onClick={() => store.dispatchFirmware({ type: 'TOGGLE_MENU', open: !sim.menuOpen })}
+              className={`flex items-center justify-center gap-1.5 h-8 rounded-lg text-xs font-bold transition-colors ${
+                sim.menuOpen
+                  ? 'bg-slate-900 text-white'
+                  : 'bg-slate-100 hover:bg-slate-200 text-slate-800'
+              }`}
+            >
+              <Menu size={13} />
+              <span>系統選單</span>
+            </button>
+            <button
+              type="button"
+              data-testid="nav-global-sleep"
+              onClick={() =>
+                sim.sleeping
+                  ? store.dispatchFirmware({ type: 'WAKE_FROM_SLEEP' })
+                  : store.dispatchFirmware({ type: 'ENTER_SLEEP' })
+              }
+              className={`flex items-center justify-center gap-1.5 h-8 rounded-lg text-xs font-bold transition-colors ${
+                sim.sleeping
+                  ? 'bg-blue-700 text-white'
+                  : 'bg-slate-100 hover:bg-slate-200 text-slate-800'
+              }`}
+            >
+              <Moon size={13} />
+              <span>{sim.sleeping ? '喚醒' : '待機月曆'}</span>
+            </button>
           </div>
+
+          {/* Accordion 1: ota_0 */}
+          <div className="rounded-xl border border-slate-200 overflow-hidden bg-slate-50/40">
+            <button
+              type="button"
+              onClick={() => toggleAccordion('ota_0')}
+              className="w-full px-3 py-2.5 flex items-center justify-between text-xs font-extrabold text-slate-800 hover:bg-slate-100/70"
+            >
+              <span>ota_0 · 省電看板</span>
+              {openSimSection === 'ota_0' ? <ChevronDown size={14} /> : <ChevronRight size={14} />}
+            </button>
+            {openSimSection === 'ota_0' && (
+              <div className="px-2 pb-2.5 space-y-1.5">
+                <button type="button" data-testid="nav-ota0-clock" onClick={() => jumpOta0Main(0, 0)} className={navItemCls(isOta0Clock)}>
+                  <Clock size={14} className="shrink-0" />
+                  <span className="truncate">時鐘氣象與星象弧</span>
+                </button>
+                <button type="button" data-testid="nav-ota0-memo" onClick={() => jumpOta0Main(0, 1)} className={navItemCls(isOta0Memo)}>
+                  <StickyNote size={14} className="shrink-0" />
+                  <span className="truncate">語音備忘錄與行程</span>
+                </button>
+                <div className="grid grid-cols-3 gap-1">
+                  {[1, 2, 3].map((p) => (
+                    <button
+                      key={p}
+                      type="button"
+                      data-testid={`nav-ota0-stock-${p}`}
+                      onClick={() => jumpOta0Main(p)}
+                      className={`flex items-center justify-center gap-1 h-8 rounded-lg text-[11px] font-bold transition-colors ${
+                        isOta0Stock(p)
+                          ? 'bg-slate-900 text-white'
+                          : 'bg-white border border-slate-200 text-slate-700 hover:border-slate-400'
+                      }`}
+                    >
+                      <TrendingUp size={11} />
+                      <span>股市 {p}</span>
+                    </button>
+                  ))}
+                </div>
+                <button
+                  type="button"
+                  data-testid="nav-ota0-settings"
+                  onClick={() => {
+                    if (sim.sleeping) store.dispatchFirmware({ type: 'WAKE_FROM_SLEEP' });
+                    if (sim.slot !== 'ota_0') store.dispatchFirmware({ type: 'BOOT_SLOT', slot: 'ota_0', instant: true });
+                    store.dispatchFirmware({ type: 'MENU_OPEN_SETTINGS' });
+                  }}
+                  className={navItemCls(isOta0Settings)}
+                >
+                  <Settings size={14} className="shrink-0" />
+                  <span className="truncate">本機快速設定</span>
+                </button>
+                <button
+                  type="button"
+                  data-testid="nav-ota0-web"
+                  onClick={() => {
+                    if (sim.sleeping) store.dispatchFirmware({ type: 'WAKE_FROM_SLEEP' });
+                    if (sim.slot !== 'ota_0') store.dispatchFirmware({ type: 'BOOT_SLOT', slot: 'ota_0', instant: true });
+                    store.dispatchFirmware({ type: 'MENU_OPEN_WEB_STUDIO' });
+                  }}
+                  className={navItemCls(isOta0Web)}
+                >
+                  <Wifi size={14} className="shrink-0" />
+                  <span className="truncate">網頁配網熱點</span>
+                </button>
+              </div>
+            )}
+          </div>
+
+          {/* Accordion 2: ota_1 */}
+          <div className="rounded-xl border border-slate-200 overflow-hidden bg-slate-50/40">
+            <button
+              type="button"
+              onClick={() => toggleAccordion('ota_1')}
+              className="w-full px-3 py-2.5 flex items-center justify-between text-xs font-extrabold text-slate-800 hover:bg-slate-100/70"
+            >
+              <span>ota_1 · AI 與家電</span>
+              {openSimSection === 'ota_1' ? <ChevronDown size={14} /> : <ChevronRight size={14} />}
+            </button>
+            {openSimSection === 'ota_1' && (
+              <div className="px-2 pb-2.5 space-y-1.5">
+                <button type="button" data-testid="nav-ota1-ha" onClick={() => jumpOta1(1)} className={navItemCls(isOta1Page(1))}>
+                  <Home size={14} className="shrink-0" />
+                  <span className="truncate">HA 智慧家電 (2×2)</span>
+                </button>
+                <button type="button" data-testid="nav-ota1-voice" onClick={() => jumpOta1(0)} className={navItemCls(isOta1Page(0))}>
+                  <Mic size={14} className="shrink-0" />
+                  <span className="truncate">AI 語音對話</span>
+                </button>
+                <button type="button" data-testid="nav-ota1-status" onClick={() => jumpOta1(2)} className={navItemCls(isOta1Page(2))}>
+                  <Cpu size={14} className="shrink-0" />
+                  <span className="truncate">系統與硬體狀態</span>
+                </button>
+              </div>
+            )}
+          </div>
+
+          {/* Accordion 3: ota_2 & ota_3 */}
+          <div className="rounded-xl border border-slate-200 overflow-hidden bg-slate-50/40">
+            <button
+              type="button"
+              onClick={() => toggleAccordion('ota_2_3')}
+              className="w-full px-3 py-2.5 flex items-center justify-between text-xs font-extrabold text-slate-800 hover:bg-slate-100/70"
+            >
+              <span>ota_2 / 3 · 閱讀與副屏</span>
+              {openSimSection === 'ota_2_3' ? <ChevronDown size={14} /> : <ChevronRight size={14} />}
+            </button>
+            {openSimSection === 'ota_2_3' && (
+              <div className="px-2 pb-2.5 space-y-1.5">
+                <button type="button" data-testid="nav-ota2-shelf" onClick={() => jumpOta2(false)} className={navItemCls(isOta2Shelf)}>
+                  <BookOpen size={14} className="shrink-0" />
+                  <span className="truncate">電子書櫃</span>
+                </button>
+                <button type="button" data-testid="nav-ota2-reader" onClick={() => jumpOta2(true)} className={navItemCls(isOta2Reader)}>
+                  <FileText size={14} className="shrink-0" />
+                  <span className="truncate">滿版閱讀器</span>
+                </button>
+                <button
+                  type="button"
+                  data-testid="nav-ota3-usb"
+                  onClick={() => {
+                    if (sim.sleeping) store.dispatchFirmware({ type: 'WAKE_FROM_SLEEP' });
+                    if (sim.menuOpen) store.dispatchFirmware({ type: 'TOGGLE_MENU', open: false });
+                    store.dispatchFirmware({ type: 'BOOT_SLOT', slot: 'ota_3', instant: true });
+                  }}
+                  className={navItemCls(isOta3)}
+                >
+                  <Monitor size={14} className="shrink-0" />
+                  <span className="truncate">USB 外接副屏</span>
+                </button>
+              </div>
+            )}
+          </div>
+        </div>
+
+        {/* Collapsible Keyboard Cheat Sheet */}
+        <div className="border-t border-slate-200 p-2.5 bg-slate-50/60">
+          <button
+            type="button"
+            onClick={() => setShowKeyTips((v) => !v)}
+            className="w-full flex items-center justify-between text-[11px] font-bold text-slate-600 hover:text-slate-900 px-1"
+          >
+            <span>快捷鍵說明</span>
+            {showKeyTips ? <ChevronDown size={12} /> : <ChevronRight size={12} />}
+          </button>
+          {showKeyTips && (
+            <div className="mt-2 px-1 space-y-1 text-[11px] text-slate-600">
+              <div className="flex justify-between"><span>上下鍵</span><kbd className="font-mono font-bold text-slate-800">↑ / ↓</kbd></div>
+              <div className="flex justify-between"><span>OK 確認</span><kbd className="font-mono font-bold text-slate-800">Enter</kbd></div>
+              <div className="flex justify-between"><span>系統選單</span><kbd className="font-mono font-bold text-slate-800">M</kbd></div>
+              <div className="flex justify-between"><span>自動隱藏側欄</span><kbd className="font-mono font-bold text-slate-800">\</kbd></div>
+            </div>
+          )}
         </div>
       </aside>
     );
   }
 
+  // Design Mode Sidebar
   const shapeItems = BASIC_PALETTE.filter((i) => i.section === 'shapes');
   const textItems = BASIC_PALETTE.filter((i) => i.section === 'text_media');
   const controlItems = BASIC_PALETTE.filter((i) => i.section === 'controls');
@@ -342,10 +411,29 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({ store }) => {
     store.addIconWidget(icon);
   };
 
+  const toggleBasicSection = (key: string) => {
+    setOpenBasicSec((prev) => ({ ...prev, [key]: !prev[key] }));
+  };
+
   return (
-    <aside className="w-[264px] bg-white border-r border-slate-200 flex flex-col shrink-0 select-none">
+    <aside className="w-[260px] h-full bg-white border-r border-slate-200 flex flex-col shrink-0 select-none">
+      {/* Header with Pin/Collapse control */}
+      <div className="px-3.5 py-2.5 border-b border-slate-200 bg-slate-50/90 flex items-center justify-between gap-2">
+        <span className="text-xs font-extrabold text-slate-900">元件與圖層</span>
+        {onTogglePin && (
+          <button
+            type="button"
+            onClick={onTogglePin}
+            title={pinned ? '收合左側面板' : '釘選左側面板'}
+            className="h-7 w-7 rounded-md border border-slate-200 bg-white hover:bg-slate-100 text-slate-600 flex items-center justify-center shrink-0"
+          >
+            {pinned ? <PanelLeftClose size={14} /> : <Pin size={13} />}
+          </button>
+        )}
+      </div>
+
       {/* 4 Clean Tabs: 基礎 / 圖示 / 情境 / 圖層 */}
-      <div className="grid grid-cols-4 border-b border-slate-200 bg-slate-50/70 p-1 gap-1">
+      <div className="grid grid-cols-4 border-b border-slate-200 bg-slate-50/60 p-1.5 gap-1">
         {(
           [
             { id: 'basic', label: ZH_TW.sidebar.tabBasic, icon: <Square size={12} /> },
@@ -359,10 +447,10 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({ store }) => {
             type="button"
             data-testid={`sidebar-tab-${item.id}`}
             onClick={() => setTab(item.id)}
-            className={`h-8 text-[11px] font-bold rounded flex items-center justify-center gap-1 transition-colors ${
+            className={`h-8 text-[11px] font-bold rounded-md flex items-center justify-center gap-1 transition-colors ${
               tab === item.id
                 ? 'bg-white text-slate-900 shadow-xs border border-slate-200'
-                : 'text-slate-600 hover:text-slate-900'
+                : 'text-slate-500 hover:text-slate-900'
             }`}
           >
             {item.icon}
@@ -372,23 +460,20 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({ store }) => {
       </div>
 
       {/* Tab Body */}
-      <div className="flex-1 overflow-y-auto studio-scroll p-2.5 space-y-4">
+      <div className="flex-1 overflow-y-auto studio-scroll p-3 space-y-3.5">
         {tab === 'basic' && (
           <>
             {/* Quick Upload Custom Image -> Auto E-Ink Convert */}
-            <div className="bg-slate-50 border border-slate-200 rounded-lg p-2.5 space-y-2">
+            <div>
               <button
                 type="button"
                 data-testid="sidebar-upload-image-btn"
                 onClick={() => imgInputRef.current?.click()}
-                className="w-full h-9 rounded-md bg-slate-900 hover:bg-slate-800 text-white text-xs font-bold flex items-center justify-center gap-1.5"
+                className="w-full h-9 rounded-lg bg-slate-900 hover:bg-slate-800 text-white text-xs font-bold flex items-center justify-center gap-1.5 shadow-xs"
               >
                 <ImagePlus size={14} />
                 <span>匯入圖片轉黑白 / 灰階</span>
               </button>
-              <p className="text-[10px] text-slate-500 leading-relaxed">
-                支援 PNG / JPG / SVG，放上畫布後可即時微調黑白門檻、對比與點陣演算法。
-              </p>
               <input
                 ref={imgInputRef}
                 type="file"
@@ -399,90 +484,108 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({ store }) => {
             </div>
 
             {/* Shapes */}
-            <section>
-              <h3 className="text-[11px] font-extrabold text-slate-500 uppercase tracking-wider mb-1.5">
-                {ZH_TW.sidebar.sectionShapes}
-              </h3>
-              <div className="grid grid-cols-1 gap-1.5">
-                {shapeItems.map((item) => (
-                  <button
-                    key={item.id}
-                    type="button"
-                    draggable
-                    onDragStart={(e) =>
-                      handleDragStartPayload(e, { kind: 'basic', paletteId: item.id })
-                    }
-                    onClick={() => store.addBasicWidget(item.id)}
-                    className="h-9 px-2.5 rounded-md border border-slate-200 bg-white hover:border-blue-400 hover:bg-blue-50/40 text-left flex items-center gap-2 text-xs font-bold text-slate-800 transition-colors"
-                  >
-                    {paletteIcon(item.type)}
-                    <span className="truncate">{item.label}</span>
-                  </button>
-                ))}
-              </div>
+            <section className="space-y-1.5">
+              <button
+                type="button"
+                onClick={() => toggleBasicSection('shapes')}
+                className="w-full flex items-center justify-between text-[11px] font-extrabold text-slate-500 uppercase tracking-wider py-0.5"
+              >
+                <span>{ZH_TW.sidebar.sectionShapes}</span>
+                {openBasicSec.shapes ? <ChevronDown size={13} /> : <ChevronRight size={13} />}
+              </button>
+              {openBasicSec.shapes && (
+                <div className="grid grid-cols-1 gap-1.5">
+                  {shapeItems.map((item) => (
+                    <button
+                      key={item.id}
+                      type="button"
+                      draggable
+                      onDragStart={(e) =>
+                        handleDragStartPayload(e, { kind: 'basic', paletteId: item.id })
+                      }
+                      onClick={() => store.addBasicWidget(item.id)}
+                      className="h-9 px-3 rounded-lg border border-slate-200 bg-white hover:border-blue-400 hover:bg-blue-50/40 text-left flex items-center gap-2.5 text-xs font-bold text-slate-800 transition-colors"
+                    >
+                      {paletteIcon(item.type)}
+                      <span className="truncate">{item.label}</span>
+                    </button>
+                  ))}
+                </div>
+              )}
             </section>
 
             {/* Text & Media */}
-            <section>
-              <h3 className="text-[11px] font-extrabold text-slate-500 uppercase tracking-wider mb-1.5">
-                {ZH_TW.sidebar.sectionTextMedia}
-              </h3>
-              <div className="grid grid-cols-1 gap-1.5">
-                {textItems.map((item) => (
-                  <button
-                    key={item.id}
-                    type="button"
-                    draggable
-                    onDragStart={(e) =>
-                      handleDragStartPayload(e, { kind: 'basic', paletteId: item.id })
-                    }
-                    onClick={() => store.addBasicWidget(item.id)}
-                    className="h-9 px-2.5 rounded-md border border-slate-200 bg-white hover:border-blue-400 hover:bg-blue-50/40 text-left flex items-center gap-2 text-xs font-bold text-slate-800 transition-colors"
-                  >
-                    {paletteIcon(item.type)}
-                    <span className="truncate">{item.label}</span>
-                  </button>
-                ))}
-              </div>
+            <section className="space-y-1.5">
+              <button
+                type="button"
+                onClick={() => toggleBasicSection('text_media')}
+                className="w-full flex items-center justify-between text-[11px] font-extrabold text-slate-500 uppercase tracking-wider py-0.5"
+              >
+                <span>{ZH_TW.sidebar.sectionTextMedia}</span>
+                {openBasicSec.text_media ? <ChevronDown size={13} /> : <ChevronRight size={13} />}
+              </button>
+              {openBasicSec.text_media && (
+                <div className="grid grid-cols-1 gap-1.5">
+                  {textItems.map((item) => (
+                    <button
+                      key={item.id}
+                      type="button"
+                      draggable
+                      onDragStart={(e) =>
+                        handleDragStartPayload(e, { kind: 'basic', paletteId: item.id })
+                      }
+                      onClick={() => store.addBasicWidget(item.id)}
+                      className="h-9 px-3 rounded-lg border border-slate-200 bg-white hover:border-blue-400 hover:bg-blue-50/40 text-left flex items-center gap-2.5 text-xs font-bold text-slate-800 transition-colors"
+                    >
+                      {paletteIcon(item.type)}
+                      <span className="truncate">{item.label}</span>
+                    </button>
+                  ))}
+                </div>
+              )}
             </section>
 
             {/* Interactive & Data Atoms */}
-            <section>
-              <h3 className="text-[11px] font-extrabold text-slate-500 uppercase tracking-wider mb-1.5">
-                {ZH_TW.sidebar.sectionControls}
-              </h3>
-              <div className="grid grid-cols-2 gap-1.5">
-                {controlItems.map((item) => (
-                  <button
-                    key={item.id}
-                    type="button"
-                    draggable
-                    onDragStart={(e) =>
-                      handleDragStartPayload(e, { kind: 'basic', paletteId: item.id })
-                    }
-                    onClick={() => store.addBasicWidget(item.id)}
-                    className="h-10 px-2 rounded-md border border-slate-200 bg-white hover:border-blue-400 hover:bg-blue-50/40 text-left flex items-center gap-1.5 text-[11px] font-bold text-slate-800 transition-colors"
-                  >
-                    {paletteIcon(item.type)}
-                    <span className="truncate">{item.label}</span>
-                  </button>
-                ))}
-              </div>
+            <section className="space-y-1.5">
+              <button
+                type="button"
+                onClick={() => toggleBasicSection('controls')}
+                className="w-full flex items-center justify-between text-[11px] font-extrabold text-slate-500 uppercase tracking-wider py-0.5"
+              >
+                <span>{ZH_TW.sidebar.sectionControls}</span>
+                {openBasicSec.controls ? <ChevronDown size={13} /> : <ChevronRight size={13} />}
+              </button>
+              {openBasicSec.controls && (
+                <div className="grid grid-cols-2 gap-1.5">
+                  {controlItems.map((item) => (
+                    <button
+                      key={item.id}
+                      type="button"
+                      draggable
+                      onDragStart={(e) =>
+                        handleDragStartPayload(e, { kind: 'basic', paletteId: item.id })
+                      }
+                      onClick={() => store.addBasicWidget(item.id)}
+                      className="h-10 px-2.5 rounded-lg border border-slate-200 bg-white hover:border-blue-400 hover:bg-blue-50/40 text-left flex items-center gap-1.5 text-xs font-bold text-slate-800 transition-colors"
+                    >
+                      {paletteIcon(item.type)}
+                      <span className="truncate">{item.label}</span>
+                    </button>
+                  ))}
+                </div>
+              )}
             </section>
           </>
         )}
 
-        {/* Standalone Visual Icon Grid — every icon is completely separate! */}
+        {/* Standalone Visual Icon Grid */}
         {tab === 'icons' && (
           <div className="space-y-4">
-            <p className="text-[11px] text-slate-500 bg-slate-50 border border-slate-200 rounded-md p-2 leading-relaxed">
-              每個圖示皆為獨立元素，可自由點擊或拖曳至畫布任意位置，並可隨意調整大小、色階與群組。
-            </p>
             {iconGroups.map((grp) => {
               const list = ICON_CATALOG.filter((ic) => ic.category === grp.key);
               return (
                 <section key={grp.key}>
-                  <h3 className="text-[11px] font-extrabold text-slate-500 uppercase tracking-wider mb-1.5">
+                  <h3 className="text-[11px] font-extrabold text-slate-500 uppercase tracking-wider mb-2">
                     {grp.title}
                   </h3>
                   <div className="grid grid-cols-3 gap-1.5">
@@ -497,7 +600,7 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({ store }) => {
                         }
                         onClick={() => handleIconClick(ic.icon)}
                         title={`加入「${ic.label}」獨立圖示`}
-                        className="p-2 rounded-md border border-slate-200 bg-white hover:border-blue-500 hover:bg-blue-50/40 flex flex-col items-center justify-center gap-1 transition-colors"
+                        className="p-2 rounded-lg border border-slate-200 bg-white hover:border-blue-500 hover:bg-blue-50/40 flex flex-col items-center justify-center gap-1.5 transition-colors"
                       >
                         {renderEInkIcon(ic.icon, 20, EPD_PALETTE.G3, 2)}
                         <span className="text-[10px] font-bold text-slate-700 truncate w-full text-center">
@@ -515,9 +618,6 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({ store }) => {
         {/* Decomposable Scene Kits */}
         {tab === 'kits' && (
           <div className="space-y-2.5">
-            <p className="text-[11px] text-blue-900 bg-blue-50/80 border border-blue-200 rounded-md p-2 leading-relaxed">
-              {ZH_TW.sidebar.kitHint}
-            </p>
             {SCENE_KITS.map((kit) => (
               <button
                 key={kit.id}
@@ -528,7 +628,7 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({ store }) => {
                   handleDragStartPayload(e, { kind: 'kit', kitId: kit.id })
                 }
                 onClick={() => store.addSceneKit(kit.id)}
-                className="w-full p-2.5 rounded-lg border border-slate-200 bg-white hover:border-blue-500 hover:bg-blue-50/30 text-left transition-colors space-y-1"
+                className="w-full p-3 rounded-xl border border-slate-200 bg-white hover:border-blue-500 hover:bg-blue-50/30 text-left transition-colors space-y-1"
               >
                 <div className="flex items-center justify-between gap-2">
                   <span className="text-xs font-extrabold text-slate-900">{kit.label}</span>
@@ -537,9 +637,6 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({ store }) => {
                   </span>
                 </div>
                 <p className="text-[11px] text-slate-500 leading-snug">{kit.desc}</p>
-                <div className="text-[10px] font-mono-tabular text-slate-400">
-                  {kit.width} × {kit.height} px
-                </div>
               </button>
             ))}
           </div>
@@ -548,9 +645,8 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({ store }) => {
         {/* My Custom Prefabs + Layers */}
         {tab === 'layers' && (
           <div className="space-y-4">
-            {/* My Custom Prefabs */}
             <section>
-              <div className="flex items-center justify-between mb-1.5">
+              <div className="flex items-center justify-between mb-2">
                 <h3 className="text-[11px] font-extrabold text-slate-500 uppercase tracking-wider flex items-center gap-1">
                   <Package size={12} />
                   <span>{ZH_TW.sidebar.sectionCustom}</span>
@@ -560,7 +656,7 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({ store }) => {
                 </span>
               </div>
               {store.project.prefabs.length === 0 ? (
-                <div className="text-[11px] text-slate-500 bg-slate-50 border border-dashed border-slate-200 rounded-md p-2.5 leading-relaxed">
+                <div className="text-[11px] text-slate-500 bg-slate-50 border border-dashed border-slate-200 rounded-lg p-3 leading-relaxed">
                   {ZH_TW.sidebar.noPrefabs}
                 </div>
               ) : (
@@ -572,7 +668,7 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({ store }) => {
                       onDragStart={(e) =>
                         handleDragStartPayload(e, { kind: 'prefab', prefabId: pf.id })
                       }
-                      className="p-2 rounded-md border border-slate-200 bg-slate-50/80 hover:border-blue-400 flex items-center justify-between gap-2"
+                      className="p-2.5 rounded-lg border border-slate-200 bg-slate-50/80 hover:border-blue-400 flex items-center justify-between gap-2"
                     >
                       <button
                         type="button"
@@ -598,11 +694,10 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({ store }) => {
               )}
             </section>
 
-            {/* Z-index Layers List */}
             <section>
-              <div className="flex items-center justify-between mb-1.5">
+              <div className="flex items-center justify-between mb-2">
                 <h3 className="text-[11px] font-extrabold text-slate-500 uppercase tracking-wider">
-                  頁面圖層清單
+                  頁面圖層
                 </h3>
                 <span className="text-[10px] font-mono-tabular text-slate-400">
                   {sortedLayers.length}
@@ -630,14 +725,14 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({ store }) => {
                             store.setSelectedIds([w.id]);
                           }
                         }}
-                        className={`px-2 py-1.5 rounded-md border flex items-center gap-1.5 cursor-pointer transition-colors ${
+                        className={`px-2.5 py-2 rounded-lg border flex items-center gap-1.5 cursor-pointer transition-colors ${
                           isSelected
                             ? 'bg-blue-50 border-blue-400 text-blue-950'
                             : 'bg-white border-slate-200 hover:bg-slate-50 text-slate-800'
                         }`}
                       >
                         <div className="flex-1 min-w-0">
-                          <div className="text-[11px] font-bold truncate flex items-center gap-1">
+                          <div className="text-xs font-bold truncate flex items-center gap-1">
                             {w.groupId && (
                               <span className="px-1 py-0.2 bg-slate-200 text-slate-700 rounded text-[9px] shrink-0">
                                 群

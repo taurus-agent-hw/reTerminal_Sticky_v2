@@ -29,7 +29,7 @@ import {
 import { applyEInkQuantization } from './imageProcessor';
 import { applyLintFix, lintPage } from './linter';
 
-test('default v3 project has 13 Tri-Boot atomic pages, Taurus x LHW copyright, and zero monolithic widgets', () => {
+test('default v3 project has 13 Quad-Boot atomic pages, Taurus x LHW copyright, and zero monolithic widgets', () => {
   const project = createDefaultProject();
   assert.equal(project.schema_version, '2.0');
   assert.equal(project.copyright, 'Taurus x LHW');
@@ -39,6 +39,7 @@ test('default v3 project has 13 Tri-Boot atomic pages, Taurus x LHW copyright, a
   assert.ok(partitions.has('ota_0'));
   assert.ok(partitions.has('ota_1'));
   assert.ok(partitions.has('ota_2'));
+  assert.ok(partitions.has('ota_3'));
   assert.ok(partitions.has('global'));
 
   // Page 1 clock/weather has no buttons at bottom
@@ -242,7 +243,7 @@ test('sticky_lunar & sticky_astro 1:1 ports compute exact 2026 lunar dates, holi
   assert.equal(nightAstro.isDay, false);
 });
 
-test('firmwareReducer handles Tri-Boot switching, ••• system menu, OK hold stages, and NVS bilingual toggle', () => {
+test('firmwareReducer handles Quad-Boot switching, ••• system menu, OK hold stages, and NVS bilingual toggle', () => {
   let sim = createInitialFirmwareState('ota_0');
   assert.equal(sim.slot, 'ota_0');
   assert.equal(sim.ota0Page, 0);
@@ -272,7 +273,7 @@ test('firmwareReducer handles Tri-Boot switching, ••• system menu, OK hold
   assert.equal(sim.rebootTarget, null);
 });
 
-test('firmwareReducer handles ota_1 HA Layer 1/2 + Voice commands, ota_2 Reader, ota_0 USB, and Deep Sleep wake', () => {
+test('firmwareReducer handles ota_1 HA Layer 1/2 + Voice commands, ota_2 Reader, ota_3 USB, and Deep Sleep wake', () => {
   let sim = createInitialFirmwareState('ota_1');
   assert.equal(sim.haDevices.length, 6);
   const initialLiving = sim.haDevices[0].on;
@@ -280,6 +281,13 @@ test('firmwareReducer handles ota_1 HA Layer 1/2 + Voice commands, ota_2 Reader,
   // Toggle Living Light (idx 0)
   sim = firmwareReducer(sim, { type: 'HA_TOGGLE_DEVICE', idx: 0 });
   assert.equal(sim.haDevices[0].on, !initialLiving);
+
+  // v2.6 HA pagination between Page 1 (4 lights) and Page 2 (Fan & Speaker)
+  assert.equal(sim.haHomePageIdx, 0);
+  sim = firmwareReducer(sim, { type: 'HA_SET_PAGE', page: 1 });
+  assert.equal(sim.haHomePageIdx, 1);
+  sim = firmwareReducer(sim, { type: 'HA_SET_PAGE', page: 0 });
+  assert.equal(sim.haHomePageIdx, 0);
 
   // Open Dyson Fan Layer 2 Fine Control (idx 4) and raise speed with UP key
   sim = firmwareReducer(sim, { type: 'HA_OPEN_DETAIL', idx: 4 });
@@ -301,8 +309,8 @@ test('firmwareReducer handles ota_1 HA Layer 1/2 + Voice commands, ota_2 Reader,
   sim = firmwareReducer(sim, { type: 'PRESS_KEY', key: 'KEY_OK' });
   assert.equal(sim.readerVoiceNoteRecording, true);
 
-  // ota_0 USB Sub-Display dual-mode stream toggle
-  sim = firmwareReducer(sim, { type: 'OTA0_OPEN_USB_DISPLAY' });
+  // ota_3 USB Sub-Display stream toggle
+  sim = firmwareReducer(sim, { type: 'BOOT_SLOT', slot: 'ota_3', instant: true });
   sim = firmwareReducer(sim, { type: 'USB_TOGGLE_STREAM' });
   assert.equal(sim.usbStreamingActive, true);
 
@@ -311,5 +319,21 @@ test('firmwareReducer handles ota_1 HA Layer 1/2 + Voice commands, ota_2 Reader,
   assert.equal(sim.sleeping, true);
   sim = firmwareReducer(sim, { type: 'PRESS_KEY', key: 'KEY_OK', hold: 'short' });
   assert.equal(sim.sleeping, false);
+});
+
+test('Design Mode templates match v2.6 Simulator structure (Clock, Style-2 Calendar, HA 2x2)', () => {
+  const project = createDefaultProject();
+  const clockPage = project.pages.find((p) => p.id === 'p_clock_weather')!;
+  assert.ok(clockPage.widgets.some((w) => w.binding.icon === 'sky_arch'));
+  assert.ok(clockPage.widgets.some((w) => w.binding.icon === 'nordic_house'));
+  assert.ok(clockPage.widgets.some((w) => w.binding.icon === 'battery_minimal'));
+
+  const calPage = project.pages.find((p) => p.id === 'p_calendar')!;
+  assert.ok(calPage.widgets.some((w) => w.binding.label === '2026年10月'));
+  assert.ok(calPage.widgets.some((w) => w.type === 'calendar_grid' && w.binding.calendar?.month === 10));
+
+  const haPage = project.pages.find((p) => p.id === 'p_ha_control')!;
+  assert.ok(haPage.widgets.some((w) => w.binding.label === '第 1/2 頁'));
+  assert.ok(haPage.widgets.some((w) => w.binding.label === '← 語音對話'));
 });
 

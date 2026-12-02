@@ -5,10 +5,10 @@
  * - sticky_i18n.h (zh-TW & en-US Bilingual Bundles)
  * - pi_services/sticky_holidays_2026.json (Taiwan 2026 Holidays)
  * - config/stocks.example.json (3-Page 12-Stock Watchlist)
- * - ota_0 / ota_1 / ota_2 + sticky_menu.h Tri-Boot State Machine
+ * - ota_0 / ota_1 / ota_2 / ota_3 + sticky_menu.h Quad-Boot State Machine
  */
 
-export type FirmwareSlot = 'ota_0' | 'ota_1' | 'ota_2';
+export type FirmwareSlot = 'ota_0' | 'ota_1' | 'ota_2' | 'ota_3';
 export type FirmwareLocale = 'zh-TW' | 'en-US';
 export type SleepScreenStyle = 'calendar' | 'custom_image';
 
@@ -629,7 +629,7 @@ export const HA_DEVICES_DEFAULT: HaDeviceState[] = [
   },
   {
     idx: 1,
-    entityId: 'light.dining_room_light',
+    entityId: 'light.dining_pendant_light',
     nameZh: '餐廳燈',
     nameEn: 'Dining Light',
     kind: 'light',
@@ -639,7 +639,7 @@ export const HA_DEVICES_DEFAULT: HaDeviceState[] = [
   },
   {
     idx: 2,
-    entityId: 'light.bedroom_desk_lamp',
+    entityId: 'light.bedroom_night_lamp',
     nameZh: '臥室檯燈',
     nameEn: 'Bedroom Lamp',
     kind: 'light',
@@ -649,7 +649,7 @@ export const HA_DEVICES_DEFAULT: HaDeviceState[] = [
   },
   {
     idx: 3,
-    entityId: 'light.room_ceiling_light',
+    entityId: 'light.study_room_light',
     nameZh: '房間燈',
     nameEn: 'Study Desk',
     kind: 'light',
@@ -768,7 +768,7 @@ export interface FirmwareSimState {
 
   // Unified Floating System Menu (sticky_menu.h)
   menuOpen: boolean;
-  menuSelectedIdx: number; // 0: ota_0, 1: ota_1, 2: ota_2, 3: Sleep
+  menuSelectedIdx: number; // 0: ota_0, 1: ota_1, 2: ota_2, 3: ota_3, 4: Sleep
 
   // Sleep state (Style-2 Perpetual Calendar / Custom Image)
   sleeping: boolean;
@@ -792,19 +792,18 @@ export interface FirmwareSimState {
   nvs: FirmwareNvsSettings;
 
   // ota_0 Dashboard sub-views
-  ota0SubView: 'dashboard' | 'settings' | 'web_studio' | 'usb_display';
+  ota0SubView: 'dashboard' | 'settings' | 'web_studio';
   ota0Page: number; // 0 = Clock/Memo, 1..3 = Stock Pages 1..3
   localSettingsPage: 0 | 1;
   localSettingsSel: number;
   memoRecording: boolean;
   memos: VoiceMemoItem[];
   agendas: { time: string; title: string }[];
-  stockPages: StockPageGroup[];
-  piSyncMeta?: { syncedAt: string; timezone?: string; sourceUrl: string };
 
   // ota_1 Voice & Smart Home
   ota1Page: 0 | 1 | 2; // 0 = Voice AI, 1 = HA Smart Home, 2 = Device Status
-  haDetailDevIdx: number | null; // null = Layer 1 (6-card grid), 0..5 = Layer 2 Fine Control
+  haHomePageIdx: 0 | 1; // v2.6 exact 2x2 pagination: Page 0 = devices 0..3, Page 1 = devices 4..5
+  haDetailDevIdx: number | null; // null = Layer 1 (2x2 paginated grid), 0..5 = Layer 2 Fine Control
   voiceStatus: 'idle' | 'listening' | 'thinking' | 'done';
   voiceLastQuestion: string;
   voiceLastReply: string;
@@ -897,7 +896,6 @@ export function createInitialFirmwareState(
     ],
     nvs: { ...DEFAULT_NVS, ...nvsOverrides },
     ota0SubView: 'dashboard',
-    stockPages: STOCK_PAGES_DEFAULT,
     ota0Page: 0,
     localSettingsPage: 0,
     localSettingsSel: 0,
@@ -911,6 +909,7 @@ export function createInitialFirmwareState(
       { time: '17:30', title: '長輩家電面板實機字體測試' },
     ],
     ota1Page: 1, // Default to HA Smart Home Layer 1 when entering ota_1 directly, or voice
+    haHomePageIdx: 0,
     haDetailDevIdx: null,
     voiceStatus: 'idle',
     voiceLastQuestion: '幫我打開客廳檯燈，亮度調到 80%',
@@ -936,7 +935,6 @@ export type FirmwareAction =
   | { type: 'MENU_SELECT_ROW'; idx: number }
   | { type: 'MENU_OPEN_SETTINGS' }
   | { type: 'MENU_OPEN_WEB_STUDIO' }
-  | { type: 'OTA0_OPEN_USB_DISPLAY' }
   | { type: 'BOOT_SLOT'; slot: FirmwareSlot; instant?: boolean }
   | { type: 'COMPLETE_REBOOT' }
   | { type: 'ENTER_SLEEP'; style?: SleepScreenStyle }
@@ -948,6 +946,7 @@ export type FirmwareAction =
   | { type: 'LOCAL_SETTINGS_PAGE'; page: 0 | 1 }
   | { type: 'EXIT_OTA0_SUBVIEW' }
   | { type: 'SET_OTA1_PAGE'; page: 0 | 1 | 2 }
+  | { type: 'HA_SET_PAGE'; page: 0 | 1 }
   | { type: 'HA_TOGGLE_DEVICE'; idx: number }
   | { type: 'HA_OPEN_DETAIL'; idx: number | null }
   | { type: 'HA_UPDATE_DEVICE'; idx: number; patch: Partial<HaDeviceState> }
@@ -961,25 +960,7 @@ export type FirmwareAction =
   | { type: 'READER_FLUSH_QUEUE' }
   | { type: 'USB_TOGGLE_STREAM' }
   | { type: 'UPDATE_SENSORS'; patch: Partial<Pick<FirmwareSimState, 'batteryPct' | 'charging' | 'usbPower' | 'indoorTemp' | 'indoorHum' | 'outdoorMin' | 'outdoorMax' | 'outdoorPop' | 'simDateIso'>> }
-  | { type: 'UPDATE_NVS'; patch: Partial<FirmwareNvsSettings> }
-  | {
-      type: 'SYNC_FROM_PI';
-      payload: {
-        stockPages?: StockPageGroup[];
-        memos?: VoiceMemoItem[];
-        agendas?: { time: string; title: string }[];
-        outdoorMin?: number;
-        outdoorMax?: number;
-        outdoorPop?: number;
-        outdoorWeatherZh?: string;
-        outdoorWeatherEn?: string;
-        forecast?: ForecastSlot[];
-        locale?: FirmwareLocale;
-        simDateIso?: string;
-        timezone?: string;
-        sourceUrl?: string;
-      };
-    };
+  | { type: 'UPDATE_NVS'; patch: Partial<FirmwareNvsSettings> };
 
 function bump(
   state: FirmwareSimState,
@@ -1165,7 +1146,7 @@ export function firmwareReducer(state: FirmwareSimState, action: FirmwareAction)
       if (row === 4) {
         return firmwareReducer(state, { type: 'ENTER_SLEEP' });
       }
-      const slots: FirmwareSlot[] = ['ota_0', 'ota_1', 'ota_2'];
+      const slots: FirmwareSlot[] = ['ota_0', 'ota_1', 'ota_2', 'ota_3'];
       const target = slots[row] ?? 'ota_0';
       if (target === state.slot) {
         return {
@@ -1193,16 +1174,6 @@ export function firmwareReducer(state: FirmwareSimState, action: FirmwareAction)
         localSettingsPage: 0,
         localSettingsSel: 0,
         ...bump(state, 'full_4g', tr.titleLocalSettings),
-      };
-
-    case 'OTA0_OPEN_USB_DISPLAY':
-      return {
-        ...state,
-        slot: 'ota_0',
-        menuOpen: false,
-        sleeping: false,
-        ota0SubView: 'usb_display',
-        ...bump(state, 'partial_1bit', '切換至 ota_0 USB 副屏模式'),
       };
 
     case 'MENU_OPEN_WEB_STUDIO':
@@ -1332,6 +1303,14 @@ export function firmwareReducer(state: FirmwareSimState, action: FirmwareAction)
         ota1Page: action.page,
         haDetailDevIdx: null,
         ...bump(state, 'full_4g', null),
+      };
+
+    case 'HA_SET_PAGE':
+      return {
+        ...state,
+        haHomePageIdx: action.page,
+        haDetailDevIdx: null,
+        ...bump(state, 'partial_1bit', null),
       };
 
     case 'HA_TOGGLE_DEVICE': {
@@ -1482,14 +1461,14 @@ export function firmwareReducer(state: FirmwareSimState, action: FirmwareAction)
         if (action.key === 'KEY_UP') {
           return {
             ...state,
-            menuSelectedIdx: (state.menuSelectedIdx + 3) % 4,
+            menuSelectedIdx: (state.menuSelectedIdx + 4) % 5,
             ...bump(state, 'partial_1bit', null),
           };
         }
         if (action.key === 'KEY_DOWN') {
           return {
             ...state,
-            menuSelectedIdx: (state.menuSelectedIdx + 1) % 4,
+            menuSelectedIdx: (state.menuSelectedIdx + 1) % 5,
             ...bump(state, 'partial_1bit', null),
           };
         }
@@ -1559,10 +1538,16 @@ export function firmwareReducer(state: FirmwareSimState, action: FirmwareAction)
           }
         }
         if (action.key === 'KEY_UP') {
+          if (state.ota1Page === 1 && state.haHomePageIdx === 1) {
+            return firmwareReducer(state, { type: 'HA_SET_PAGE', page: 0 });
+          }
           const next = ((state.ota1Page + 2) % 3) as 0 | 1 | 2;
           return firmwareReducer(state, { type: 'SET_OTA1_PAGE', page: next });
         }
         if (action.key === 'KEY_DOWN') {
+          if (state.ota1Page === 1 && state.haHomePageIdx === 0) {
+            return firmwareReducer(state, { type: 'HA_SET_PAGE', page: 1 });
+          }
           const next = ((state.ota1Page + 1) % 3) as 0 | 1 | 2;
           return firmwareReducer(state, { type: 'SET_OTA1_PAGE', page: next });
         }
@@ -1598,39 +1583,13 @@ export function firmwareReducer(state: FirmwareSimState, action: FirmwareAction)
         }
       }
 
-      if (state.slot === 'ota_0' && state.ota0SubView === 'usb_display') {
+      if (state.slot === 'ota_3') {
         if (action.key === 'KEY_OK') {
           return firmwareReducer(state, { type: 'USB_TOGGLE_STREAM' });
         }
       }
 
       return state;
-    }
-
-    case 'SYNC_FROM_PI': {
-      const p = action.payload;
-      const nextNvs = p.locale ? { ...state.nvs, locale: p.locale } : state.nvs;
-      if (p.locale) saveNvsToStorage(nextNvs);
-      return {
-        ...state,
-        nvs: nextNvs,
-        stockPages: p.stockPages && p.stockPages.length > 0 ? p.stockPages : state.stockPages,
-        memos: p.memos !== undefined ? p.memos : state.memos,
-        agendas: p.agendas && p.agendas.length > 0 ? p.agendas : state.agendas,
-        outdoorMin: p.outdoorMin ?? state.outdoorMin,
-        outdoorMax: p.outdoorMax ?? state.outdoorMax,
-        outdoorPop: p.outdoorPop ?? state.outdoorPop,
-        outdoorWeatherZh: p.outdoorWeatherZh ?? state.outdoorWeatherZh,
-        outdoorWeatherEn: p.outdoorWeatherEn ?? state.outdoorWeatherEn,
-        forecast: p.forecast && p.forecast.length > 0 ? p.forecast : state.forecast,
-        simDateIso: p.simDateIso ?? state.simDateIso,
-        piSyncMeta: {
-          syncedAt: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: false }),
-          timezone: p.timezone,
-          sourceUrl: p.sourceUrl ?? '',
-        },
-        ...bump(state, 'partial_1bit', '已同步樹莓派即時資料'),
-      };
     }
 
     default:

@@ -3,101 +3,592 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1">
-  <title>reTerminal Sticky v2 — 隨身藍芽 / USB 同步工具</title>
+  <title>reTerminal Sticky v2.8.2 — 藍芽 / USB 隨身控制中心</title>
   <style>
-    :root { --bg:#f4f4f1; --card:#fff; --ink:#161817; --muted:#5c6360; --line:#d8dcd9; }
+    :root {
+      --bg:#f2f3ef; --surface:#ffffff; --ink:#141715; --muted:#5a635e;
+      --line:#dfe3de; --soft:#f7f8f5; --brand:#1e6f50; --brand-dk:#16543c;
+      --danger:#b91c1c; --shadow:0 8px 28px rgba(18,24,20,0.06);
+    }
     * { box-sizing:border-box; }
-    body { margin:0; background:var(--bg); color:var(--ink); font:15px/1.5 -apple-system,BlinkMacSystemFont,"Noto Sans TC",sans-serif; }
-    .wrap { max-width:740px; margin:24px auto; padding:0 16px; display:grid; gap:16px; }
-    .card { background:var(--card); border:1px solid var(--line); border-radius:14px; padding:18px 20px; }
-    h1 { margin:0 0 6px; font-size:21px; }
-    h2 { margin:0 0 10px; font-size:16px; }
-    p, .small { color:var(--muted); font-size:13px; margin:4px 0; }
-    .row { display:grid; grid-template-columns:repeat(auto-fit,minmax(160px,1fr)); gap:10px; margin-top:8px; }
-    label { display:block; font-size:12px; color:var(--muted); margin-bottom:3px; }
-    input, textarea, select { width:100%; padding:8px 10px; border:1px solid var(--line); border-radius:8px; font:inherit; }
-    .btns { display:flex; flex-wrap:wrap; gap:10px; margin-top:12px; }
-    button, a.btn { cursor:pointer; border:1px solid #161817; background:#161817; color:#fff; padding:9px 14px; border-radius:8px; font-size:14px; font-weight:600; text-decoration:none; display:inline-block; }
-    button.sec, a.btn.sec { background:#fff; color:#161817; border-color:var(--line); }
-    #log { background:#111; color:#e6efe6; padding:10px 12px; border-radius:8px; font-family:monospace; font-size:12px; min-height:70px; white-space:pre-wrap; }
+    body {
+      margin:0; background:var(--bg); color:var(--ink);
+      font:14.5px/1.55 -apple-system,BlinkMacSystemFont,"Segoe UI","Noto Sans TC",sans-serif;
+    }
+    .topbar {
+      background:rgba(255,255,255,0.9); backdrop-filter:blur(10px);
+      border-bottom:1px solid var(--line); position:sticky; top:0; z-index:20;
+    }
+    .topbar-inner {
+      max-width:960px; margin:0 auto; padding:12px 20px;
+      display:flex; align-items:center; justify-content:space-between; gap:12px; flex-wrap:wrap;
+    }
+    .brand { display:flex; align-items:center; gap:10px; font-weight:700; font-size:15px; color:var(--ink); text-decoration:none; }
+    .brand-dot { width:10px; height:10px; border-radius:999px; background:var(--brand); box-shadow:0 0 0 4px rgba(30,111,80,0.16); }
+    .nav { display:flex; gap:8px; flex-wrap:wrap; }
+    .nav a {
+      text-decoration:none; color:var(--muted); font-size:13px; font-weight:600;
+      padding:6px 12px; border-radius:999px; border:1px solid transparent; transition:.15s;
+    }
+    .nav a:hover { color:var(--ink); background:var(--soft); border-color:var(--line); }
+    .nav a.active { color:#fff; background:var(--ink); }
+    .wrap { max-width:960px; margin:24px auto 52px; padding:0 20px; display:grid; gap:18px; }
+    .hero {
+      background:linear-gradient(135deg,#181c1a 0%,#242c27 100%);
+      color:#f5f7f5; border-radius:18px; padding:24px 26px; box-shadow:var(--shadow);
+    }
+    .hero h1 { margin:0 0 6px; font-size:23px; letter-spacing:-0.02em; }
+    .hero p { margin:0; color:#cdd6d0; font-size:13.5px; }
+    .conn-bar { margin-top:16px; display:flex; flex-wrap:wrap; gap:10px; align-items:center; }
+    .status-pill {
+      display:inline-flex; align-items:center; gap:8px; font-size:13px; font-weight:600;
+      padding:7px 13px; border-radius:999px; background:rgba(255,255,255,0.12); color:#fff;
+    }
+    .status-dot { width:8px; height:8px; border-radius:999px; background:#94a39b; }
+    .status-dot.on { background:#4ade80; box-shadow:0 0 0 3px rgba(74,222,128,0.28); }
+    .telem-grid {
+      margin-top:16px; display:grid; grid-template-columns:repeat(auto-fit,minmax(130px,1fr)); gap:10px;
+    }
+    .telem-box {
+      background:rgba(255,255,255,0.08); border:1px solid rgba(255,255,255,0.12);
+      border-radius:12px; padding:10px 12px;
+    }
+    .telem-box span { display:block; font-size:11.5px; color:#b8c4bc; }
+    .telem-box strong { font-size:16px; color:#fff; }
+    .card {
+      background:var(--surface); border:1px solid var(--line); border-radius:16px;
+      padding:20px 22px; box-shadow:var(--shadow);
+    }
+    .card-head { display:flex; align-items:center; justify-content:space-between; gap:10px; flex-wrap:wrap; margin-bottom:10px; }
+    h2 { margin:0; font-size:16.5px; }
+    .small { color:var(--muted); font-size:13px; margin:0 0 8px; }
+    .row { display:grid; grid-template-columns:repeat(auto-fit,minmax(150px,1fr)); gap:10px; margin-top:8px; }
+    .row-2 { display:grid; grid-template-columns:repeat(auto-fit,minmax(260px,1fr)); gap:12px; margin-top:8px; }
+    label { display:block; font-size:12px; font-weight:600; color:var(--muted); margin-bottom:4px; }
+    input, textarea, select {
+      width:100%; padding:8px 10px; border:1px solid var(--line); border-radius:9px;
+      font:inherit; background:#fff; color:var(--ink);
+    }
+    input:focus, textarea:focus, select:focus { outline:none; border-color:var(--brand); box-shadow:0 0 0 3px rgba(30,111,80,0.12); }
+    .checks { display:flex; flex-wrap:wrap; gap:14px; margin-top:12px; }
+    .chk { display:inline-flex; align-items:center; gap:6px; font-size:13px; color:var(--ink); font-weight:500; cursor:pointer; }
+    .chk input { width:auto; margin:0; accent-color:var(--brand); }
+    .btns { display:flex; flex-wrap:wrap; gap:8px; margin-top:12px; }
+    button, a.btn {
+      cursor:pointer; border:1px solid var(--ink); background:var(--ink); color:#fff;
+      padding:8px 14px; border-radius:9px; font-size:13.5px; font-weight:600;
+      text-decoration:none; display:inline-flex; align-items:center; gap:6px; transition:.15s;
+    }
+    button:hover, a.btn:hover { opacity:.92; transform:translateY(-1px); }
+    button.primary { background:var(--brand); border-color:var(--brand); }
+    button.primary:hover { background:var(--brand-dk); }
+    button.sec, a.btn.sec { background:#fff; color:var(--ink); border-color:var(--line); }
+    button.sec:hover, a.btn.sec:hover { background:var(--soft); }
+    button.danger { background:#fff; color:var(--danger); border-color:#fecaca; }
+    button.danger:hover { background:#fef2f2; }
+    button.ghost { background:rgba(255,255,255,0.1); border-color:rgba(255,255,255,0.22); color:#fff; }
+    button.ghost-danger { background:rgba(239,68,68,0.18); border-color:rgba(248,113,113,0.45); color:#fecaca; }
+    .tabs { display:flex; gap:6px; flex-wrap:wrap; }
+    .tab-btn { background:var(--soft); color:var(--muted); border-color:var(--line); padding:6px 12px; font-size:13px; }
+    .tab-btn.active { background:var(--ink); color:#fff; border-color:var(--ink); }
+    .stk-table { width:100%; border-collapse:collapse; margin-top:10px; font-size:13px; }
+    .stk-table th, .stk-table td { padding:6px 6px; border-bottom:1px solid var(--line); text-align:left; }
+    .stk-table th { font-size:12px; color:var(--muted); font-weight:600; }
+    .stk-table input { padding:6px 8px; font-size:13px; }
+    details.adv { margin-top:12px; border:1px solid var(--line); border-radius:10px; padding:10px 12px; background:var(--soft); }
+    details.adv summary { cursor:pointer; font-size:13px; font-weight:600; color:var(--muted); }
+    .sleep-wrap { display:grid; grid-template-columns:160px 1fr; gap:16px; align-items:start; margin-top:10px; }
+    @media (max-width:600px) { .sleep-wrap { grid-template-columns:1fr; } }
+    #sleepCanvas { width:150px; height:250px; border:1px solid var(--line); border-radius:10px; background:#fff; image-rendering:pixelated; }
+    #log {
+      background:#121513; color:#d7ebd9; padding:12px 14px; border-radius:10px;
+      font-family:ui-monospace,SFMono-Regular,Consolas,monospace; font-size:12px;
+      min-height:90px; max-height:240px; overflow:auto; white-space:pre-wrap;
+    }
+    #toast {
+      position:fixed; top:66px; right:20px; z-index:50;
+      background:#141715; color:#fff; padding:10px 16px; border-radius:10px;
+      font-size:13.5px; font-weight:600; box-shadow:0 12px 30px rgba(0,0,0,0.22);
+      opacity:0; pointer-events:none; transform:translateY(-8px); transition:.2s;
+      max-width:min(360px,calc(100vw - 40px));
+    }
+    #toast.show { opacity:1; transform:translateY(0); }
+    #toast.err { background:#991b1b; }
   </style>
 </head>
 <body>
-  <div class="wrap">
-    <div class="card">
-      <h1>reTerminal Sticky 隨身同步工具 (BLE + USB)</h1>
-      <p>出門在外不需家中樹莓派或 Home Assistant：直接用手機 <strong>Web Bluetooth</strong> 或電腦 <strong>USB-C (Web Serial)</strong> 幫 Sticky 對時、同步天氣或更新看板。</p>
-      <div class="btns">
-        <button onclick="connectBle()">🔵 連接手機藍芽 (BLE)</button>
-        <button class="sec" onclick="connectUsb()">🔌 連接電腦 USB (921600)</button>
-        <a class="btn sec" href="./">← 返回刷機頁</a>
-        <a class="btn sec" href="https://buymeacoffee.com/taurus.lhw" target="_blank" rel="noopener noreferrer" style="background:#FFDD00;border-color:#e5c700;color:#111">☕ 請作者喝杯咖啡</a>
-      </div>
-      <p id="connSt" style="margin-top:10px;font-weight:600">尚未連線</p>
-    </div>
+  <div id="toast"></div>
 
-    <div class="card">
-      <h2>1. 快速對時 ＋ 天氣預報</h2>
+  <header class="topbar">
+    <div class="topbar-inner">
+      <a class="brand" href="./"><span class="brand-dot"></span>reTerminal Sticky v2.8.2</a>
+      <nav class="nav">
+        <a href="./">⚡ Web USB 刷機</a>
+        <a class="active" href="./sync.html">📱 藍芽 / USB 控制中心</a>
+        <a href="../">🎨 StickyUI Studio 模擬器</a>
+        <a href="https://buymeacoffee.com/taurus.lhw" target="_blank" rel="noopener noreferrer">☕ 支持作者</a>
+      </nav>
+    </div>
+  </header>
+
+  <main class="wrap">
+    <!-- Hero & Live Telemetry -->
+    <section class="hero">
+      <h1>隨身藍芽 / USB 控制中心</h1>
+      <p>免樹莓派、免進 AP 熱點：直接用手機 <strong>Web Bluetooth</strong> 或電腦 <strong>USB-C (Web Serial)</strong> 檢視即時電量與溫濕度、切換頁面、調整偏好、定位天氣、抓台美股與上傳休眠圖。</p>
+      <div class="conn-bar">
+        <button class="primary" onclick="connectBle()">🔵 連接藍芽 (BLE)</button>
+        <button class="ghost" onclick="connectUsb()">🔌 連接電腦 USB (921600)</button>
+        <button class="ghost-danger" id="discBtn" style="display:none" onclick="disconnectActive()">✖ 斷開連線</button>
+        <span class="status-pill"><span id="connDot" class="status-dot"></span><span id="connSt">尚未連線</span></span>
+      </div>
+      <div class="telem-grid">
+        <div class="telem-box"><span>電池電量</span><strong id="tBat">--</strong></div>
+        <div class="telem-box"><span>電壓 / 電流</span><strong id="tPwr">--</strong></div>
+        <div class="telem-box"><span>室內溫濕度</span><strong id="tEnv">--</strong></div>
+        <div class="telem-box"><span>目前頁面</span><strong id="tPage">--</strong></div>
+        <div class="telem-box"><span>SD 卡 / 相簿</span><strong id="tSd">--</strong></div>
+      </div>
+      <div class="btns">
+        <button class="ghost" onclick="switchPage(0)">🕒 切到時鐘頁</button>
+        <button class="ghost" onclick="switchPage(1)">📊 切到股票 1</button>
+        <button class="ghost" onclick="switchPage(2)">📈 切到股票 2</button>
+        <button class="ghost" onclick="switchPage(3)">🌐 切到股票 3</button>
+        <button class="ghost" onclick="sendSimpleType('close_freeze')">❄️ 收盤清刷定格</button>
+        <button class="ghost" onclick="readDeviceConfig()">⚙️ 讀取裝置目前設定</button>
+      </div>
+    </section>
+
+    <!-- 1. Location Time & Weather -->
+    <section class="card">
+      <div class="card-head">
+        <h2>1. 精準定位對時 ＋ 在地 3 時段天氣預報</h2>
+      </div>
+      <p class="small">自動偵測所在地區經緯度與 Open-Meteo 預報，同步寫入 Sticky 的 <code>weather</code> 與 <code>weather_slots</code>，並自動記憶您的城市設定。</p>
       <div class="row">
-        <div><label>時區 (IANA)</label><input id="tz" value="Asia/Taipei"></div>
-        <div><label>今日最低溫 (°C)</label><input id="tmin" type="number" value="18"></div>
-        <div><label>今日最高溫 (°C)</label><input id="tmax" type="number" value="26"></div>
+        <div><label>城市 / 地區搜尋</label><input id="city" value="Taipei" placeholder="例：Taipei、Tokyo、New York" onchange="saveLocalCache()"></div>
+        <div><label>時區 (IANA 自動偵測)</label><input id="tz" value="Asia/Taipei" onchange="saveLocalCache()"></div>
+        <div><label>緯度 (lat)</label><input id="lat" type="number" step="0.0001" value="25.0330" onchange="saveLocalCache()"></div>
+        <div><label>經度 (lon)</label><input id="lon" type="number" step="0.0001" value="121.5654" onchange="saveLocalCache()"></div>
+      </div>
+      <div class="row">
+        <div><label>今日最低溫 (°C)</label><input id="tmin" type="number" step="0.1" value="18"></div>
+        <div><label>今日最高溫 (°C)</label><input id="tmax" type="number" step="0.1" value="26"></div>
         <div><label>降雨機率 (%)</label><input id="pop" type="number" min="0" max="100" value="20"></div>
+        <div><label>WMO 天氣代碼</label><input id="wcode" type="number" value="1"></div>
       </div>
       <div class="btns">
-        <button onclick="sendTimeWeather()">同步目前時間與天氣</button>
+        <button class="sec" onclick="autoLocateAndWeather()">📍 自動定位並抓當地天氣</button>
+        <button class="sec" onclick="searchCityWeather()">🔍 依城市抓天氣</button>
+        <button class="primary" onclick="sendTimeWeather()">📤 同步時間、經緯度與 3 時段天氣</button>
       </div>
-    </div>
+    </section>
 
-    <div class="card">
-      <h2>2. 自訂 JSON 封包 (股價 / 公告 / 備忘錄)</h2>
-      <p class="small">格式與 Sticky BLE / Pi Sync JSON 相同，可更新單頁股票 <code>pages</code>、天氣 <code>weather</code> 或公告 <code>notice</code>。</p>
-      <textarea id="jsonBox" rows="7">{
-  "pages": [
-    {
-      "p": 1,
-      "title": "自選台股",
-      "items": [
-        {"c": "2330", "n": "台積電", "z": "1050", "d": "+15 (+1.45%)"},
-        {"c": "0050", "n": "元大台灣50", "z": "198.5", "d": "+1.2 (+0.61%)"}
-      ]
-    }
-  ]
-}</textarea>
+    <!-- 2. Visual Preferences Panel -->
+    <section class="card">
+      <div class="card-head">
+        <h2>2. 裝置常用設定（表單一鍵套用，支援 BLE / USB 雙向讀寫）</h2>
+        <button class="sec" onclick="readDeviceConfig()">📥 從裝置回讀目前設定</button>
+      </div>
+      <div class="row">
+        <div>
+          <label>介面語系</label>
+          <select id="pLang"><option value="zh-TW">繁體中文 (zh-TW)</option><option value="en-US">English (en-US)</option></select>
+        </div>
+        <div>
+          <label>省電模式</label>
+          <select id="pPower"><option value="eco">省電 (eco)</option><option value="balanced" selected>標準 (balanced)</option><option value="active">高響應 (active)</option></select>
+        </div>
+        <div>
+          <label>時鐘場景</label>
+          <select id="pScene"><option value="0">極簡天象時鐘</option><option value="1">4 灰階相框腕錶</option><option value="2">夜間簡約模式</option></select>
+        </div>
+        <div>
+          <label>深睡畫面模式</label>
+          <select id="pSleep"><option value="calendar">Style-2 萬年日曆</option><option value="image">自訂休眠圖片</option></select>
+        </div>
+        <div>
+          <label>預設開機頁</label>
+          <select id="pDefPage"><option value="0">0 · 時鐘頁</option><option value="1">1 · 股票頁 1</option><option value="2">2 · 股票頁 2</option><option value="3">3 · 股票頁 3</option></select>
+        </div>
+        <div>
+          <label>插電輪播模式</label>
+          <select id="pCarMode"><option value="0">僅台股開盤輪播</option><option value="1">插電 24H 輪播</option><option value="2">關閉自動輪播</option></select>
+        </div>
+        <div>
+          <label>輪播秒數 (10–600)</label>
+          <input id="pRotSec" type="number" min="10" max="600" value="20">
+        </div>
+        <div>
+          <label>螢幕旋轉模式</label>
+          <select id="pRotMode"><option value="0">鎖定直式 0°</option><option value="1">自動 0°/180°</option><option value="2">自動 4 向旋轉</option></select>
+        </div>
+        <div>
+          <label>4G 清刷週期 (分)</label>
+          <select id="pScrub"><option value="10">每 10 分鐘</option><option value="30">每 30 分鐘</option><option value="60">每 60 分鐘</option></select>
+        </div>
+        <div>
+          <label>低電量保護門檻 (%)</label>
+          <select id="pLowBat"><option value="5">5%</option><option value="10">10%</option><option value="15">15%</option></select>
+        </div>
+        <div>
+          <label>溫度熱補償 (°C)</label>
+          <input id="pTherm" type="number" step="0.1" min="-5" max="2" value="-1.8">
+        </div>
+        <div>
+          <label>夜間靜音時段 (起–迄)</label>
+          <div style="display:flex;gap:6px">
+            <input id="pQStart" type="number" min="0" max="23" value="22" title="開始小時">
+            <input id="pQEnd" type="number" min="0" max="23" value="7" title="結束小時">
+          </div>
+        </div>
+      </div>
+      <div class="checks">
+        <label class="chk"><input id="p12h" type="checkbox"> 12 小時制 (AM/PM)</label>
+        <label class="chk"><input id="pTempF" type="checkbox"> 華氏溫度 (°F)</label>
+        <label class="chk"><input id="pDayClk" type="checkbox"> 白天輪播納入時鐘</label>
+        <label class="chk"><input id="pFaceDown" type="checkbox"> 螢幕朝下覆蓋休眠</label>
+        <label class="chk"><input id="pBuzzer" type="checkbox" checked> 啟用蜂鳴器</label>
+        <label class="chk"><input id="pQuiet" type="checkbox" checked> 啟用夜間靜音</label>
+        <label class="chk"><input id="pImuWake" type="checkbox"> IMU 雙擊喚醒</label>
+        <label class="chk"><input id="pFastSw" type="checkbox"> 選單快速切槽</label>
+      </div>
       <div class="btns">
-        <button class="sec" onclick="readDeviceStocks()">📥 讀取裝置內股票清單 (BLE/USB)</button>
-        <button onclick="sendCustomJson()">📤 傳送 JSON 同步至裝置</button>
-        <button class="sec" id="autoBtn" onclick="toggleAutoSync()">⏱️ 開啟每 60 秒自動對時推播</button>
+        <button class="primary" onclick="applyDevicePrefs()">💾 套用以上設定至 Sticky</button>
       </div>
-    </div>
+    </section>
 
-    <div class="card">
-      <h2>連線紀錄</h2>
-      <div id="log">等待連線...</div>
-    </div>
-  </div>
+    <!-- 3. Quick Push: Notice / Memo / Agenda -->
+    <section class="card">
+      <div class="card-head">
+        <h2>3. 即時推播卡片（公告通知 / 備忘錄 / 今日行程）</h2>
+        <div class="tabs">
+          <button class="tab-btn active" id="tabNoticeBtn" onclick="showPushTab('notice')">📣 公告卡</button>
+          <button class="tab-btn" id="tabMemoBtn" onclick="showPushTab('memos')">📝 備忘錄</button>
+          <button class="tab-btn" id="tabAgendaBtn" onclick="showPushTab('agenda')">📅 行程表</button>
+        </div>
+      </div>
+
+      <div id="pane-notice">
+        <div class="row-2">
+          <div><label>公告標題</label><input id="nTitle" value="隨身提醒"></div>
+          <div><label>公告內容</label><input id="nBody" placeholder="輸入要顯示在時鐘頁的提醒文字..."></div>
+        </div>
+        <div class="btns"><button class="primary" onclick="pushNotice()">📤 推播公告至 Sticky</button></div>
+      </div>
+
+      <div id="pane-memos" style="display:none">
+        <label>備忘錄清單（每行一筆，最多 5 筆）</label>
+        <textarea id="memoLines" rows="4" placeholder="19:00 買牛奶&#10;寄送合約副本"></textarea>
+        <div class="btns"><button class="primary" onclick="pushMemos()">📤 推播備忘錄清單</button></div>
+      </div>
+
+      <div id="pane-agenda" style="display:none">
+        <label>今日行程（每行格式：<code>HH:MM 行程標題</code>，最多 5 筆）</label>
+        <textarea id="agendaLines" rows="4" placeholder="10:30 產品週會&#10;15:00 牙醫預約"></textarea>
+        <div class="btns"><button class="primary" onclick="pushAgenda()">📤 推播今日行程</button></div>
+      </div>
+    </section>
+
+    <!-- 4. Visual Stock Editor & JSON -->
+    <section class="card">
+      <div class="card-head">
+        <h2>4. 台美股看板視覺化編輯 ＆ 即時抓取推播</h2>
+        <div class="tabs">
+          <button class="tab-btn active" id="stkTab1" onclick="selectStockPage(1)">股票頁 1</button>
+          <button class="tab-btn" id="stkTab2" onclick="selectStockPage(2)">股票頁 2</button>
+          <button class="tab-btn" id="stkTab3" onclick="selectStockPage(3)">股票頁 3</button>
+        </div>
+      </div>
+      <p class="small">直接新增或修改代碼與名稱（自動記憶於本機瀏覽器），點擊「抓最新股價並立即推播」即會透過 Yahoo Finance 取得報價與 <code>漲跌 (百分比%)</code> 寫入裝置。</p>
+
+      <div class="row-2">
+        <div><label>本頁標題</label><input id="stkPageTitle" oninput="onStockTitleChange()"></div>
+        <div><label>快速操作</label>
+          <div style="display:flex;gap:8px">
+            <button class="sec" type="button" onclick="addStockRow()">＋ 新增一檔股票</button>
+            <button class="sec" type="button" onclick="readDeviceStocks()">📥 從裝置讀回清單</button>
+          </div>
+        </div>
+      </div>
+
+      <table class="stk-table">
+        <thead><tr><th style="width:120px">代碼</th><th>顯示名稱</th><th style="width:95px">最新價</th><th style="width:150px">漲跌 (%)</th><th style="width:54px">刪除</th></tr></thead>
+        <tbody id="stkTbody"></tbody>
+      </table>
+
+      <div class="btns">
+        <button class="sec" onclick="fetchStocksFromPc(false)">📈 僅抓取最新股價</button>
+        <button class="primary" onclick="fetchStocksFromPc(true)">🔄 抓最新股價並立即推播</button>
+        <button class="sec" onclick="sendCustomJson()">📤 直接推播目前清單</button>
+        <button class="sec" id="autoBtn" onclick="toggleAutoSync()">⏱️ 開啟每 60 秒自動推播（防休眠）</button>
+      </div>
+
+      <details class="adv">
+        <summary>進階：檢視或手動編輯原始 JSON 封包</summary>
+        <textarea id="jsonBox" rows="8" style="margin-top:8px" onchange="syncJsonToEditor()"></textarea>
+      </details>
+    </section>
+
+    <!-- 5. USB Sleep Image Uploader -->
+    <section class="card">
+      <div class="card-head">
+        <h2>5. 自訂 480×800 休眠圖片上傳（USB 模式專屬）</h2>
+      </div>
+      <p class="small">選擇任意照片，瀏覽器會即時裁切為 480×800 並進行 Floyd-Steinberg 抖動預覽；連接 USB 後可直接寫入 Sticky Flash（同步切換為自訂圖片休眠模式）。</p>
+      <div class="sleep-wrap">
+        <canvas id="sleepCanvas" width="480" height="800"></canvas>
+        <div>
+          <label>選擇圖片（JPG / PNG / WebP）</label>
+          <input id="sleepFile" type="file" accept="image/*" onchange="renderSleepPreview()">
+          <div class="checks">
+            <label class="chk"><input id="sleepInvert" type="checkbox" onchange="renderSleepPreview()"> 黑白反相</label>
+            <label class="chk"><input id="sleepPreviewDev" type="checkbox" checked> 上傳後同步顯示於螢幕預覽</label>
+          </div>
+          <div class="btns">
+            <button class="primary" onclick="uploadSleepImageUsb()">🖼️ 透過 USB 寫入休眠圖</button>
+            <button class="sec" onclick="clearSleepImageUsb()">🗑️ 清除自訂圖（恢復萬年日曆）</button>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- 6. Activity Log -->
+    <section class="card">
+      <div class="card-head">
+        <h2>連線與同步紀錄</h2>
+        <button class="sec" onclick="document.getElementById('log').textContent='已清除紀錄'">清除紀錄</button>
+      </div>
+      <div id="log">等待操作...</div>
+    </section>
+  </main>
 
 <script>
 const SVC_UUID = '7e570001-6b61-4d42-9c31-535449434b59';
 const RX_UUID  = '7e570002-6b61-4d42-9c31-535449434b59';
 const TX_UUID  = '7e570003-6b61-4d42-9c31-535449434b59';
-let bleRx = null, bleTx = null, bleRxBytes = new Uint8Array(0);
-let usbPort = null, usbWriter = null, autoTimer = null;
+const STORAGE_KEY = 'sticky_sync_state_v282';
+
+let bleDev = null, bleRx = null, bleTx = null, bleRxBytes = new Uint8Array(0);
+let usbPort = null, usbWriter = null, autoTimer = null, wakeLock = null;
+let cachedSlots = [], cachedCur = null, sleepPanelBytes = null, toastTimer = null;
+let activeStockPage = 1;
+
+let stockModel = {
+  pages: [
+    {
+      p: 1, title: '自選台股',
+      items: [
+        { c: '2330', n: '台積電', z: '--', d: '--' },
+        { c: '0050', n: '元大台灣50', z: '--', d: '--' }
+      ]
+    },
+    { p: 2, title: '台股觀察', items: [{ c: 'TWII', n: '加權指數', z: '--', d: '--' }] },
+    { p: 3, title: '美股 / 匯率', items: [{ c: 'NVDA', n: 'NVIDIA', z: '--', d: '--' }, { c: 'USD/TWD', n: '美元匯率', z: '--', d: '--' }] }
+  ]
+};
+
+function toast(msg, isErr) {
+  const el = document.getElementById('toast');
+  el.textContent = msg;
+  el.classList.toggle('err', !!isErr);
+  el.classList.add('show');
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => el.classList.remove('show'), 2800);
+}
 
 function log(msg) {
   const el = document.getElementById('log');
   el.textContent = `[${new Date().toLocaleTimeString()}] ${msg}\n` + el.textContent;
 }
 
-async function connectBle() {
-  if (!navigator.bluetooth) { log('此瀏覽器不支援 Web Bluetooth（Android 請用 Chrome，iOS 請用 Bluefy）'); return; }
+function saveLocalCache() {
   try {
-    log('搜尋 Sticky BLE...');
-    const dev = await navigator.bluetooth.requestDevice({
+    localStorage.setItem(STORAGE_KEY, JSON.stringify({
+      city: document.getElementById('city').value,
+      tz: document.getElementById('tz').value,
+      lat: document.getElementById('lat').value,
+      lon: document.getElementById('lon').value,
+      stockModel
+    }));
+  } catch (_) {}
+}
+
+function loadLocalCache() {
+  try {
+    const detTz = Intl.DateTimeFormat().resolvedOptions().timeZone;
+    if (detTz) document.getElementById('tz').value = detTz;
+    const raw = localStorage.getItem(STORAGE_KEY);
+    if (raw) {
+      const s = JSON.parse(raw);
+      if (s.city) document.getElementById('city').value = s.city;
+      if (s.tz) document.getElementById('tz').value = s.tz;
+      if (s.lat) document.getElementById('lat').value = s.lat;
+      if (s.lon) document.getElementById('lon').value = s.lon;
+      if (s.stockModel && Array.isArray(s.stockModel.pages) && s.stockModel.pages.length) {
+        stockModel = s.stockModel;
+      }
+    }
+  } catch (_) {}
+  renderStockEditor();
+}
+
+function ensureStockPage(p) {
+  let pg = stockModel.pages.find(x => Number(x.p) === p);
+  if (!pg) {
+    pg = { p, title: `股票頁 ${p}`, items: [] };
+    stockModel.pages.push(pg);
+    stockModel.pages.sort((a, b) => a.p - b.p);
+  }
+  return pg;
+}
+
+function selectStockPage(p) {
+  activeStockPage = p;
+  [1, 2, 3].forEach(k => document.getElementById('stkTab' + k).classList.toggle('active', k === p));
+  renderStockEditor();
+}
+
+function renderStockEditor() {
+  const pg = ensureStockPage(activeStockPage);
+  document.getElementById('stkPageTitle').value = pg.title || '';
+  const tb = document.getElementById('stkTbody');
+  tb.innerHTML = '';
+  (pg.items || []).forEach((it, idx) => {
+    const tr = document.createElement('tr');
+    const cVal = it.c || it.code || '';
+    const nVal = it.n || it.name || '';
+    const zVal = it.z || it.p || it.price || '--';
+    const dVal = it.d || it.change || '--';
+    tr.innerHTML =
+      `<td><input value="${cVal.replace(/"/g,'&quot;')}" placeholder="2330 / NVDA" oninput="editStockItem(${idx},'c',this.value)"></td>` +
+      `<td><input value="${nVal.replace(/"/g,'&quot;')}" placeholder="顯示名稱" oninput="editStockItem(${idx},'n',this.value)"></td>` +
+      `<td style="font-weight:700">${zVal}</td>` +
+      `<td style="font-family:monospace;font-size:12px">${dVal}</td>` +
+      `<td><button type="button" class="danger" style="padding:4px 9px" onclick="removeStockRow(${idx})">✕</button></td>`;
+    tb.appendChild(tr);
+  });
+  document.getElementById('jsonBox').value = JSON.stringify(stockModel, null, 2);
+  saveLocalCache();
+}
+
+function onStockTitleChange() {
+  ensureStockPage(activeStockPage).title = document.getElementById('stkPageTitle').value;
+  document.getElementById('jsonBox').value = JSON.stringify(stockModel, null, 2);
+  saveLocalCache();
+}
+
+function editStockItem(idx, key, val) {
+  const pg = ensureStockPage(activeStockPage);
+  if (!pg.items[idx]) return;
+  pg.items[idx][key] = val.trim();
+  document.getElementById('jsonBox').value = JSON.stringify(stockModel, null, 2);
+  saveLocalCache();
+}
+
+function addStockRow() {
+  const pg = ensureStockPage(activeStockPage);
+  if (pg.items.length >= 6) { toast('單頁最多建議 6 檔股票', true); return; }
+  pg.items.push({ c: '', n: '', z: '--', d: '--' });
+  renderStockEditor();
+}
+
+function removeStockRow(idx) {
+  const pg = ensureStockPage(activeStockPage);
+  pg.items.splice(idx, 1);
+  renderStockEditor();
+}
+
+function syncJsonToEditor() {
+  try {
+    const obj = JSON.parse(document.getElementById('jsonBox').value);
+    if (obj && Array.isArray(obj.pages)) {
+      stockModel = { pages: obj.pages };
+      renderStockEditor();
+    }
+  } catch (e) {
+    toast('JSON 格式有誤', true);
+    log('JSON 格式錯誤: ' + e);
+  }
+}
+
+function setConnStatus(online, text) {
+  document.getElementById('connSt').textContent = text;
+  document.getElementById('connDot').classList.toggle('on', !!online);
+  document.getElementById('discBtn').style.display = online ? 'inline-flex' : 'none';
+}
+
+async function disconnectActive() {
+  if (autoTimer) toggleAutoSync();
+  if (bleDev && bleDev.gatt && bleDev.gatt.connected) {
+    try { bleDev.gatt.disconnect(); } catch (_) {}
+  }
+  bleDev = null; bleRx = null; bleTx = null;
+  if (usbWriter) {
+    try { usbWriter.releaseLock(); } catch (_) {}
+    usbWriter = null;
+  }
+  if (usbPort) {
+    try { await usbPort.close(); } catch (_) {}
+    usbPort = null;
+  }
+  setConnStatus(false, '已主動斷開連線');
+  log('已釋放藍芽 / USB 連線（COM 埠已釋放，可安全切換至刷機頁或工具箱）');
+  toast('已斷開連線並釋放通訊埠');
+}
+
+function updateTelemetryUi(obj) {
+  if (obj.bat != null) document.getElementById('tBat').textContent = `${obj.bat}%${obj.chg ? ' ⚡' : ''}`;
+  if (obj.mv != null) document.getElementById('tPwr').textContent = `${(obj.mv/1000).toFixed(2)}V / ${obj.ma ?? 0}mA`;
+  if (obj.temp != null && obj.hum != null) document.getElementById('tEnv').textContent = `${Number(obj.temp).toFixed(1)}°C · ${Math.round(obj.hum)}%`;
+  if (obj.page != null) document.getElementById('tPage').textContent = obj.page === 0 ? '0 · 時鐘' : `${obj.page} · 股票 ${obj.page}`;
+}
+
+function populateConfigUi(cfg) {
+  if (cfg.lang) document.getElementById('pLang').value = cfg.lang;
+  if (cfg.power_profile) document.getElementById('pPower').value = cfg.power_profile;
+  if (cfg.clock_scene != null) document.getElementById('pScene').value = String(cfg.clock_scene);
+  if (cfg.sleep_mode) document.getElementById('pSleep').value = cfg.sleep_mode;
+  if (cfg.default_page != null) document.getElementById('pDefPage').value = String(cfg.default_page);
+  if (cfg.carousel_mode != null) document.getElementById('pCarMode').value = String(cfg.carousel_mode);
+  if (cfg.rotate_sec != null) document.getElementById('pRotSec').value = cfg.rotate_sec;
+  if (cfg.rot_mode != null) document.getElementById('pRotMode').value = String(cfg.rot_mode);
+  if (cfg.clock_scrub_min != null) document.getElementById('pScrub').value = String(cfg.clock_scrub_min);
+  if (cfg.low_bat_pct != null) document.getElementById('pLowBat').value = String(cfg.low_bat_pct);
+  if (cfg.thermal_comp_c != null) document.getElementById('pTherm').value = Number(cfg.thermal_comp_c).toFixed(1);
+  if (cfg.quiet_start_hour != null) document.getElementById('pQStart').value = cfg.quiet_start_hour;
+  if (cfg.quiet_end_hour != null) document.getElementById('pQEnd').value = cfg.quiet_end_hour;
+  if (cfg.use_12h != null) document.getElementById('p12h').checked = !!cfg.use_12h;
+  if (cfg.temp_unit_f != null) document.getElementById('pTempF').checked = !!cfg.temp_unit_f;
+  if (cfg.day_include_clock != null) document.getElementById('pDayClk').checked = !!cfg.day_include_clock;
+  if (cfg.face_down_sleep != null) document.getElementById('pFaceDown').checked = !!cfg.face_down_sleep;
+  if (cfg.buzzer_enabled != null) document.getElementById('pBuzzer').checked = !!cfg.buzzer_enabled;
+  if (cfg.quiet_enabled != null) document.getElementById('pQuiet').checked = !!cfg.quiet_enabled;
+  if (cfg.imu_tap_wake != null) document.getElementById('pImuWake').checked = !!cfg.imu_tap_wake;
+  if (cfg.fast_switch != null) document.getElementById('pFastSw').checked = !!cfg.fast_switch;
+  if (cfg.lat != null && cfg.lon != null) {
+    document.getElementById('lat').value = Number(cfg.lat).toFixed(4);
+    document.getElementById('lon').value = Number(cfg.lon).toFixed(4);
+  }
+  if (cfg.sd_present != null) {
+    document.getElementById('tSd').textContent = cfg.sd_present ? `已插入 · ${cfg.photo_count ?? 0} 張相片` : '未插入 SD';
+  }
+}
+
+async function connectBle() {
+  if (!navigator.bluetooth) { toast('此瀏覽器不支援 Web Bluetooth', true); log('Android 請用 Chrome，iOS 請用 Bluefy'); return; }
+  try {
+    log('搜尋 Sticky BLE（首次配對請留意裝置螢幕顯示的 6 碼 PIN）...');
+    bleDev = await navigator.bluetooth.requestDevice({
       filters: [{ services: [SVC_UUID] }],
       optionalServices: [SVC_UUID]
     });
-    const srv = await dev.gatt.connect();
+    bleDev.addEventListener('gattserverdisconnected', () => {
+      bleRx = null; bleTx = null;
+      setConnStatus(false, '藍芽已斷線（可重新點擊連線）');
+      log('BLE 已斷線');
+    });
+    const srv = await bleDev.gatt.connect();
     const svc = await srv.getPrimaryService(SVC_UUID);
     bleRx = await svc.getCharacteristic(RX_UUID);
     bleTx = await svc.getCharacteristic(TX_UUID);
@@ -108,35 +599,67 @@ async function connectBle() {
       merged.set(bleRxBytes, 0);
       merged.set(u8, bleRxBytes.length);
       bleRxBytes = merged;
-      const nl = bleRxBytes.indexOf(0x0A);
-      if (nl !== -1) {
+      let nl;
+      while ((nl = bleRxBytes.indexOf(0x0A)) !== -1) {
         const line = new TextDecoder('utf-8').decode(bleRxBytes.slice(0, nl)).trim();
         bleRxBytes = bleRxBytes.slice(nl + 1);
+        handleBleIncoming(line);
+      }
+      if (bleRxBytes.length > 0 && bleRxBytes[0] === 0x7B && bleRxBytes[bleRxBytes.length - 1] === 0x7D) {
         try {
-          const obj = JSON.parse(line);
-          if (obj.t === 'stocks' && obj.pages) {
-            document.getElementById('jsonBox').value = JSON.stringify({ pages: obj.pages }, null, 2);
-            log('已從 Sticky 藍芽讀回 ' + obj.pages.length + ' 頁股票清單！');
-          }
+          const obj = JSON.parse(new TextDecoder('utf-8').decode(bleRxBytes));
+          if (obj.bat != null) { bleRxBytes = new Uint8Array(0); updateTelemetryUi(obj); }
         } catch (_) {}
       }
     });
-    document.getElementById('connSt').textContent = `已連線藍芽：${dev.name || 'Sticky'}`;
-    log('BLE 連線成功！（支援雙向讀取股票清單）');
+    setConnStatus(true, `已連線藍芽：${bleDev.name || 'Sticky'}`);
+    toast('BLE 連線成功');
+    log('BLE 連線成功！正在回讀裝置設定...');
+    setTimeout(() => readDeviceConfig(), 350);
   } catch (e) {
+    toast('BLE 連線失敗', true);
     log('BLE 連線失敗: ' + e);
   }
 }
 
-async function connectUsb() {
-  if (!navigator.serial) { log('此瀏覽器不支援 Web Serial（請使用桌面版 Chrome / Edge）'); return; }
+function handleBleIncoming(line) {
+  if (!line) return;
   try {
+    const obj = JSON.parse(line);
+    if (obj.t === 'stocks' && obj.pages) {
+      stockModel = { pages: obj.pages };
+      renderStockEditor();
+      toast('已從藍芽讀回股票清單');
+      log('已從 Sticky 藍芽讀回 ' + obj.pages.length + ' 頁股票清單！');
+    } else if (obj.t === 'config') {
+      populateConfigUi(obj);
+      log('已從 Sticky 藍芽回讀目前設定！');
+    } else if (obj.bat != null) {
+      updateTelemetryUi(obj);
+    }
+  } catch (_) {}
+}
+
+async function connectUsb() {
+  if (!navigator.serial) { toast('此瀏覽器不支援 Web Serial', true); log('請使用桌面版 Chrome / Edge'); return; }
+  try {
+    if (usbPort) await disconnectActive();
     usbPort = await navigator.serial.requestPort();
     await usbPort.open({ baudRate: 921600 });
+    // Gentle CH343P RTS pulse to wake sleeping ESP32-S3 if needed
+    try {
+      await usbPort.setSignals({ dataTerminalReady: false, requestToSend: true });
+      await new Promise(r => setTimeout(r, 80));
+      await usbPort.setSignals({ dataTerminalReady: false, requestToSend: false });
+      await new Promise(r => setTimeout(r, 600));
+    } catch (_) {}
     usbWriter = usbPort.writable.getWriter();
-    document.getElementById('connSt').textContent = '已連線 USB Serial (921600)';
-    log('USB 連線成功！');
+    setConnStatus(true, '已連線 USB Serial (921600)');
+    toast('USB 連線成功');
+    log('USB 連線成功（已送出喚醒訊號）！正在回讀裝置設定...');
+    setTimeout(() => readDeviceConfig(), 300);
   } catch (e) {
+    toast('USB 連線失敗', true);
     log('USB 連線失敗: ' + e);
   }
 }
@@ -150,56 +673,363 @@ function crc32(bytes) {
   return (c ^ 0xFFFFFFFF) >>> 0;
 }
 
-async function sendPayload(obj) {
+function buildStkyPacket(cmd, flags, payloadBytes) {
+  const pay = payloadBytes || new Uint8Array(0);
+  const hdr = new Uint8Array(22);
+  const dv = new DataView(hdr.buffer);
+  hdr[0]=0x53; hdr[1]=0x54; hdr[2]=0x4B; hdr[3]=0x59;
+  hdr[4]=cmd; hdr[5]=flags || 0;
+  dv.setUint32(14, pay.length, true);
+  dv.setUint32(18, pay.length ? crc32(pay) : 0, true);
+  const pkt = new Uint8Array(22 + pay.length);
+  pkt.set(hdr, 0);
+  if (pay.length) pkt.set(pay, 22);
+  return pkt;
+}
+
+async function sendPayload(obj, toastMsg) {
   const txt = JSON.stringify(obj) + '\n';
   const raw = new TextEncoder().encode(txt);
   if (bleRx) {
-    // Chunk into <=180B writes for BLE MTU safety
     for (let off = 0; off < raw.length; off += 180) {
       await bleRx.writeValue(raw.slice(off, off + 180));
     }
     log(`已透過 BLE 送出 ${raw.length} bytes`);
+    if (toastMsg) toast(toastMsg);
+    return true;
+  }
+  if (usbWriter) {
+    await usbWriter.write(buildStkyPacket(0x0A, 0x00, raw));
+    log(`已透過 USB 送出 CMD_SYNC_JSON (${raw.length} bytes)`);
+    if (toastMsg) toast(toastMsg);
+    return true;
+  }
+  toast('請先連接藍芽或 USB！', true);
+  log('請先連接藍芽或 USB！');
+  return false;
+}
+
+async function switchPage(p) {
+  if (await sendPayload({ t: 'page', p }, `已切換至頁面 ${p}`)) {
+    document.getElementById('tPage').textContent = p === 0 ? '0 · 時鐘' : `${p} · 股票 ${p}`;
+  }
+}
+
+async function sendSimpleType(t) {
+  await sendPayload({ t }, '已送出指令：' + t);
+}
+
+async function usbQueryJson(cmd, label) {
+  if (!usbWriter || !usbPort || !usbPort.readable) return null;
+  await usbWriter.write(buildStkyPacket(cmd, 0, null));
+  log(`已透過 USB 查詢${label}...`);
+  const reader = usbPort.readable.getReader();
+  let acc = new Uint8Array(0);
+  const deadline = Date.now() + 2600;
+  const timer = setTimeout(() => { reader.cancel().catch(() => {}); }, 2700);
+  try {
+    while (Date.now() < deadline) {
+      const { value, done } = await reader.read();
+      if (done || !value) break;
+      const next = new Uint8Array(acc.length + value.length);
+      next.set(acc, 0); next.set(value, acc.length);
+      acc = next;
+      for (let i = 0; i + 8 <= acc.length; i++) {
+        if (acc[i]===0x4A && acc[i+1]===0x53 && acc[i+2]===0x4E && acc[i+3]===0x31) {
+          const jlen = new DataView(acc.buffer, acc.byteOffset + i + 4, 4).getUint32(0, true);
+          if (i + 8 + jlen <= acc.length) {
+            return JSON.parse(new TextDecoder().decode(acc.slice(i + 8, i + 8 + jlen)));
+          }
+        }
+      }
+    }
+    log(`USB 讀取${label}逾時：請確認裝置位於 ota_0 模式`);
+  } finally {
+    clearTimeout(timer);
+    reader.releaseLock();
+  }
+  return null;
+}
+
+async function readDeviceConfig() {
+  if (bleRx) {
+    bleRxBytes = new Uint8Array(0);
+    await bleRx.writeValue(new TextEncoder().encode(JSON.stringify({ t: 'get_config' }) + '\n'));
+    log('已透過 BLE 查詢裝置設定...');
     return;
   }
   if (usbWriter) {
-    // STKY FrameHdr (22 bytes): magic(4) + cmd(1=0x0A) + flags(1=0) + x,y,w,h(8=0) + len(4) + crc32(4) + payload
-    const hdr = new Uint8Array(22);
-    const dv = new DataView(hdr.buffer);
-    hdr[0]=0x53; hdr[1]=0x54; hdr[2]=0x4B; hdr[3]=0x59;
-    hdr[4]=0x0A; hdr[5]=0x00;
-    dv.setUint32(14, raw.length, true);
-    dv.setUint32(18, crc32(raw), true);
-    const pkt = new Uint8Array(22 + raw.length);
-    pkt.set(hdr, 0); pkt.set(raw, 22);
-    await usbWriter.write(pkt);
-    log(`已透過 USB 送出 CMD_SYNC_JSON (${raw.length} bytes)`);
+    const cfg = await usbQueryJson(0x0C, '裝置設定');
+    if (cfg) { populateConfigUi(cfg); toast('已回讀裝置目前設定'); log('已從 Sticky USB 回讀目前設定！'); }
     return;
   }
-  log('請先連接藍芽或 USB！');
+  toast('請先連接藍芽或 USB！', true);
+}
+
+async function applyDevicePrefs() {
+  const epoch = Math.floor(Date.now() / 1000);
+  const offsetMin = -new Date().getTimezoneOffset();
+  const lat = Number(document.getElementById('lat').value);
+  const lon = Number(document.getElementById('lon').value);
+  const prefs = {
+    sleep_mode: document.getElementById('pSleep').value,
+    clock_scene: Number(document.getElementById('pScene').value),
+    carousel_mode: Number(document.getElementById('pCarMode').value),
+    day_include_clock: document.getElementById('pDayClk').checked,
+    default_page: Number(document.getElementById('pDefPage').value),
+    rotate_sec: Number(document.getElementById('pRotSec').value) || 20,
+    power_profile: document.getElementById('pPower').value,
+    rot_mode: Number(document.getElementById('pRotMode').value),
+    clock_scrub_min: Number(document.getElementById('pScrub').value),
+    low_bat_pct: Number(document.getElementById('pLowBat').value),
+    thermal_comp_c: Number(document.getElementById('pTherm').value),
+    use_12h: document.getElementById('p12h').checked,
+    temp_unit_f: document.getElementById('pTempF').checked,
+    face_down_sleep: document.getElementById('pFaceDown').checked,
+    buzzer_enabled: document.getElementById('pBuzzer').checked,
+    quiet_enabled: document.getElementById('pQuiet').checked,
+    quiet_start_hour: Number(document.getElementById('pQStart').value) || 22,
+    quiet_end_hour: Number(document.getElementById('pQEnd').value) || 7,
+    imu_tap_wake: document.getElementById('pImuWake').checked,
+    fast_switch: document.getElementById('pFastSw').checked
+  };
+  if (Number.isFinite(lat) && Number.isFinite(lon)) { prefs.lat = lat; prefs.lon = lon; }
+  await sendPayload({
+    time: { epoch, tz: document.getElementById('tz').value.trim(), tz_offset_min: offsetMin, lang: document.getElementById('pLang').value },
+    prefs
+  }, '✅ 裝置偏好設定已套用');
+}
+
+function showPushTab(name) {
+  ['notice', 'memos', 'agenda'].forEach(k => {
+    document.getElementById('pane-' + k).style.display = (k === name) ? 'block' : 'none';
+    document.getElementById('tab' + k[0].toUpperCase() + k.slice(1) + 'Btn').classList.toggle('active', k === name);
+  });
+}
+
+async function pushNotice() {
+  const title = document.getElementById('nTitle').value.trim() || '通知';
+  const body = document.getElementById('nBody').value.trim();
+  if (!body) { toast('請輸入公告內容', true); return; }
+  const ts = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', hour12: false });
+  await sendPayload({ notice: { title, body, ts } }, '📣 已推播公告至 Sticky');
+}
+
+async function pushMemos() {
+  const lines = document.getElementById('memoLines').value.split('\n').map(s => s.trim()).filter(Boolean).slice(0, 5);
+  if (!lines.length) { toast('請至少輸入一筆備忘錄', true); return; }
+  const ts = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', hour12: false });
+  await sendPayload({ memos: lines.map(text => ({ ts, text })) }, '📝 已推播備忘錄清單');
+}
+
+async function pushAgenda() {
+  const lines = document.getElementById('agendaLines').value.split('\n').map(s => s.trim()).filter(Boolean).slice(0, 5);
+  if (!lines.length) { toast('請至少輸入一筆行程', true); return; }
+  const items = lines.map(line => {
+    const m = line.match(/^(\d{1,2}:\d{2})\s+(.+)$/);
+    return m ? { t: m[1], s: m[2] } : { t: '', s: line };
+  });
+  await sendPayload({ agenda: items }, '📅 已推播今日行程');
+}
+
+async function fetchOpenMeteo(lat, lon, label) {
+  const url = `https://api.open-meteo.com/v1/forecast?latitude=${lat}&longitude=${lon}&current=temperature_2m,weather_code&daily=weather_code,temperature_2m_max,temperature_2m_min,precipitation_probability_max&hourly=weather_code,temperature_2m,precipitation_probability&timezone=auto&forecast_days=2`;
+  const r = await fetch(url);
+  if (!r.ok) throw new Error('Open-Meteo HTTP ' + r.status);
+  const d = await r.json();
+  if (d.timezone) document.getElementById('tz').value = d.timezone;
+  if (d.daily) {
+    if (d.daily.temperature_2m_min?.[0] != null) document.getElementById('tmin').value = Math.round(d.daily.temperature_2m_min[0] * 10) / 10;
+    if (d.daily.temperature_2m_max?.[0] != null) document.getElementById('tmax').value = Math.round(d.daily.temperature_2m_max[0] * 10) / 10;
+    if (d.daily.precipitation_probability_max?.[0] != null) document.getElementById('pop').value = Math.round(d.daily.precipitation_probability_max[0]);
+    if (d.daily.weather_code?.[0] != null) document.getElementById('wcode').value = d.daily.weather_code[0];
+  }
+  cachedCur = d.current ? { temp: d.current.temperature_2m, code: d.current.weather_code } : null;
+  cachedSlots = [];
+  if (d.hourly && Array.isArray(d.hourly.time)) {
+    const nowMs = Date.now();
+    for (let i = 0; i < d.hourly.time.length && cachedSlots.length < 3; i++) {
+      const tMs = Date.parse(d.hourly.time[i]);
+      if (!Number.isNaN(tMs) && tMs >= nowMs - 1800000 && (i % 3 === 0 || cachedSlots.length === 0)) {
+        cachedSlots.push({
+          h: new Date(tMs).getHours(),
+          code: d.hourly.weather_code?.[i] ?? 1,
+          t: Math.round(d.hourly.temperature_2m?.[i] ?? 22),
+          pop: Math.round(d.hourly.precipitation_probability?.[i] ?? 0)
+        });
+      }
+    }
+  }
+  saveLocalCache();
+  toast(`已取得「${label}」天氣`);
+  log(`已取得「${label}」天氣 (${lat.toFixed(3)}, ${lon.toFixed(3)}, ${d.timezone || ''})：${document.getElementById('tmin').value}~${document.getElementById('tmax').value}°C，降雨 ${document.getElementById('pop').value}%（含 ${cachedSlots.length} 時段預報）`);
+}
+
+async function autoLocateAndWeather() {
+  log('正在定位目前所在位置...');
+  const usePos = async (lat, lon, label) => {
+    document.getElementById('lat').value = lat.toFixed(4);
+    document.getElementById('lon').value = lon.toFixed(4);
+    if (label) document.getElementById('city').value = label;
+    await fetchOpenMeteo(lat, lon, label || '目前位置');
+  };
+  if (navigator.geolocation) {
+    try {
+      const pos = await new Promise((res, rej) => navigator.geolocation.getCurrentPosition(res, rej, { timeout: 6000, maximumAge: 300000 }));
+      await usePos(pos.coords.latitude, pos.coords.longitude, '瀏覽器精準定位');
+      return;
+    } catch (_) {
+      log('瀏覽器定位未授權或逾時，改用 IP 地區定位...');
+    }
+  }
+  try {
+    const r = await fetch('https://ipwho.is/');
+    const g = await r.json();
+    if (g && g.success && g.latitude != null && g.longitude != null) {
+      await usePos(Number(g.latitude), Number(g.longitude), `${g.city || ''} ${g.country_code || ''}`.trim());
+      return;
+    }
+  } catch (e) {
+    toast('定位失敗，請手動搜尋城市', true);
+    log('自動定位失敗: ' + e);
+  }
+}
+
+async function searchCityWeather() {
+  const q = document.getElementById('city').value.trim();
+  if (!q) { toast('請輸入城市名稱', true); return; }
+  try {
+    const r = await fetch(`https://geocoding-api.open-meteo.com/v1/search?name=${encodeURIComponent(q)}&count=1&language=zh`);
+    const d = await r.json();
+    const hit = d.results && d.results[0];
+    if (!hit) { toast('找不到該城市', true); log('找不到該城市，請改用英文地名（例：Taipei、Osaka）'); return; }
+    document.getElementById('lat').value = Number(hit.latitude).toFixed(4);
+    document.getElementById('lon').value = Number(hit.longitude).toFixed(4);
+    const label = [hit.name, hit.admin1, hit.country].filter(Boolean).join(', ');
+    document.getElementById('city').value = label;
+    await fetchOpenMeteo(Number(hit.latitude), Number(hit.longitude), label);
+  } catch (e) {
+    toast('城市查詢失敗', true);
+    log('城市天氣查詢失敗: ' + e);
+  }
 }
 
 async function sendTimeWeather() {
   const epoch = Math.floor(Date.now() / 1000);
   const offsetMin = -new Date().getTimezoneOffset();
-  const payload = {
-    time: { epoch, tz: document.getElementById('tz').value.trim(), utc_offset_sec: offsetMin * 60 },
-    weather: {
-      weather_ts: epoch,
-      weather_code: 1,
-      weather_tmin: Number(document.getElementById('tmin').value),
-      weather_tmax: Number(document.getElementById('tmax').value),
-      weather_pop: Number(document.getElementById('pop').value)
-    }
+  const lat = Number(document.getElementById('lat').value);
+  const lon = Number(document.getElementById('lon').value);
+  const weather = {
+    weather_ts: epoch,
+    weather_code: Number(document.getElementById('wcode').value) || 1,
+    weather_tmin: Number(document.getElementById('tmin').value),
+    weather_tmax: Number(document.getElementById('tmax').value),
+    weather_pop: Number(document.getElementById('pop').value),
+    weather_slots: cachedSlots
   };
-  await sendPayload(payload);
+  if (cachedCur) {
+    if (cachedCur.temp != null) weather.weather_cur_temp = cachedCur.temp;
+    if (cachedCur.code != null) weather.weather_cur_code = cachedCur.code;
+  }
+  if (Number.isFinite(lat) && Number.isFinite(lon)) {
+    weather.lat = lat;
+    weather.lon = lon;
+  }
+  await sendPayload({
+    time: { epoch, tz: document.getElementById('tz').value.trim(), tz_offset_min: offsetMin },
+    weather
+  }, '✅ 時間、經緯度與天氣已同步');
+}
+
+async function fetchViaCorsProxy(targetUrl) {
+  const proxies = [
+    u => `https://corsproxy.io/?url=${encodeURIComponent(u)}`,
+    u => `https://api.allorigins.win/raw?url=${encodeURIComponent(u)}`
+  ];
+  for (const mk of proxies) {
+    try {
+      const r = await fetch(mk(targetUrl));
+      if (r.ok) return await r.json();
+    } catch (_) {}
+  }
+  return null;
+}
+
+function candidateYfSymbols(code) {
+  const s = String(code || '').trim().toUpperCase();
+  if (!s) return [];
+  if (s === 'TWII' || s === '^TWII') return ['^TWII'];
+  if (s === 'USD/TWD' || s === 'USDTWD=X') return ['TWD=X'];
+  if (s.includes('.') || s.startsWith('^') || s.includes('=')) return [s];
+  if (/^\d{4,6}[A-Z]?$/.test(s)) return [`${s}.TW`, `${s}.TWO`];
+  return [s];
+}
+
+function formatPrice(val, sym) {
+  if (!Number.isFinite(val)) return '--';
+  if (sym === '^TWII') return String(Math.round(val));
+  if (val >= 1000) return val.toFixed(1).replace(/\.0$/, '');
+  return val.toFixed(2).replace(/\.?0+$/, '');
+}
+
+function formatDiff(price, prev, sym) {
+  if (!Number.isFinite(price) || !Number.isFinite(prev) || prev <= 0) return '--';
+  const diff = price - prev;
+  const pct = (diff / prev) * 100;
+  const sign = diff > 0 ? '+' : (diff < 0 ? '-' : '');
+  const absDiff = Math.abs(diff);
+  const diffStr = sym === '^TWII'
+    ? String(Math.round(absDiff))
+    : (absDiff >= 100 ? absDiff.toFixed(1) : absDiff.toFixed(2)).replace(/\.?0+$/, '');
+  return `${sign}${diffStr} (${sign}${Math.abs(pct).toFixed(2)}%)`;
+}
+
+async function fetchSingleQuote(code) {
+  for (const sym of candidateYfSymbols(code)) {
+    const url = `https://query1.finance.yahoo.com/v8/finance/chart/${encodeURIComponent(sym)}?interval=1d&range=5d`;
+    const data = await fetchViaCorsProxy(url);
+    const meta = data?.chart?.result?.[0]?.meta;
+    if (meta && Number.isFinite(meta.regularMarketPrice)) {
+      const price = Number(meta.regularMarketPrice);
+      const prev = Number(meta.chartPreviousClose ?? meta.previousClose ?? price);
+      return { z: formatPrice(price, sym), d: formatDiff(price, prev, sym), sym };
+    }
+  }
+  return null;
+}
+
+async function fetchStocksFromPc(autoPush) {
+  log('正在從電腦抓取最新股價（Yahoo Finance）...');
+  let updated = 0, failed = 0;
+  for (const pg of stockModel.pages) {
+    for (const it of (pg.items || [])) {
+      const code = it.c || it.code;
+      if (!code) continue;
+      const q = await fetchSingleQuote(code);
+      if (q) {
+        it.z = q.z; it.d = q.d;
+        delete it.p; delete it.price; delete it.change;
+        updated++;
+      } else {
+        failed++;
+      }
+    }
+  }
+  renderStockEditor();
+  log(`股價更新完成：成功 ${updated} 檔` + (failed ? `，失敗 ${failed} 檔` : ''));
+  toast(`已更新 ${updated} 檔股價`);
+  if (autoPush) await sendCustomJson();
 }
 
 async function sendCustomJson() {
   try {
     const obj = JSON.parse(document.getElementById('jsonBox').value);
-    obj.time = obj.time || { epoch: Math.floor(Date.now() / 1000), tz: document.getElementById('tz').value.trim() };
-    await sendPayload(obj);
+    const epoch = Math.floor(Date.now() / 1000);
+    const offsetMin = -new Date().getTimezoneOffset();
+    obj.time = obj.time || { epoch, tz: document.getElementById('tz').value.trim(), tz_offset_min: offsetMin };
+    await sendPayload(obj, '📈 股價與時間已推播至 Sticky');
   } catch (e) {
+    toast('JSON 格式錯誤', true);
     log('JSON 格式錯誤: ' + e);
   }
 }
@@ -207,66 +1037,118 @@ async function sendCustomJson() {
 async function readDeviceStocks() {
   if (bleRx) {
     bleRxBytes = new Uint8Array(0);
-    const raw = new TextEncoder().encode(JSON.stringify({ t: 'get_stocks' }) + '\n');
-    await bleRx.writeValue(raw);
+    await bleRx.writeValue(new TextEncoder().encode(JSON.stringify({ t: 'get_stocks' }) + '\n'));
     log('已透過 BLE 查詢裝置內股票清單...');
     return;
   }
-  if (usbWriter && usbPort && usbPort.readable) {
-    const hdr = new Uint8Array(22);
-    hdr[0]=0x53; hdr[1]=0x54; hdr[2]=0x4B; hdr[3]=0x59;
-    hdr[4]=0x0B; // CMD_GET_STOCKS
-    await usbWriter.write(hdr);
-    log('已透過 USB 查詢裝置內股票清單...');
-    const reader = usbPort.readable.getReader();
-    let acc = new Uint8Array(0);
-    const deadline = Date.now() + 2500;
-    const timer = setTimeout(() => { reader.cancel().catch(() => {}); }, 2600);
-    try {
-      while (Date.now() < deadline) {
-        const { value, done } = await reader.read();
-        if (done || !value) break;
-        const next = new Uint8Array(acc.length + value.length);
-        next.set(acc, 0); next.set(value, acc.length);
-        acc = next;
-        for (let i = 0; i + 8 <= acc.length; i++) {
-          if (acc[i]===0x4A && acc[i+1]===0x53 && acc[i+2]===0x4E && acc[i+3]===0x31) {
-            const jlen = new DataView(acc.buffer, acc.byteOffset + i + 4, 4).getUint32(0, true);
-            if (i + 8 + jlen <= acc.length) {
-              const txt = new TextDecoder().decode(acc.slice(i + 8, i + 8 + jlen));
-              const obj = JSON.parse(txt);
-              if (obj.pages) {
-                document.getElementById('jsonBox').value = JSON.stringify({ pages: obj.pages }, null, 2);
-                log('已從 Sticky USB 讀回 ' + obj.pages.length + ' 頁股票清單！');
-              }
-              return;
-            }
-          }
-        }
-      }
-    } finally {
-      clearTimeout(timer);
-      reader.releaseLock();
+  if (usbWriter) {
+    const obj = await usbQueryJson(0x0B, '股票清單');
+    if (obj && obj.pages) {
+      stockModel = { pages: obj.pages };
+      renderStockEditor();
+      toast('已從 USB 讀回股票清單');
+      log('已從 Sticky USB 讀回 ' + obj.pages.length + ' 頁股票清單！');
     }
     return;
   }
-  log('請先連接藍芽或 USB！');
+  toast('請先連接藍芽或 USB！', true);
 }
 
-function toggleAutoSync() {
+async function toggleAutoSync() {
   const btn = document.getElementById('autoBtn');
   if (autoTimer) {
-    clearInterval(autoTimer);
-    autoTimer = null;
-    btn.textContent = '⏱️ 開啟每 60 秒自動對時推播';
-    log('已停止自動定時推播');
+    clearInterval(autoTimer); autoTimer = null;
+    if (wakeLock) { try { await wakeLock.release(); } catch (_) {} wakeLock = null; }
+    btn.textContent = '⏱️ 開啟每 60 秒自動推播（防休眠）';
+    log('已停止自動定時推播（已釋放螢幕防休眠鎖）');
+    toast('已停止自動推播');
   } else {
-    sendCustomJson();
-    autoTimer = setInterval(sendCustomJson, 60000);
+    if ('wakeLock' in navigator) {
+      try { wakeLock = await navigator.wakeLock.request('screen'); } catch (_) {}
+    }
+    fetchStocksFromPc(true);
+    autoTimer = setInterval(() => fetchStocksFromPc(true), 60000);
     btn.textContent = '⏹️ 停止自動推播 (運作中)';
-    log('已啟動每 60 秒自動對時與看板推播');
+    log('已啟動每 60 秒自動抓股價與對時推播' + (wakeLock ? '（已啟用螢幕防休眠）' : ''));
+    toast('已啟動每 60 秒自動推播');
   }
 }
+
+function renderSleepPreview() {
+  const f = document.getElementById('sleepFile').files?.[0];
+  if (!f) return;
+  const img = new Image();
+  img.onload = () => {
+    const W = 480, H = 800;
+    const cv = document.getElementById('sleepCanvas');
+    const ctx = cv.getContext('2d');
+    ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, W, H);
+    const scale = Math.max(W / img.width, H / img.height);
+    const dw = img.width * scale, dh = img.height * scale;
+    ctx.drawImage(img, (W - dw) / 2, (H - dh) / 2, dw, dh);
+    const id = ctx.getImageData(0, 0, W, H);
+    const inv = document.getElementById('sleepInvert').checked;
+    const lum = new Float32Array(W * H);
+    for (let i = 0; i < W * H; i++) {
+      let g = 0.299 * id.data[i*4] + 0.587 * id.data[i*4+1] + 0.114 * id.data[i*4+2];
+      lum[i] = inv ? (255 - g) : g;
+    }
+    const bw = new Uint8Array(W * H);
+    for (let y = 0; y < H; y++) {
+      for (let x = 0; x < W; x++) {
+        const idx = y * W + x;
+        const old = lum[idx];
+        const nv = old >= 128 ? 255 : 0;
+        bw[idx] = nv ? 1 : 0;
+        const err = old - nv;
+        if (x + 1 < W) lum[idx + 1] += err * 7 / 16;
+        if (y + 1 < H) {
+          if (x > 0) lum[idx + W - 1] += err * 3 / 16;
+          lum[idx + W] += err * 5 / 16;
+          if (x + 1 < W) lum[idx + W + 1] += err * 1 / 16;
+        }
+        id.data[idx*4] = id.data[idx*4+1] = id.data[idx*4+2] = nv;
+        id.data[idx*4+3] = 255;
+      }
+    }
+    ctx.putImageData(id, 0, 0);
+    const out = new Uint8Array(48000);
+    for (let py = 0; py < 480; py++) {
+      const rowOff = py * 100;
+      const sx = 479 - py;
+      for (let bx = 0; bx < 100; bx++) {
+        let v = 0;
+        for (let bit = 0; bit < 8; bit++) {
+          const sy = bx * 8 + bit;
+          if (bw[sy * W + sx]) v |= (0x80 >> bit);
+        }
+        out[rowOff + bx] = v;
+      }
+    }
+    sleepPanelBytes = out;
+    toast('休眠圖抖動預覽完成');
+    log('已完成 480×800 抖動休眠圖預覽（48,000 bytes），可點選 USB 寫入。');
+  };
+  img.src = URL.createObjectURL(f);
+}
+
+async function uploadSleepImageUsb() {
+  if (!usbWriter) { toast('休眠圖僅支援 USB 模式', true); return; }
+  if (!sleepPanelBytes) { toast('請先選擇一張圖片', true); return; }
+  const flags = document.getElementById('sleepPreviewDev').checked ? 0x08 : 0x00;
+  await usbWriter.write(buildStkyPacket(0x08, flags, sleepPanelBytes));
+  toast('🖼️ 休眠圖已寫入 Sticky');
+  log('已透過 USB 寫入 480×800 自訂休眠圖（並自動切換為自訂圖片休眠模式）！');
+}
+
+async function clearSleepImageUsb() {
+  if (!usbWriter) { toast('清除休眠圖僅支援 USB 模式', true); return; }
+  await usbWriter.write(buildStkyPacket(0x09, 0x00, null));
+  toast('已恢復萬年日曆休眠模式');
+  log('已透過 USB 清除自訂休眠圖並恢復萬年日曆模式！');
+}
+
+loadLocalCache();
 </script>
 </body>
 </html>

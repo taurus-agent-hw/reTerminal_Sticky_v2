@@ -1,6 +1,6 @@
 # reTerminal Sticky — 32MB Tri-Boot E-Paper Dashboard, KI-Sprachterminal & E-Reader
 
-**Languages**: [繁體中文](./README.md) | [简体中文](./README.zh-CN.md) | [English](./README.en.md) | [日本語](./README.ja.md) | [한국어](./README.ko.md) | [Español](./README.es.md) | [Deutsch](./README.de.md) | [Français](./README.fr.md)
+**Languages**: [繁體中文](../../README.md) | [简体中文](./README.zh-CN.md) | [English](./README.en.md) | [日本語](./README.ja.md) | [한국어](./README.ko.md) | [Español](./README.es.md) | [Deutsch](./README.de.md) | [Français](./README.fr.md)
 
 [![StickyUI Studio Simulator](https://img.shields.io/badge/Live_Simulator-StickyUI_Studio-8A2BE2?logo=github)](https://taurus-agent-hw.github.io/reTerminal_Sticky_v2/)
 [![Web USB Flasher](https://img.shields.io/badge/Web_Flasher-USB_One--Click-ff6f00?logo=espressif)](https://taurus-agent-hw.github.io/reTerminal_Sticky_v2/flash/)
@@ -16,7 +16,7 @@ Vollständige **Tri-Boot (v2.8.2)**-Firmware- und Raspberry-Pi-Plattform für **
 | `ota_2` | `0x8F0000` · 7.00 MB | CrossMux E-Book-Reader (EPUB/TXT/XTCH) + 60s PSRAM-Sprachnotizen |
 
 ## Online-Simulator & Browser-USB-Flasher (GitHub Pages)
-- **StickyUI Studio**: In `stickyui_studio/` enthalten (Details in [stickyui_studio/README.md](./stickyui_studio/README.md)). Mit aktiviertem GitHub Pages (Source: GitHub Actions) läuft der Simulator direkt im Browser.
+- **StickyUI Studio**: In `stickyui_studio/` enthalten (Details in [stickyui_studio/README.md](../../stickyui_studio/README.md)). Mit aktiviertem GitHub Pages (Source: GitHub Actions) läuft der Simulator direkt im Browser.
 - **Web USB Flasher**: Über `web_flasher/` (**ESP Web Tools / WebSerial**) lässt sich generische Firmware per USB-C direkt in Chrome/Edge flashen.
 
 ## Schnellstart

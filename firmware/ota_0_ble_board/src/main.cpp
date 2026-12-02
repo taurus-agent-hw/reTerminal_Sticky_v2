@@ -914,6 +914,8 @@ bool applyPrefsObject(JsonObjectConst doc) {
   if (doc["use_12h"].is<bool>()) { rtcState.use12h = doc["use_12h"].as<bool>(); sticky_prefs::setUse12h(rtcState.use12h); forceFullRefreshOnce = true; dirtyScreen = true; changed = true; }
   if (doc["temp_unit_f"].is<bool>()) { rtcState.tempUnitF = doc["temp_unit_f"].as<bool>(); sticky_prefs::setTempUnitF(rtcState.tempUnitF); forceFullRefreshOnce = true; dirtyScreen = true; changed = true; }
   if (doc["face_down_sleep"].is<bool>()) { rtcState.faceDownSleep = doc["face_down_sleep"].as<bool>(); sticky_prefs::setFaceDownSleep(rtcState.faceDownSleep); changed = true; }
+  if (doc["imu_tap_wake"].is<bool>()) { rtcState.imuTapWake = doc["imu_tap_wake"].as<bool>(); sticky_prefs::setImuTapWake(rtcState.imuTapWake); changed = true; }
+  if (doc["fast_switch"].is<bool>()) { rtcState.fastSwitch = doc["fast_switch"].as<bool>(); sticky_prefs::setFastSwitch(rtcState.fastSwitch); changed = true; }
   if (!doc["thermal_comp_c"].isNull()) {
     rtcState.thermalCompC = std::max(-5.0f, std::min(2.0f, doc["thermal_comp_c"].as<float>()));
     sticky_prefs::setThermalCompC(rtcState.thermalCompC);
@@ -1609,6 +1611,9 @@ class ServerCallbacks final : public NimBLEServerCallbacks {
     const uint32_t pin = 100000u + (esp_random() % 900000u);
     bleActivePasskey.store(pin, std::memory_order_relaxed);
     blePasskeyDirty.store(true, std::memory_order_relaxed);
+    const unsigned long now = millis();
+    bleConnectMs.store(now, std::memory_order_relaxed);
+    lastActivityMs.store(now, std::memory_order_relaxed);
     return pin;
   }
   void onAuthenticationComplete(NimBLEConnInfo&) override {
@@ -1790,6 +1795,56 @@ void processBlePacket(const std::string& line) {
     return;
   }
 
+  if (strcmp(type, "get_config") == 0) {
+    if (txChar && bleConnected) {
+      JsonDocument cfgDoc;
+      cfgDoc["t"] = "config";
+      cfgDoc["lang"] = sticky_i18n::isEn() ? "en-US" : "zh-TW";
+      cfgDoc["sleep_mode"] = (rtcState.sleepMode == 1) ? "image" : "calendar";
+      cfgDoc["clock_scene"] = rtcState.clockSceneMode;
+      cfgDoc["carousel_mode"] = rtcState.carouselMode;
+      cfgDoc["day_include_clock"] = rtcState.dayIncludeClock;
+      cfgDoc["default_page"] = rtcState.defaultPage;
+      cfgDoc["use_12h"] = rtcState.use12h;
+      cfgDoc["temp_unit_f"] = rtcState.tempUnitF;
+      cfgDoc["thermal_comp_c"] = rtcState.thermalCompC;
+      cfgDoc["face_down_sleep"] = rtcState.faceDownSleep;
+      cfgDoc["clock_scrub_min"] = rtcState.clockScrubMin;
+      cfgDoc["low_bat_pct"] = rtcState.lowBatCutoffPct;
+      cfgDoc["power_profile"] = sticky_prefs::powerProfileCode(
+          static_cast<sticky_prefs::PowerProfile>(rtcState.powerProfile));
+      cfgDoc["rot_mode"] = rtcState.rotMode;
+      cfgDoc["buzzer_enabled"] = rtcState.buzzerEnabled;
+      cfgDoc["quiet_enabled"] = rtcState.quietEnabled;
+      cfgDoc["quiet_start_hour"] = rtcState.quietStartHour;
+      cfgDoc["quiet_end_hour"] = rtcState.quietEndHour;
+      cfgDoc["imu_tap_wake"] = rtcState.imuTapWake;
+      cfgDoc["lat"] = rtcState.latDeg;
+      cfgDoc["lon"] = rtcState.lonDeg;
+      cfgDoc["rotate_sec"] = rtcState.rotateSec;
+      cfgDoc["fast_switch"] = rtcState.fastSwitch;
+      cfgDoc["sd_present"] = sticky_board::isSdCardDetectLow();
+      ensurePhotoClockState(false);
+      cfgDoc["photo_count"] = static_cast<uint32_t>(cachedPhotoList.size());
+      std::string out;
+      serializeJson(cfgDoc, out);
+      out.push_back('\n');
+      size_t off = 0;
+      while (off < out.size()) {
+        size_t n = std::min<size_t>(160, out.size() - off);
+        while (n > 1 && (off + n) < out.size() &&
+               (static_cast<uint8_t>(out[off + n]) & 0xC0u) == 0x80u) {
+          --n;
+        }
+        txChar->setValue(reinterpret_cast<const uint8_t*>(out.data() + off), n);
+        txChar->notify();
+        off += n;
+        delay(15);
+      }
+    }
+    return;
+  }
+
   // Support combined envelope JSON (from portable Web Bluetooth / Web Serial / usb_stock_sync.py)
   if (type[0] == '\0') {
     if (doc["time"].is<JsonObjectConst>()) applyTimeObject(doc["time"].as<JsonObjectConst>());
@@ -1829,6 +1884,12 @@ void processBlePacket(const std::string& line) {
       std::string nRaw;
       serializeJson(doc["notice"], nRaw);
       applyNoticeObject(doc["notice"].as<JsonObjectConst>(), nRaw);
+    }
+    if (doc["agenda"].is<JsonArrayConst>()) {
+      applyAgendaArray(doc["agenda"].as<JsonArrayConst>());
+    }
+    if (doc["memos"].is<JsonArrayConst>()) {
+      applyMemosArray(doc["memos"].as<JsonArrayConst>());
     }
     const uint32_t nowEp = rtcNowEpoch();
     if (nowEp > 0) rtcState.lastBleSyncEpoch = nowEp;
@@ -5005,10 +5066,20 @@ void processSerialFrames() {
     if (hdr.cmd == CMD_GET_CONFIG) {
       JsonDocument doc;
       doc["t"] = "config";
+      doc["lang"] = sticky_i18n::isEn() ? "en-US" : "zh-TW";
       doc["sleep_mode"] = (rtcState.sleepMode == 1) ? "image" : "calendar";
       doc["clock_scene"] = rtcState.clockSceneMode;
       doc["carousel_mode"] = rtcState.carouselMode;
+      doc["day_include_clock"] = rtcState.dayIncludeClock;
       doc["default_page"] = rtcState.defaultPage;
+      doc["power_profile"] = sticky_prefs::powerProfileCode(
+          static_cast<sticky_prefs::PowerProfile>(rtcState.powerProfile));
+      doc["rot_mode"] = rtcState.rotMode;
+      doc["buzzer_enabled"] = rtcState.buzzerEnabled;
+      doc["quiet_enabled"] = rtcState.quietEnabled;
+      doc["quiet_start_hour"] = rtcState.quietStartHour;
+      doc["quiet_end_hour"] = rtcState.quietEndHour;
+      doc["imu_tap_wake"] = rtcState.imuTapWake;
       doc["use_12h"] = rtcState.use12h;
       doc["temp_unit_f"] = rtcState.tempUnitF;
       doc["thermal_comp_c"] = rtcState.thermalCompC;
@@ -5445,12 +5516,14 @@ void loop() {
       return;
     }
 
+    const bool pairingActive = (bleActivePasskey.load(std::memory_order_relaxed) > 0);
+    const unsigned long connLimitMs = pairingActive ? 30000UL : kBleConnectedMaxMs;
     const bool syncFinished =
         gotBleSyncDone ||
         (lastBleSyncMs > 0 && !bleConnected && (nowMs - lastBleSyncMs) >= kBlePostSyncLingerMs) ||
         (lastBleSyncMs > 0 && (nowMs - lastBleSyncMs) >= 2200UL) ||
-        (!bleConnected && nowMs >= kBleTimerWindowMs) ||
-        (bleConnected && (nowMs - bleConnectMs) >= kBleConnectedMaxMs);
+        (!bleConnected && !pairingActive && nowMs >= kBleTimerWindowMs) ||
+        (bleConnected && (nowMs - bleConnectMs) >= connLimitMs);
 
     if (syncFinished) {
       if (lastBleSyncMs == 0 && !gotBleSyncDone && shouldAutoBurstWifiSync()) {
@@ -6044,7 +6117,11 @@ void loop() {
 
   const unsigned long baseIdle = sticky_prefs::ota0IdleMs(
       static_cast<sticky_prefs::PowerProfile>(rtcState.powerProfile));
-  const unsigned long idleLimit = sysMenu.open ? std::max(kMenuIdleMs, baseIdle) : baseIdle;
+  const bool bleBusy = bleConnected.load(std::memory_order_relaxed) ||
+                       (bleActivePasskey.load(std::memory_order_relaxed) > 0);
+  const unsigned long idleLimit =
+      bleBusy ? std::max(600000UL, baseIdle)
+              : (sysMenu.open ? std::max(kMenuIdleMs, baseIdle) : baseIdle);
   if (!cachedUsbAttached && (nowMs - lastActivityMs) >= idleLimit) {
     if (sysMenu.open) {
       sysMenu.open = false;

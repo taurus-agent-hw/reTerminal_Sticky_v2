@@ -1,6 +1,6 @@
 # reTerminal Sticky — 32MB 三系统电子纸看板、AI 语音终端与阅读器
 
-**Languages**: [繁體中文](./README.md) | [简体中文](./README.zh-CN.md) | [English](./README.en.md) | [日本語](./README.ja.md) | [한국어](./README.ko.md) | [Español](./README.es.md) | [Deutsch](./README.de.md) | [Français](./README.fr.md)
+**Languages**: [繁體中文](../../README.md) | [简体中文](./README.zh-CN.md) | [English](./README.en.md) | [日本語](./README.ja.md) | [한국어](./README.ko.md) | [Español](./README.es.md) | [Deutsch](./README.de.md) | [Français](./README.fr.md)
 
 [![StickyUI Studio Simulator](https://img.shields.io/badge/Live_Simulator-StickyUI_Studio-8A2BE2?logo=github)](https://taurus-agent-hw.github.io/reTerminal_Sticky_v2/)
 [![Web USB Flasher](https://img.shields.io/badge/Web_Flasher-USB_One--Click-ff6f00?logo=espressif)](https://taurus-agent-hw.github.io/reTerminal_Sticky_v2/flash/)
@@ -16,7 +16,7 @@
 | `ota_2` | `0x8F0000` · 7.00 MB | CrossMux 繁中/英文电子书阅读器（EPUB/TXT/XTCH）＋ 60 秒 PSRAM 分块语音笔记 |
 
 ## 在线模拟与浏览器 USB 刷机（GitHub Pages）
-- **在线模拟器与 UI 编辑器**：内置 `stickyui_studio/`（详见 [stickyui_studio/README.md](./stickyui_studio/README.md)），开启 GitHub Pages（Source: GitHub Actions）即可在线交互模拟三系统画面。
+- **在线模拟器与 UI 编辑器**：内置 `stickyui_studio/`（详见 [stickyui_studio/README.md](../../stickyui_studio/README.md)），开启 GitHub Pages（Source: GitHub Actions）即可在线交互模拟三系统画面。
 - **浏览器 USB 一键刷机**：内置 `web_flasher/`（ESP Web Tools / WebSerial），使用桌面版 Chrome / Edge 连接 USB-C 即可免配置环境刷入通用固件。
 
 ## 快速开始
@@ -35,7 +35,7 @@ cd stickyui_studio && npm install && npm run build
 ```
 
 ## 安全与去识别化声明
-所有 Home Assistant 示例实体均已去识别化（如 `light.living_desk_lamp`、`fan.smart_air_circulator`、`media_player.smart_voice_speaker`），不包含任何 API Key、Wi-Fi 密码或设备硬件序列号。完整文档请参阅 [繁體中文 README.md](./README.md) 或 [English README.en.md](./README.en.md)。
+所有 Home Assistant 示例实体均已去识别化（如 `light.living_desk_lamp`、`fan.smart_air_circulator`、`media_player.smart_voice_speaker`），不包含任何 API Key、Wi-Fi 密码或设备硬件序列号。完整文档请参阅 [繁體中文 README.md](../../README.md) 或 [English README.en.md](./README.en.md)。
 
 ## 支持作者
 如果本项目对您有帮助，欢迎请作者喝杯咖啡支持持续维护与功能开发：

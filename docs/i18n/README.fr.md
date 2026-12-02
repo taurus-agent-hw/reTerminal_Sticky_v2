@@ -1,6 +1,6 @@
 # reTerminal Sticky — Tableau de bord E-Paper Tri-Boot 32 Mo, Terminal Vocal IA et Liseuse
 
-**Languages**: [繁體中文](./README.md) | [简体中文](./README.zh-CN.md) | [English](./README.en.md) | [日本語](./README.ja.md) | [한국어](./README.ko.md) | [Español](./README.es.md) | [Deutsch](./README.de.md) | [Français](./README.fr.md)
+**Languages**: [繁體中文](../../README.md) | [简体中文](./README.zh-CN.md) | [English](./README.en.md) | [日本語](./README.ja.md) | [한국어](./README.ko.md) | [Español](./README.es.md) | [Deutsch](./README.de.md) | [Français](./README.fr.md)
 
 [![StickyUI Studio Simulator](https://img.shields.io/badge/Live_Simulator-StickyUI_Studio-8A2BE2?logo=github)](https://taurus-agent-hw.github.io/reTerminal_Sticky_v2/)
 [![Web USB Flasher](https://img.shields.io/badge/Web_Flasher-USB_One--Click-ff6f00?logo=espressif)](https://taurus-agent-hw.github.io/reTerminal_Sticky_v2/flash/)
@@ -16,7 +16,7 @@ Solution complète **Tri-Boot (v2.8.2)** pour **Seeed Studio reTerminal Sticky**
 | `ota_2` | `0x8F0000` · 7.00 Mo | Liseuse CrossMux (EPUB/TXT/XTCH) + notes vocales 60s en PSRAM |
 
 ## Simulateur en ligne & Flashage USB via Navigateur (GitHub Pages)
-- **StickyUI Studio** : Inclus dans `stickyui_studio/` (voir [stickyui_studio/README.md](./stickyui_studio/README.md)). Activez GitHub Pages (Source : GitHub Actions) pour publier le simulateur interactif.
+- **StickyUI Studio** : Inclus dans `stickyui_studio/` (voir [stickyui_studio/README.md](../../stickyui_studio/README.md)). Activez GitHub Pages (Source : GitHub Actions) pour publier le simulateur interactif.
 - **Web USB Flasher** : Inclus dans `web_flasher/` via **ESP Web Tools (WebSerial)** afin de flasher le firmware générique en USB-C directement depuis Chrome ou Edge sur ordinateur.
 
 ## Démarrage rapide

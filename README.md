@@ -3,14 +3,21 @@
 > **v2.8.2 更新重點**：新增 **4 灰階相框腕錶時鐘**（圓形指針＋可選日月相副盤＋網頁拖拉排版）、**每 10 分鐘十分位數自動 4G 清刷**、**NimBLE 6 碼 Passkey 藍牙配對與 Web Studio `X-Sticky-Pin` 驗證**、**免中樞手機藍牙／電腦 USB 雙向股價同步**（`web_flasher/sync.html` & `start_usb_stock_sync.bat`，統一輸出 `漲跌金額 (百分比%)`）、**`ota_1` 全家電 `!secret ha_*` 去敏抽離**，以及 Windows 根目錄整合工具箱 **`Sticky_Toolbox.bat`** 與保留設定更新工具 **`update_sticky.bat`**。
 
 
-**Languages**: [繁體中文](./README.md) | [简体中文](./README.zh-CN.md) | [English](./README.en.md) | [日本語](./README.ja.md) | [한국어](./README.ko.md) | [Español](./README.es.md) | [Deutsch](./README.de.md) | [Français](./README.fr.md)
+**Languages**: [繁體中文](./README.md) | [简体中文](./docs/i18n/README.zh-CN.md) | [English](./docs/i18n/README.en.md) | [日本語](./docs/i18n/README.ja.md) | [한국어](./docs/i18n/README.ko.md) | [Español](./docs/i18n/README.es.md) | [Deutsch](./docs/i18n/README.de.md) | [Français](./docs/i18n/README.fr.md)
 
 [![Target Hardware](https://img.shields.io/badge/Hardware-Seeed%20reTerminal%20Sticky%20(ESP32--S3R8)-2ea44f)](https://www.seeedstudio.com/sticky/docs/zh/device-guide/hardware-overview/)
 [![Flash Layout](https://img.shields.io/badge/Flash-32MB%20DIO%20%40%2080MHz%20(Tri--Boot)-blue)](./config/partitions.csv)
-[![PSRAM](https://img.shields.io/badge/PSRAM-8MB%20Octal%20PSRAM-orange)](./docs/03_%E7%B3%BB%E7%B5%B1%E6%9E%B6%E6%A7%8B%E8%88%87%E8%85%B3%E6%9C%AC%E7%B8%BD%E8%A1%A8.md)
+[![PSRAM](https://img.shields.io/badge/PSRAM-8MB%20Octal%20PSRAM-orange)](./docs/ARCHITECTURE.md)
 [![StickyUI Studio Simulator](https://img.shields.io/badge/Live_Simulator-StickyUI_Studio-8A2BE2?logo=github)](https://taurus-agent-hw.github.io/reTerminal_Sticky_v2/)
 [![Web USB Flasher](https://img.shields.io/badge/Web_Flasher-USB_One--Click-ff6f00?logo=espressif)](https://taurus-agent-hw.github.io/reTerminal_Sticky_v2/flash/)
 [![Buy Me A Coffee](https://img.shields.io/badge/Buy%20Me%20A%20Coffee-taurus.lhw-FFDD00?logo=buy-me-a-coffee&logoColor=black)](https://buymeacoffee.com/taurus.lhw)
+
+### 線上免安裝工具（GitHub Pages）
+- **Web USB 一鍵刷機**：<https://taurus-agent-hw.github.io/reTerminal_Sticky_v2/flash/>（Chrome / Edge 接上 USB-C 即可刷入通用版 Tri-Boot 韌體）
+- **免中樞藍牙 / USB 股價同步**：<https://taurus-agent-hw.github.io/reTerminal_Sticky_v2/flash/sync.html>（手機 Web Bluetooth 或電腦 WebSerial 直接寫入台美股看板）
+- **StickyUI Studio 線上模擬器**：<https://taurus-agent-hw.github.io/reTerminal_Sticky_v2/>（瀏覽器互動預覽 `ota_0`～`ota_2` 畫面與匯出休眠圖）
+
+> **首次部署提示**：Push 至 GitHub 後，請至專案 **Settings → Pages → Source** 改為 **`GitHub Actions`**，並推送版本標籤（如 `git tag v2.8.2 && git push origin v2.8.2`）觸發自動編譯與 Release，`/flash/` 頁面即會自動載入最新 `.bin` 韌體。
 
 針對 **Seeed Studio reTerminal Sticky**（`ESP32-S3R8`, 512KB SRAM / 8MB Octal PSRAM, 32MB QSPI Flash, 3.97" 800×480 4 灰階電子紙, GT911 電容觸控, LSM6DS3TR-C IMU, CH343P USB-UART0, 750mAh 電池）打造的 **三系統雙模（Tri-Boot `v2.8.2`）** 客製化韌體與 **Raspberry Pi（Home Assistant / Gemini / OpenClaw AI / Caddy HTTPS / BLE）** 全端整合方案。
 
@@ -55,7 +62,8 @@ reTerminal_Sticky/
 │   ├── ha_sticky_package.yaml         # Home Assistant 雙向看盤、推播與控頁 Package
 │   └── sticky_wifi_secrets.h.example  # ota_0 / ota_2 編譯期 Wi-Fi 與 TLS 憑證範本
 ├── docs/
-│   └── 03_系統架構與腳本總表.md         # v2.8.2 硬體腳位、Tri-Boot 分區、SD 結構與全專案模組總表
+│   ├── ARCHITECTURE.md                # v2.8.2 硬體腳位、Tri-Boot 分區、SD 結構與全專案模組總表
+│   └── i18n/                          # 多語系 README（English / 简体中文 / 日本語 / 한국어 / ES / DE / FR）
 ├── firmware/
 │   ├── common/                        # 三系統共用硬體、IMU、MultiBoot、日曆深睡、分段錄音、偏好、SD 橋接與字庫標頭
 │   ├── ota_0_ble_board/               # ota_0：BLE 看板 ＋ USB 副屏雙模 ＋ 本機 AP/STA Web Studio (PlatformIO)
@@ -202,7 +210,7 @@ ${STICKY_VENV_PYTHON} scripts/set_sleep_image.py --clear --usb /dev/ttyACM0
 
 | 文件 | 說明 |
 | :--- | :--- |
-| [03_系統架構與腳本總表.md](./docs/03_%E7%B3%BB%E7%B5%B1%E6%9E%B6%E6%A7%8B%E8%88%87%E8%85%B3%E6%9C%AC%E7%B8%BD%E8%A1%A8.md) | `v2.8.2` 硬體 GPIO/I²C 對照、Tri-Boot 32MB 分區表、SD 卡共用結構與全專案腳本／程式模組總表 |
+| [ARCHITECTURE.md](./docs/ARCHITECTURE.md) | `v2.8.2` 硬體 GPIO/I²C 對照、Tri-Boot 32MB 分區表、SD 卡共用結構與全專案腳本／程式模組總表 |
 
 ## 參考專案與致謝（References & Acknowledgments）
 
@@ -219,7 +227,6 @@ ${STICKY_VENV_PYTHON} scripts/set_sleep_image.py --clear --usb /dev/ttyACM0
 - **排程與萬年曆設計**：
   - [fatihak/InkyPi](https://github.com/fatihak/InkyPi)
   - [xiaolu1990/ESP_Calendar](https://github.com/xiaolu1990/ESP_Calendar)
-  - [85916131/InkCalendar](https://github.com/85916131/InkCalendar)
 - **ESP32-S3 語音互動與 VAD**：
   - [78/xiaozhi-esp32](https://github.com/78/xiaozhi-esp32)
   - [esphome/home-assistant-voice-pe](https://github.com/esphome/home-assistant-voice-pe)
@@ -245,5 +252,6 @@ ${STICKY_VENV_PYTHON} scripts/set_sleep_image.py --clear --usb /dev/ttyACM0
   建置完成後，啟動 `pi_services/sticky_notes_webhook.py` 即可由 `/ui-studio/` 開啟（或從 `/studio` 導覽列一鍵進入），並在匯出視窗直接推送 480×800 休眠圖（`/api/studio/sleep-image`）或雲端同步專案（`/api/ui-studio/project`）。
 
 ### 7. 瀏覽器 Web USB 線上刷機（ESP Web Tools）
-- 已內建 [`web_flasher/index.html`](./web_flasher/index.html) 與 [`web_flasher/manifest.json`](./web_flasher/manifest.json)，並由 GitHub Actions 自動發布至 `/flash/`。
+- **線上刷機網址**：<https://taurus-agent-hw.github.io/reTerminal_Sticky_v2/flash/>（對應 [`web_flasher/index.html`](./web_flasher/index.html) 與 [`web_flasher/manifest.json`](./web_flasher/manifest.json)）
+- **免中樞股價同步頁**：<https://taurus-agent-hw.github.io/reTerminal_Sticky_v2/flash/sync.html>（對應 [`web_flasher/sync.html`](./web_flasher/sync.html)）
 - 使用者使用桌面版 Chrome / Edge 接上 USB-C 即可免安裝工具鏈刷入無密碼通用版 Tri-Boot 韌體，再透過 `ota_0` AP 熱點或 `ota_1` Improv Serial 設定個人 Wi-Fi。

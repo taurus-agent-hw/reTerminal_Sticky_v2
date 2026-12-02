@@ -3,46 +3,186 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1">
-  <title>reTerminal Sticky v2 — Web USB 線上刷機工具 (ESP Web Tools)</title>
+  <title>reTerminal Sticky v2.8.2 — Web USB 線上刷機中心</title>
   <script type="module" src="https://unpkg.com/esp-web-tools@10/dist/web/install-button.js?module"></script>
   <style>
-    :root { --bg:#f4f4f1; --card:#fff; --ink:#161817; --muted:#5c6360; --line:#d8dcd9; --acc:#111; }
+    :root {
+      --bg:#f2f3ef; --surface:#ffffff; --ink:#141715; --muted:#5a635e;
+      --line:#dfe3de; --soft:#f7f8f5; --accent:#141715; --brand:#1e6f50;
+      --warn-bg:#fff7e0; --warn-bd:#e8c566; --warn-tx:#5e4200;
+      --shadow:0 8px 28px rgba(18,24,20,0.06);
+    }
     * { box-sizing:border-box; }
-    body { margin:0; background:var(--bg); color:var(--ink); font:15px/1.6 -apple-system,BlinkMacSystemFont,"Noto Sans TC",sans-serif; }
-    .wrap { max-width:760px; margin:36px auto; padding:0 18px; display:grid; gap:18px; }
-    .card { background:var(--card); border:1px solid var(--line); border-radius:14px; padding:22px 24px; }
-    h1 { margin:0 0 8px; font-size:22px; }
-    h2 { margin:0 0 10px; font-size:16px; }
-    p, li { color:var(--muted); }
-    .badge { display:inline-block; background:#161817; color:#fff; font-size:12px; padding:2px 10px; border-radius:999px; margin-bottom:10px; }
-    .cta { margin:18px 0 8px; display:flex; flex-wrap:wrap; gap:12px; align-items:center; }
-    a.btn { display:inline-block; text-decoration:none; border:1px solid var(--line); color:var(--ink); padding:8px 14px; border-radius:8px; font-size:14px; font-weight:600; background:#fff; }
+    body {
+      margin:0; background:var(--bg); color:var(--ink);
+      font:15px/1.6 -apple-system,BlinkMacSystemFont,"Segoe UI","Noto Sans TC",sans-serif;
+    }
+    .topbar {
+      background:rgba(255,255,255,0.88); backdrop-filter:blur(10px);
+      border-bottom:1px solid var(--line); position:sticky; top:0; z-index:20;
+    }
+    .topbar-inner {
+      max-width:960px; margin:0 auto; padding:12px 20px;
+      display:flex; align-items:center; justify-content:space-between; gap:12px; flex-wrap:wrap;
+    }
+    .brand { display:flex; align-items:center; gap:10px; font-weight:700; font-size:15px; color:var(--ink); text-decoration:none; }
+    .brand-dot { width:10px; height:10px; border-radius:999px; background:var(--brand); box-shadow:0 0 0 4px rgba(30,111,80,0.16); }
+    .nav { display:flex; gap:8px; flex-wrap:wrap; }
+    .nav a {
+      text-decoration:none; color:var(--muted); font-size:13px; font-weight:600;
+      padding:6px 12px; border-radius:999px; border:1px solid transparent; transition:.15s;
+    }
+    .nav a:hover { color:var(--ink); background:var(--soft); border-color:var(--line); }
+    .nav a.active { color:#fff; background:var(--ink); }
+    .wrap { max-width:960px; margin:28px auto 48px; padding:0 20px; display:grid; gap:20px; }
+    .hero {
+      background:linear-gradient(135deg,#181c1a 0%,#242c27 100%);
+      color:#f5f7f5; border-radius:18px; padding:28px 30px; box-shadow:var(--shadow);
+    }
+    .hero-badges { display:flex; flex-wrap:wrap; gap:8px; margin-bottom:12px; }
+    .pill {
+      display:inline-flex; align-items:center; gap:6px; font-size:12px; font-weight:600;
+      padding:4px 11px; border-radius:999px; background:rgba(255,255,255,0.12); color:#e9efe9;
+    }
+    .hero h1 { margin:0 0 8px; font-size:26px; letter-spacing:-0.02em; }
+    .hero p { margin:0; color:#cdd6d0; max-width:680px; }
+    .cta { margin-top:20px; display:flex; flex-wrap:wrap; gap:12px; align-items:center; }
+    a.btn {
+      display:inline-flex; align-items:center; gap:7px; text-decoration:none;
+      padding:10px 16px; border-radius:10px; font-size:14px; font-weight:600;
+      border:1px solid rgba(255,255,255,0.22); color:#fff; background:rgba(255,255,255,0.08);
+      transition:.15s;
+    }
+    a.btn:hover { background:rgba(255,255,255,0.16); transform:translateY(-1px); }
+    a.btn.coffee { background:#FFDD00; border-color:#e5c700; color:#111; }
+    a.btn.coffee:hover { background:#f2d200; }
+    esp-web-install-button { --esp-tools-button-color:#1e6f50; --esp-tools-button-text-color:#ffffff; }
+    .warn {
+      display:none; background:var(--warn-bg); border:1px solid var(--warn-bd); color:var(--warn-tx);
+      padding:12px 14px; border-radius:10px; margin-top:16px; font-size:13px;
+    }
+    .grid-3 { display:grid; grid-template-columns:repeat(auto-fit,minmax(240px,1fr)); gap:16px; }
+    .card {
+      background:var(--surface); border:1px solid var(--line); border-radius:16px;
+      padding:20px 22px; box-shadow:var(--shadow);
+    }
+    .card h2 { margin:0 0 10px; font-size:17px; display:flex; align-items:center; gap:8px; }
+    .card h3 { margin:0 0 6px; font-size:15px; }
+    .card p, .card li { color:var(--muted); font-size:13.5px; margin:4px 0; }
+    .slot-tag {
+      display:inline-block; font-size:11.5px; font-weight:700; font-family:monospace;
+      padding:2px 8px; border-radius:6px; background:#edf3ef; color:#1a5940; margin-bottom:8px;
+    }
+    .steps { display:grid; grid-template-columns:repeat(auto-fit,minmax(200px,1fr)); gap:12px; margin-top:10px; }
+    .step { background:var(--soft); border:1px solid var(--line); border-radius:12px; padding:12px 14px; }
+    .step strong { display:block; font-size:13.5px; margin-bottom:4px; color:var(--ink); }
     table { width:100%; border-collapse:collapse; font-size:13px; margin-top:8px; }
-    th, td { text-align:left; padding:8px 6px; border-bottom:1px solid var(--line); }
-    code { background:#eceeed; padding:1px 5px; border-radius:4px; font-size:12.5px; color:#111; }
+    th, td { text-align:left; padding:10px 8px; border-bottom:1px solid var(--line); }
+    th { color:var(--muted); font-weight:600; font-size:12px; text-transform:uppercase; letter-spacing:.03em; }
+    tr:last-child td { border-bottom:none; }
+    code { background:#eef1ee; padding:2px 6px; border-radius:5px; font-size:12px; color:#111; }
+    .footer { text-align:center; font-size:12.5px; color:var(--muted); padding:6px 0 12px; }
+    .footer a { color:var(--ink); font-weight:600; text-decoration:none; }
   </style>
 </head>
 <body>
-  <div class="wrap">
-    <div class="card">
-      <span class="badge">ESP32-S3R8 · 32MB DIO/80MHz · WebSerial</span>
-      <h1>reTerminal Sticky v2 — 瀏覽器 USB 直接刷機</h1>
-      <p>透過 Chrome / Edge 瀏覽器的 <strong>WebSerial API (ESP Web Tools)</strong>，插上 USB-C 傳輸線即可免安裝工具鏈直接將 Tri-Boot 通用韌體刷入 Seeed Studio reTerminal Sticky。</p>
-            <div id="fileWarn" style="display:none;background:#fff4d6;border:1px solid #e0b44c;padding:10px 12px;border-radius:8px;margin:10px 0;font-size:13px;color:#5c3d00">
-        ⚠️ 偵測到您以本機檔案 (<code>file://</code>) 開啟，瀏覽器會封鎖讀取 <code>manifest.json</code> 導致 <strong>Failed to download manifest</strong>。<br>
-        請改用 <strong>HTTPS 線上網址</strong> 開啟，或直接雙擊根目錄的 <strong>Sticky_Toolbox.bat</strong> 進行本機 USB 刷機。
+  <header class="topbar">
+    <div class="topbar-inner">
+      <a class="brand" href="./"><span class="brand-dot"></span>reTerminal Sticky v2.8.2</a>
+      <nav class="nav">
+        <a class="active" href="./">⚡ Web USB 刷機</a>
+        <a href="./sync.html">📱 藍芽 / USB 控制中心</a>
+        <a href="../">🎨 StickyUI Studio 模擬器</a>
+        <a href="https://github.com/taurus-agent-hw/reTerminal_Sticky_v2" target="_blank" rel="noopener noreferrer">GitHub</a>
+      </nav>
+    </div>
+  </header>
+
+  <main class="wrap">
+    <section class="hero">
+      <div class="hero-badges">
+        <span class="pill">ESP32-S3R8 · 32MB DIO / 80MHz</span>
+        <span class="pill">8MB Octal PSRAM</span>
+        <span class="pill">Tri-Boot v2.8.2 通用零機密版</span>
+      </div>
+      <h1>瀏覽器 USB-C 一鍵刷機中心</h1>
+      <p>免安裝 PlatformIO 與 ESPHome 工具鏈：使用桌面版 <strong>Chrome / Edge</strong> 接上 USB-C 傳輸線，即可透過 WebSerial 直接刷入完整三系統（電子紙看板、AI 語音家控、繁中電子書）。</p>
+
+      <div id="fileWarn" class="warn">
+        ⚠️ 偵測到您以本機檔案 (<code>file://</code>) 開啟，瀏覽器會封鎖讀取 <code>manifest.json</code>。請改用 <strong>HTTPS 線上網址</strong> 開啟，或執行專案根目錄的 <strong>Sticky_Toolbox.bat</strong>。
       </div>
       <script>if(location.protocol==='file:')document.getElementById('fileWarn').style.display='block';</script>
+
+      <div id="fwStatus" style="margin-top:14px;display:inline-flex;align-items:center;gap:8px;font-size:13px;padding:6px 12px;border-radius:999px;background:rgba(255,255,255,0.1);color:#e2ebe5">
+        <span id="fwDot" style="width:8px;height:8px;border-radius:999px;background:#facc15"></span>
+        <span id="fwText">正在檢查雲端韌體映像狀態...</span>
+      </div>
+      <script>
+        (async function checkFw(){
+          if(location.protocol==='file:') return;
+          const dot=document.getElementById('fwDot'), txt=document.getElementById('fwText');
+          try{
+            const r=await fetch('./firmware/ota_0_ble_board.bin',{method:'HEAD',cache:'no-store'});
+            if(r.ok){
+              const sz=r.headers.get('content-length');
+              dot.style.background='#4ade80';
+              txt.textContent='雲端通用韌體 v2.8.2 已就緒（可直接刷機'+(sz?' · '+(Number(sz)/1048576).toFixed(2)+' MB':'')+'）';
+            }else{
+              dot.style.background='#fb923c';
+              txt.textContent='尚未偵測到 Release .bin 映像（請先推送 v2.8.2 Tag 觸發 GitHub Actions 編譯）';
+            }
+          }catch(_){
+            dot.style.background='#fb923c';
+            txt.textContent='無法檢查韌體狀態，請確認網路連線';
+          }
+        })();
+      </script>
+
       <div class="cta">
         <esp-web-install-button manifest="./manifest.json"></esp-web-install-button>
-        <a class="btn" href="./sync.html">📱 手機藍芽 / USB 隨身同步工具</a>
-        <a class="btn" href="../">← 返回 StickyUI Studio 線上模擬器</a>
-        <a class="btn" href="https://buymeacoffee.com/taurus.lhw" target="_blank" rel="noopener noreferrer" style="background:#FFDD00;border-color:#e5c700;color:#111">☕ 請作者喝杯咖啡 (Buy Me a Coffee)</a>
+        <a class="btn" href="./sync.html">📱 開啟藍芽 / USB 控制中心</a>
+        <a class="btn" href="../">🎨 開啟線上模擬器</a>
+        <a class="btn coffee" href="https://buymeacoffee.com/taurus.lhw" target="_blank" rel="noopener noreferrer">☕ 請作者喝杯咖啡</a>
       </div>
-      <p style="font-size:13px">※ 若按鈕顯示不支援，請改用桌面版 <strong>Google Chrome</strong> 或 <strong>Microsoft Edge</strong>（需 HTTPS 連線，並已安裝 CH343P USB-UART 驅動）。</p>
-    </div>
+    </section>
 
-    <div class="card">
+    <section class="grid-3">
+      <div class="card">
+        <span class="slot-tag">ota_0 · 0x020000 (4 MB)</span>
+        <h3>BLE 看板 ＋ 相框腕錶 ＋ USB 副屏</h3>
+        <p>離線農曆、NOAA 日月軌道與 4 灰階相框腕錶，支援 NimBLE 6 碼配對、台美股看板、CH343P 副屏與本機 AP Web Studio。</p>
+      </div>
+      <div class="card">
+        <span class="slot-tag">ota_1 · 0x420000 (4.81 MB)</span>
+        <h3>ESPHome AI 語音與家電控制</h3>
+        <p>支援 Improv Serial 快速配網、Fast-PTT 語音問答、Home Assistant 雙層家電控制與 20MHz 局刷面板。</p>
+      </div>
+      <div class="card">
+        <span class="slot-tag">ota_2 · 0x8F0000 (7 MB)</span>
+        <h3>CrossMux 繁中閱讀器 ＋ 60s 筆記</h3>
+        <p>內建繁中／英文雙語介面，支援 EPUB / TXT / XTCH 閱讀與 60 秒 PSRAM 離線語音筆記佇列。</p>
+      </div>
+    </section>
+
+    <section class="card">
+      <h2>刷機與首次啟用三步驟</h2>
+      <div class="steps">
+        <div class="step">
+          <strong>1. 接上 USB-C 並點選上方安裝</strong>
+          <p>請使用桌面版 Chrome 或 Edge（需已安裝 CH343P 驅動），選擇對應的序列埠即可自動寫入 32MB Tri-Boot。</p>
+        </div>
+        <div class="step">
+          <strong>2. 免中樞直接對時與同步</strong>
+          <p>刷完重開機進入 <code>ota_0</code> 後，切換到 <a href="./sync.html">藍芽 / USB 控制中心</a> 即可 GPS 定位天氣、抓台美股與改設定。</p>
+        </div>
+        <div class="step">
+          <strong>3. 選配 Wi-Fi / 樹莓派後端</strong>
+          <p>長按 OK 鍵 0.8 秒展開選單開啟本機 Web Studio 熱點設定 Wi-Fi，或搭配家中 Home Assistant 與 Raspberry Pi。</p>
+        </div>
+      </div>
+    </section>
+
+    <section class="card">
       <h2>Tri-Boot 32MB 燒錄位址對照（manifest.json）</h2>
       <table>
         <thead><tr><th>偏移位址</th><th>檔案</th><th>用途說明</th></tr></thead>
@@ -50,13 +190,17 @@
           <tr><td><code>0x0</code></td><td><code>firmware/bootloader.bin</code></td><td>DIO / 80MHz / 32MB Bootloader</td></tr>
           <tr><td><code>0x8000</code></td><td><code>firmware/partitions.bin</code></td><td>Tri-Boot 非對稱分區表（App ≤ 16MB）</td></tr>
           <tr><td><code>0xf000</code></td><td><code>firmware/otadata_ota0.bin</code></td><td>預設開機指向 <code>ota_0</code></td></tr>
-          <tr><td><code>0x20000</code></td><td><code>firmware/ota_0_ble_board.bin</code></td><td>BLE 看板＋USB 副屏（內建 AP 配網）</td></tr>
-          <tr><td><code>0x420000</code></td><td><code>firmware/ota_1_voice.bin</code></td><td>ESPHome AI 語音與家電控制（支援 Improv Wi-Fi 配網）</td></tr>
+          <tr><td><code>0x20000</code></td><td><code>firmware/ota_0_ble_board.bin</code></td><td>BLE 看板＋相框腕錶＋USB 副屏</td></tr>
+          <tr><td><code>0x420000</code></td><td><code>firmware/ota_1_voice.bin</code></td><td>ESPHome AI 語音與家電控制</td></tr>
           <tr><td><code>0x8F0000</code></td><td><code>firmware/ota_2_crosspoint.bin</code></td><td>CrossMux 繁中電子書＋60s 語音筆記</td></tr>
         </tbody>
       </table>
-      <p style="font-size:13px;margin-top:12px">維護者發布前請將不含個人密碼的通用版編譯產物放入 <code>web_flasher/firmware/</code>（或指向 GitHub Releases 資產 URL）後推送即可生效。</p>
-    </div>
-  </div>
+    </section>
+
+    <footer class="footer">
+      Seeed Studio reTerminal Sticky Tri-Boot · AGPL-3.0 ·
+      <a href="https://github.com/taurus-agent-hw/reTerminal_Sticky_v2" target="_blank" rel="noopener noreferrer">taurus-agent-hw/reTerminal_Sticky_v2</a>
+    </footer>
+  </main>
 </body>
 </html>

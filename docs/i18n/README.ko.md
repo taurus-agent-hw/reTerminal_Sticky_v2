@@ -1,6 +1,6 @@
 # reTerminal Sticky — 32MB 트리플 부팅 전자잉크 대시보드 · AI 음성 단말기 · 전자책 리더
 
-**Languages**: [繁體中文](./README.md) | [简体中文](./README.zh-CN.md) | [English](./README.en.md) | [日本語](./README.ja.md) | [한국어](./README.ko.md) | [Español](./README.es.md) | [Deutsch](./README.de.md) | [Français](./README.fr.md)
+**Languages**: [繁體中文](../../README.md) | [简体中文](./README.zh-CN.md) | [English](./README.en.md) | [日本語](./README.ja.md) | [한국어](./README.ko.md) | [Español](./README.es.md) | [Deutsch](./README.de.md) | [Français](./README.fr.md)
 
 [![StickyUI Studio Simulator](https://img.shields.io/badge/Live_Simulator-StickyUI_Studio-8A2BE2?logo=github)](https://taurus-agent-hw.github.io/reTerminal_Sticky_v2/)
 [![Web USB Flasher](https://img.shields.io/badge/Web_Flasher-USB_One--Click-ff6f00?logo=espressif)](https://taurus-agent-hw.github.io/reTerminal_Sticky_v2/flash/)
@@ -16,7 +16,7 @@
 | `ota_2` | `0x8F0000` · 7.00 MB | CrossMux 전자책 리더(EPUB/TXT/XTCH) + 60초 PSRAM 분할 음성 메모 |
 
 ## 온라인 시뮬레이터 및 웹 USB 플래셔 (GitHub Pages)
-- **StickyUI Studio**: `stickyui_studio/` 포함([stickyui_studio/README.md](./stickyui_studio/README.md) 참조). GitHub Pages(Source: GitHub Actions)를 활성화하면 브라우저에서 3개 파티션 UI를 즉시 시뮬레이션할 수 있습니다.
+- **StickyUI Studio**: `stickyui_studio/` 포함([stickyui_studio/README.md](../../stickyui_studio/README.md) 참조). GitHub Pages(Source: GitHub Actions)를 활성화하면 브라우저에서 3개 파티션 UI를 즉시 시뮬레이션할 수 있습니다.
 - **웹 USB 플래셔**: `web_flasher/`(ESP Web Tools / WebSerial)를 통해 데스크톱 Chrome / Edge에서 USB-C 연결만으로 공용 펌웨어를 바로 플래싱할 수 있습니다.
 
 ## 빠른 시작

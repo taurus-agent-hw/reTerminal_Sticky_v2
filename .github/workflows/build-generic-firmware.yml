@@ -34,7 +34,6 @@ jobs:
         uses: actions/setup-python@v5
         with:
           python-version: "3.11"
-          cache: "pip"
 
       - name: Install system packages & Noto CJK fonts (for ota_1)
         run: |
@@ -50,7 +49,7 @@ jobs:
         run: |
           mkdir -p firmware/ota_2_config
           cp config/sticky_wifi_secrets.h.example firmware/ota_2_config/sticky_wifi_secrets.h
-          cp config/secrets.yaml.example firmware/ota_1_voice/secrets.yaml
+          cp firmware/ota_1_voice/secrets.yaml.example firmware/ota_1_voice/secrets.yaml
           # Generate NotoSansTC-Regular.otf required by ota_1 ESPHome display fonts
           python3 scripts/prepare_sd_card.py --build-fonts-only
 
