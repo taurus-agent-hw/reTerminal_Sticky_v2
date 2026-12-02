@@ -5480,7 +5480,7 @@ void setup() {
   updateRtcStrings();
 
   // Cold boot / fresh flash brand splash (skipped on timer & EXT1 wakes for instant response)
-  if (wakeCause == ESP_SLEEP_WAKEUP_UNDEFINED && bootIntent == sticky_multiboot::BootIntent::None && displayInited) {
+  if (wakeCause == ESP_SLEEP_WAKEUP_UNDEFINED && bootIntent == sticky_multiboot::BootIntent::Normal && displayInited) {
     canvas.clear(true);
     const int cw = canvas.width();
     const int ch = canvas.height();
