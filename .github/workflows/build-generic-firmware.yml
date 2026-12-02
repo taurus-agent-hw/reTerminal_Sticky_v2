@@ -58,6 +58,15 @@ jobs:
           mkdir -p firmware/ota_2_config firmware/ota_1_voice/fonts
           cp config/sticky_wifi_secrets.h.example firmware/ota_2_config/sticky_wifi_secrets.h
           cp firmware/ota_1_voice/secrets.yaml.example firmware/ota_1_voice/secrets.yaml
+          # Replace placeholder api_encryption_key with a valid 32-byte base64 key for generic CI build
+          python3 - <<'PY'
+          import base64, os, pathlib
+          p = pathlib.Path("firmware/ota_1_voice/secrets.yaml")
+          txt = p.read_text(encoding="utf-8")
+          key = base64.b64encode(os.urandom(32)).decode("ascii")
+          txt = txt.replace("GENERATE_32_BYTE_BASE64_KEY", key)
+          p.write_text(txt, encoding="utf-8")
+          PY
           # Generate NotoSansTC-Regular/Medium/Bold.otf required by ota_1 ESPHome display fonts
           python3 scripts/prepare_sd_card.py --build-fonts-only
           python3 - <<'PY'
