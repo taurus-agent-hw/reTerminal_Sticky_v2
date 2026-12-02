@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Cross-platform one-click updater for reTerminal Sticky v2.8.2.
+"""Cross-platform one-click updater for reTerminal Sticky v2.9.0.
 - Auto-detects OS language (Traditional Chinese vs English; override with --lang zh|en).
 - Enforces Python 3.10..3.14 (preferred 3.12) and rebuilds incompatible .venv automatically.
 - Warns about spaces / long paths on Windows that can trip ESP-IDF/PlatformIO.
@@ -155,8 +155,8 @@ def main() -> int:
         return zh_s if zh else en_s
 
     print("=" * 68)
-    print(t("  reTerminal Sticky v2.8.2 - 一鍵環境檢查與保留設定更新工具",
-            "  reTerminal Sticky v2.8.2 - One-Click Non-Destructive Updater"))
+    print(t("  reTerminal Sticky v2.9.0 - 一鍵環境檢查與保留設定更新工具",
+            "  reTerminal Sticky v2.9.0 - One-Click Non-Destructive Updater"))
     print("=" * 68)
     print(t("  1. 請使用具「資料傳輸」功能的 USB-C 線將 Sticky 接上電腦。",
             "  1. Connect reTerminal Sticky via a data-capable USB-C cable."))

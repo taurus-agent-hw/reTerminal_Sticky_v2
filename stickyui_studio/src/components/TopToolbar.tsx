@@ -99,15 +99,17 @@ export const TopToolbar: React.FC<TopToolbarProps> = ({
       {/* Left Zone: Brand + Left Panel Toggle + Page Switcher */}
       <div className="flex items-center gap-2 min-w-0 shrink-0">
         <div className="flex items-center gap-2 pr-2 border-r border-slate-200 shrink-0">
-          <div className="w-7 h-7 rounded-lg bg-slate-900 text-white flex items-center justify-center font-mono text-xs font-extrabold">
-            S
-          </div>
+          <img
+            src="./logo.png"
+            alt="Taurus Logo"
+            className="w-7 h-7 rounded-lg object-contain bg-[#f6f5f0] border border-slate-200 p-0.5"
+          />
           <div className="leading-none hidden sm:block">
             <div className="text-xs font-extrabold tracking-tight text-slate-900">
               {ZH_TW.app.brand}
             </div>
             <div className="text-[10px] font-mono-tabular text-slate-400 mt-0.5">
-              v2.6 · {ZH_TW.app.copyright}
+              v2.9 · {ZH_TW.app.copyright}
             </div>
           </div>
         </div>

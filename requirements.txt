@@ -1,0 +1,11 @@
+# Python dependencies for Raspberry Pi services (pi_services/) & host tools (scripts/)
+# Install: pip install -r requirements.txt
+aiohttp>=3.9.0
+bleak>=0.22.0
+pillow>=10.0.0
+pyserial>=3.5
+numpy>=1.26.0
+pymupdf>=1.24.0
+ebooklib>=0.18
+fonttools>=4.50.0
+pyyaml>=6.0.1

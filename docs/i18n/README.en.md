@@ -15,9 +15,9 @@
 - **Hubless BLE / USB Stock Sync**: <https://taurus-agent-hw.github.io/reTerminal_Sticky_v2/flash/sync.html>
 - **StickyUI Studio Simulator**: <https://taurus-agent-hw.github.io/reTerminal_Sticky_v2/>
 
-> **First-Time GitHub Setup**: Enable **Settings → Pages → Source: GitHub Actions**, then push a release tag (e.g. `git tag v2.8.2 && git push origin v2.8.2`) so `build-generic-firmware.yml` publishes `.bin` assets into `/flash/firmware/`.
+> **First-Time GitHub Setup**: Enable **Settings → Pages → Source: GitHub Actions**, then push a release tag (e.g. `git tag v2.9.0 && git push origin v2.9.0`) so `build-generic-firmware.yml` publishes `.bin` assets into `/flash/firmware/`.
 
-A custom **Tri-Boot (`v2.8.2`)** firmware suite and **Raspberry Pi (Home Assistant / Gemini / OpenClaw AI / Caddy HTTPS / BLE)** full-stack integration for the **Seeed Studio reTerminal Sticky** (`ESP32-S3R8`, 512KB SRAM / 8MB Octal PSRAM, 32MB QSPI Flash, 3.97" 800×480 4-grayscale e-paper display, GT911 capacitive touch, LSM6DS3TR-C IMU, CH343P USB-UART0, 750mAh battery).
+A custom **Tri-Boot (`v2.9.0`)** firmware suite and **Raspberry Pi (Home Assistant / Gemini / OpenClaw AI / Caddy HTTPS / BLE)** full-stack integration for the **Seeed Studio reTerminal Sticky** (`ESP32-S3R8`, 512KB SRAM / 8MB Octal PSRAM, 32MB QSPI Flash, 3.97" 800×480 4-grayscale e-paper display, GT911 capacitive touch, LSM6DS3TR-C IMU, CH343P USB-UART0, 750mAh battery).
 
 ---
 
@@ -31,7 +31,7 @@ All application partitions and `coredump` are 64KB-aligned and **strictly constr
 | **`ota_1`**<br>`0x420000` · `4.81 MB` | **Wi-Fi Real-Time AI Voice & Smart Home Terminal** (ESPHome) | 2.4GHz Wi-Fi (`fast_connect`) + Noise-encrypted API + reversible Captive Portal; direct Pi `gemini-2.5-flash-lite` (zero-thinking, compact code schema) voice router + **Home Lock** dedicated panel sleep | `seeed-reterminal-sticky-gray4` **`20MHz` SPI** + no-scrim `monochrome_partial_updates` + `15ms` deduplication | Page 0: live recording timer + "Text-only reply" toggle; Page 1: **4 large tiles per page** (`1/2 ▶`), dynamic NVS HA entities, optimistic instant inversion & Layer 2 sliders; unified `≡` + `▬ • •` shell; HA `Awake Seconds` / `EPD Refresh` / `Home Lock` diagnostic sensors |
 | **`ota_2`**<br>`0x8F0000` · `7.00 MB` | **CrossMux E-Reader + 60s Voice Reading Notes** | Radios off by default; temporary Wi-Fi burst via private Root CA HTTPS to upload notes; queues to `/notes/queue/`, moves to `/notes/archive/` (retains 50), and syncs summaries to `ota_0` / `sticky_memos.json` | 4-grayscale anti-aliased text (CFF `.otf`) + 4-grayscale `.xtch` | Built-in **`en,ZH_TW` bilingual UI** (`674` Traditional Chinese strings); reads `.epub` / `.txt` / `.xtch`; **short-press `OK` or double-tap top-right** for **60s PSRAM chunked (`30 × 64 KB`) zero-SPI2 recording**; `≡` menu supports queue flush & `fast_switch` |
 
-> **v2.6 Responsiveness & Power Telemetry Overhaul**:
+> **Core Zero-Stall UX & Power Telemetry Architecture**:
 > - **Zero-Stall E-Ink UX**: Eliminated full-screen dot scrims across modals, deferred 48KB Flash frame cache writes until deep sleep, maintained `160–240 MHz` interactive CPU windows on `ota_0`, raised `ota_1` `epaper_spi` clock to `20MHz`, and deduplicated HA state repaints.
 > - **Zero-Wake-Overhead Telemetry**: `ota_0` collects `BQ27220` (`mV`/`mA`/`mAh`) + `RTC_DATA_ATTR` wakeup/awake/EPD counts piggybacked on existing BLE pushes into `pi_services/data/sticky_metrics.jsonl`; `/studio` adds a **Telemetry & Battery** tab (`/api/studio/metrics`) tracking `%/hr` drain and Gemini/HA pipeline latencies.
 > - **Perpetual Calendar Sleep & Local Preferences**: Style-2 borderless magazine perpetual calendar on manual deep sleep plus on-device, AP Web Studio, and Pi `/studio` preference sync.
@@ -58,7 +58,7 @@ reTerminal_Sticky/
 │   ├── ha_sticky_package.yaml         # Home Assistant bidirectional dashboard, notifications & page-control package
 │   └── sticky_wifi_secrets.h.example  # ota_0 / ota_2 compile-time Wi-Fi & TLS CA template
 ├── docs/
-│   └── ARCHITECTURE.md         # v2.8.2 Hardware pins, Tri-Boot partitions, SD layout & full module index (ZH-TW)
+│   └── ARCHITECTURE.md         # v2.9.0 Hardware pins, Tri-Boot partitions, SD layout & full module index (ZH-TW)
 ├── firmware/
 │   ├── common/                        # Shared HAL, IMU, MultiBoot, calendar sleep, chunked audio, prefs, SD bridge & fonts
 │   ├── ota_0_ble_board/               # ota_0: BLE dashboard + USB secondary display + AP/STA Web Studio (PlatformIO)

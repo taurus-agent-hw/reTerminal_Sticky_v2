@@ -119,7 +119,7 @@ button.sec{background:#fff;color:#111;border:2px solid #111}
 <button class="sec" onclick="syncPhoneTime()">🕒 同步手機時間至裝置</button>
 <button class="sec" onclick="clearBleBonds()">🔐 清除已綁定藍芽裝置</button>
 <button class="sec" onclick="factoryReset()">♻️ 恢復出廠預設設定</button>
-<div id="about_bar" class="small" style="margin-top:8px">韌體版本：v2.8.2 ｜ 90% 智慧護電池：啟用中</div></div>
+<div id="about_bar" class="small" style="margin-top:8px">韌體版本：v2.9.0 ｜ 90% 智慧護電池：啟用中</div></div>
 </div>
 
 <div class="pane" id="p_board">
@@ -546,7 +546,7 @@ async function refresh(){
     $('note_url').value=s.note_url||'';
     $('sync_url').value=s.ble_sync_url||'';
     $('qc').textContent=s.pending_queue||0;
-    if($('about_bar'))$('about_bar').textContent=(EN?'FW ':'韌體版本：')+(s.fw_version||'v2.8.2')+(EN?' | 90% Smart Battery Care: ON | SD: ':' ｜ 智慧 90% 護電池：常駐開啟 ｜ SD 卡：')+(s.sd_present?(EN?'Ready':'已插入'):(EN?'Not detected':'未偵測'))+(s.sd_errors>0?(EN?' (SD Err:'+s.sd_errors+')':' (SD 異常:'+s.sd_errors+')'):'');
+    if($('about_bar'))$('about_bar').textContent=(EN?'FW ':'韌體版本：')+(s.fw_version||'v2.9.0')+(EN?' | 90% Smart Battery Care: ON | SD: ':' ｜ 智慧 90% 護電池：常駐開啟 ｜ SD 卡：')+(s.sd_present?(EN?'Ready':'已插入'):(EN?'Not detected':'未偵測'))+(s.sd_errors>0?(EN?' (SD Err:'+s.sd_errors+')':' (SD 異常:'+s.sd_errors+')'):'');
     note((EN?'Online | Sleep: ':'裝置在線 | 休眠: ')+(s.sleep_mode==='image'?(EN?'Image':'自訂圖'):(EN?'Calendar':'日曆'))+' | Power: '+(s.power_profile||'balanced'));
     const [ms,wf,ha,stks,rd]=await Promise.all([
       fetch('/api/memos').then(r=>r.json()),
@@ -1208,7 +1208,7 @@ class WebStudioSession {
       doc["lat"] = cfg_.latDeg;
       doc["lon"] = cfg_.lonDeg;
       doc["low_bat_pct"] = cfg_.lowBatCutoffPct;
-      doc["fw_version"] = "v2.8.2";
+      doc["fw_version"] = "v2.9.0";
       doc["sd_present"] = sticky_board::isSdCardDetectLow();
       doc["sd_errors"] = sticky_sd_bridge::getSdErrorCount();
       doc["power_profile"] = sticky_prefs::powerProfileCode(

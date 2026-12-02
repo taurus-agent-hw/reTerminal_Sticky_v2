@@ -53,6 +53,7 @@
 #include "sticky_sd_bridge.h"
 #include "sticky_sleep_calendar.h"
 #include "sticky_sleep_image.h"
+#include "sticky_brand_logo.h"
 #include "sticky_time.h"
 #include "sticky_voice_note_core.h"
 #include "sticky_web_studio.h"
@@ -281,7 +282,7 @@ struct StickyOta0RtcState {
 
 RTC_DATA_ATTR StickyOta0RtcState rtcState = {
     0, 0, -1, 0, 0, 0, 0, 0, 0, 0, 0, 20, 22, 7, false, false, false, NAN, NAN, 0, "CST-8",
-    0, 0, false, 1, 0, 0, false, (STICKY_VAD_AUTO_STOP != 0), static_cast<float>(STICKY_LAT),
+    0, 1, false, 1, 0, 0, false, (STICKY_VAD_AUTO_STOP != 0), static_cast<float>(STICKY_LAT),
     static_cast<float>(STICKY_LON), 0, 0, true, true, false, 255, false,
     0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
     false, 0, 0, 0, 0, -1, 0, false,
@@ -291,7 +292,7 @@ RTC_DATA_ATTR StickyOta0RtcState rtcState = {
 void initRtcStateDefaults(uint32_t magicVal = kRtcMagic) {
   rtcState = {
       magicVal, 0, -1, 0, 0, 0, 0, 0, 0, 0, 0, 20, 22, 7, false, false, false, NAN, NAN, 0, "CST-8",
-      0, 0, false, 1, 0, 0, false, (STICKY_VAD_AUTO_STOP != 0), static_cast<float>(STICKY_LAT),
+      0, 1, false, 1, 0, 0, false, (STICKY_VAD_AUTO_STOP != 0), static_cast<float>(STICKY_LAT),
       static_cast<float>(STICKY_LON), 0, 0, true, true, false, 255, false,
       0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
       false, 0, 0, 0, 0, -1, 0, false,
@@ -332,6 +333,9 @@ sticky_web_studio::WebStudioSession webStudio;
 
 [[noreturn]] void enterBoardDeepSleep(bool manualPowerOff = false);
 void closeLocalSettings();
+void initInteractivePeripherals();
+void ensurePhotoClockState(bool forceReload = false);
+extern std::vector<std::string> cachedPhotoList;
 float applyThermalOffsetC(float rawC);
 float displayTempVal(float tempC);
 void formatClockHm(uint8_t hh, uint8_t mm, char* out, size_t outSz);
@@ -1506,11 +1510,19 @@ sticky_sleep_calendar::CalendarFooterTelemetry buildOta0CalTelem() {
         }
       }
       if (!renderedCustom) {
-        const auto& tr = sticky_i18n::trBundle();
-        sticky_menu::SystemMenu::drawTransitionBox(
-            display, canvas, tr.msg_entering_sleep, tr.msg_release_wake_ok);
-        sticky_prefs::setGlassOwner(0u);
-        sticky_frame_cache::saveLastFrame(fb, kFrame1BitSize);
+        canvas.clear(true);
+        const int cw = canvas.width();
+        const int ch = canvas.height();
+        const int logoCy = (ch >= 600) ? (ch / 2 - 58) : (ch / 2 - 36);
+        sticky_brand_logo::drawCentered(canvas, cw / 2, logoCy);
+        const int titleY = logoCy + (sticky_brand_logo::kHeight / 2) + 28;
+        canvas.drawCenteredText(kFont26, cw / 2, titleY, "reTerminal Sticky v2.9", true);
+        canvas.drawCenteredText(
+            kFont20, cw / 2, titleY + 38,
+            sticky_i18n::isEn() ? "Press OK to Wake" : "按 OK 鍵喚醒", true);
+        display.displayBuffer(freeink::FreeInkDisplay::FULL_REFRESH);
+        sticky_frame_cache::invalidate();
+        sticky_prefs::setGlassOwner(0xFEu);
         frameCacheDirty = false;
       }
     }
@@ -1648,6 +1660,9 @@ class ServerCallbacks final : public NimBLEServerCallbacks {
 class RxCallbacks final : public NimBLECharacteristicCallbacks {
  public:
   void onWrite(NimBLECharacteristic* pChar, NimBLEConnInfo&) override {
+    const unsigned long now = millis();
+    lastActivityMs.store(now, std::memory_order_relaxed);
+    bleConnectMs.store(now, std::memory_order_relaxed);
     const std::string val = pChar->getValue();
     if (val.empty() || !bleMutex) return;
     if (xSemaphoreTake(bleMutex, pdMS_TO_TICKS(50)) == pdTRUE) {
@@ -1767,25 +1782,29 @@ void buildActiveStocksJson(std::string& out) {
   serializeJson(doc, out);
 }
 
-RTC_DATA_ATTR sticky_photo_clock::PhotoClockConfig rtcPhotoCfg{};
-RTC_DATA_ATTR bool rtcPhotoCfgValid = false;
-RTC_DATA_ATTR bool rtcPhotoAlbumReady = false;
-
-sticky_photo_clock::PhotoClockConfig cachedPhotoCfg;
-bool photoCfgLoaded = false;
-std::vector<std::string> cachedPhotoList;
-std::string cachedPhotoLoadedName;
-uint8_t* cachedPhotoBuf = nullptr;
-uint8_t lastPhotoRotateHour = 255;
-uint8_t lastPhotoRotateDay = 255;
-
-void ensurePhotoClockState(bool forceReload = false);
-
 void processBlePacket(const std::string& line) {
   JsonDocument doc;
   if (deserializeJson(doc, line) != DeserializationError::Ok) return;
   const char* type = doc["t"] | "";
   lastBleSyncMs = millis();
+
+  if (strcmp(type, "keepalive") == 0) {
+    const unsigned long now = millis();
+    lastActivityMs.store(now, std::memory_order_relaxed);
+    bleConnectMs.store(now, std::memory_order_relaxed);
+    if (timerBleOnlyMode) {
+      timerBleOnlyMode = false;
+      initInteractivePeripherals();
+    }
+    return;
+  }
+
+  if (timerBleOnlyMode && (strcmp(type, "get_stocks") == 0 || strcmp(type, "get_config") == 0 ||
+                           strcmp(type, "page") == 0 || strcmp(type, "prefs") == 0 || type[0] == '\0')) {
+    timerBleOnlyMode = false;
+    initInteractivePeripherals();
+    lastActivityMs = millis();
+  }
 
   if (strcmp(type, "get_stocks") == 0) {
     if (txChar && bleConnected) {
@@ -3769,6 +3788,18 @@ void drawNordicHouseWeather(int x, int peakY, int groundY, int totalW,
   }
 }
 
+RTC_DATA_ATTR sticky_photo_clock::PhotoClockConfig rtcPhotoCfg{};
+RTC_DATA_ATTR bool rtcPhotoCfgValid = false;
+RTC_DATA_ATTR bool rtcPhotoAlbumReady = false;
+
+sticky_photo_clock::PhotoClockConfig cachedPhotoCfg;
+bool photoCfgLoaded = false;
+std::vector<std::string> cachedPhotoList;
+std::string cachedPhotoLoadedName;
+uint8_t* cachedPhotoBuf = nullptr;
+uint8_t lastPhotoRotateHour = 255;
+uint8_t lastPhotoRotateDay = 255;
+
 void ensurePhotoClockState(bool forceReload) {
   if (!photoCfgLoaded && rtcPhotoCfgValid && !forceReload) {
     cachedPhotoCfg = rtcPhotoCfg;
@@ -5448,6 +5479,22 @@ void setup() {
   initInteractivePeripherals();
   updateRtcStrings();
 
+  // Cold boot / fresh flash brand splash (skipped on timer & EXT1 wakes for instant response)
+  if (wakeCause == ESP_SLEEP_WAKEUP_UNDEFINED && bootIntent == sticky_multiboot::BootIntent::None && displayInited) {
+    canvas.clear(true);
+    const int cw = canvas.width();
+    const int ch = canvas.height();
+    const int logoCy = (ch >= 600) ? (ch / 2 - 52) : (ch / 2 - 34);
+    sticky_brand_logo::drawCentered(canvas, cw / 2, logoCy);
+    const int titleY = logoCy + (sticky_brand_logo::kHeight / 2) + 26;
+    canvas.drawCenteredText(kFont26, cw / 2, titleY, "reTerminal Sticky v2.9", true);
+    canvas.drawCenteredText(
+        kFont20, cw / 2, titleY + 36,
+        sticky_i18n::isEn() ? "Tri-Boot E-Paper Dashboard" : "三系統雙模電子紙終端", true);
+    display.displayBuffer(freeink::FreeInkDisplay::HALF_REFRESH);
+    delay(650);
+  }
+
   // If woken from deep sleep by a brief OK tap (<600ms already released), honor Fast-PTT optional or wake view:
   // Keep OK wake safe: show current board immediately; a subsequent short OK triggers zero-refresh Fast-PTT.
   (void)wokeByOkShortCandidate;
@@ -5523,7 +5570,7 @@ void loop() {
     const bool syncFinished =
         gotBleSyncDone ||
         (lastBleSyncMs > 0 && !bleConnected && (nowMs - lastBleSyncMs) >= kBlePostSyncLingerMs) ||
-        (lastBleSyncMs > 0 && (nowMs - lastBleSyncMs) >= 2200UL) ||
+        (lastBleSyncMs > 0 && bleConnected && (nowMs - lastBleSyncMs) >= 15000UL) ||
         (!bleConnected && !pairingActive && nowMs >= kBleTimerWindowMs) ||
         (bleConnected && (nowMs - bleConnectMs) >= connLimitMs);
 

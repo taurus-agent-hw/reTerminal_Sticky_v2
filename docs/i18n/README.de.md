@@ -6,7 +6,7 @@
 [![Web USB Flasher](https://img.shields.io/badge/Web_Flasher-USB_One--Click-ff6f00?logo=espressif)](https://taurus-agent-hw.github.io/reTerminal_Sticky_v2/flash/)
 [![Buy Me A Coffee](https://img.shields.io/badge/Buy%20Me%20A%20Coffee-taurus.lhw-FFDD00?logo=buy-me-a-coffee&logoColor=black)](https://buymeacoffee.com/taurus.lhw)
 
-Vollständige **Tri-Boot (v2.8.2)**-Firmware- und Raspberry-Pi-Plattform für **Seeed Studio reTerminal Sticky** (ESP32-S3R8, 32MB QSPI Flash, 8MB Octal PSRAM, 3,97" 800×480 4-Graustufen-E-Paper) inklusive des browserbasierten UI-Designers & Simulators **StickyUI Studio**.
+Vollständige **Tri-Boot (v2.9.0)**-Firmware- und Raspberry-Pi-Plattform für **Seeed Studio reTerminal Sticky** (ESP32-S3R8, 32MB QSPI Flash, 8MB Octal PSRAM, 3,97" 800×480 4-Graustufen-E-Paper) inklusive des browserbasierten UI-Designers & Simulators **StickyUI Studio**.
 
 ## Tri-Boot-Partitionierung (32MB Flash)
 | Partition | Offset / Größe | Funktion |

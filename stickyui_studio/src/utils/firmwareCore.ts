@@ -551,10 +551,10 @@ export const STOCK_PAGES_DEFAULT: StockPageGroup[] = [
     subtitleEn: 'TW & US Benchmark Indices',
     updatedAt: '13:38',
     items: [
-      { code: 'TWII', name: '加權指數', nameEn: 'TAIEX', price: '23,412', change: '+1.24%', spark: [23100, 23180, 23150, 23260, 23310, 23380, 23412] },
-      { code: '0050', name: '元大台灣50', nameEn: 'Yuanta 0050', price: '196.80', change: '+1.45%', spark: [193.5, 194.2, 194.8, 195.1, 195.9, 196.3, 196.8] },
-      { code: 'SPY', name: '標普500指數', nameEn: 'S&P 500 ETF', price: '598.40', change: '+0.62%', spark: [594, 595, 594.5, 596, 597.2, 598, 598.4] },
-      { code: 'QQQ', name: '那斯達克100', nameEn: 'Nasdaq 100', price: '514.20', change: '+0.94%', spark: [508, 509.5, 510.2, 511.8, 512.5, 513.4, 514.2] },
+      { code: 'TWII', name: '加權指數', nameEn: 'TAIEX', price: '23,412', change: '+287 (+1.24%)', spark: [23100, 23180, 23150, 23260, 23310, 23380, 23412] },
+      { code: '0050', name: '元大台灣50', nameEn: 'Yuanta 0050', price: '196.80', change: '+2.8 (+1.45%)', spark: [193.5, 194.2, 194.8, 195.1, 195.9, 196.3, 196.8] },
+      { code: 'SPY', name: '標普500指數', nameEn: 'S&P 500 ETF', price: '598.40', change: '+3.7 (+0.62%)', spark: [594, 595, 594.5, 596, 597.2, 598, 598.4] },
+      { code: 'QQQ', name: '那斯達克100', nameEn: 'Nasdaq 100', price: '514.20', change: '+4.8 (+0.94%)', spark: [508, 509.5, 510.2, 511.8, 512.5, 513.4, 514.2] },
     ],
   },
   {
@@ -565,10 +565,10 @@ export const STOCK_PAGES_DEFAULT: StockPageGroup[] = [
     subtitleEn: 'TSMC, Foxconn, MediaTek, Fubon',
     updatedAt: '13:38',
     items: [
-      { code: '2330', name: '台積電', nameEn: 'TSMC', price: '1,065', change: '+2.40%', spark: [1035, 1042, 1048, 1050, 1055, 1060, 1065] },
-      { code: '2317', name: '鴻海', nameEn: 'Hon Hai', price: '214.50', change: '+1.18%', spark: [211, 212, 211.5, 213, 213.5, 214, 214.5] },
-      { code: '2454', name: '聯發科', nameEn: 'MediaTek', price: '1,345', change: '-0.74%', spark: [1360, 1358, 1352, 1355, 1348, 1346, 1345] },
-      { code: '2881', name: '富邦金', nameEn: 'Fubon Fin.', price: '92.40', change: '+0.54%', spark: [91.5, 91.8, 91.9, 92.0, 92.2, 92.3, 92.4] },
+      { code: '2330', name: '台積電', nameEn: 'TSMC', price: '1,065', change: '+25 (+2.40%)', spark: [1035, 1042, 1048, 1050, 1055, 1060, 1065] },
+      { code: '2317', name: '鴻海', nameEn: 'Hon Hai', price: '214.50', change: '+2.5 (+1.18%)', spark: [211, 212, 211.5, 213, 213.5, 214, 214.5] },
+      { code: '2454', name: '聯發科', nameEn: 'MediaTek', price: '1,345', change: '-10 (-0.74%)', spark: [1360, 1358, 1352, 1355, 1348, 1346, 1345] },
+      { code: '2881', name: '富邦金', nameEn: 'Fubon Fin.', price: '92.40', change: '+0.5 (+0.54%)', spark: [91.5, 91.8, 91.9, 92.0, 92.2, 92.3, 92.4] },
     ],
   },
   {
@@ -579,10 +579,10 @@ export const STOCK_PAGES_DEFAULT: StockPageGroup[] = [
     subtitleEn: 'NVDA, AAPL, MSFT, TSLA',
     updatedAt: '05:00',
     items: [
-      { code: 'NVDA', name: '輝達 AI', nameEn: 'NVIDIA', price: '146.80', change: '+3.15%', spark: [141, 142.5, 143, 144.2, 145.1, 146, 146.8] },
-      { code: 'AAPL', name: '蘋果', nameEn: 'Apple', price: '234.10', change: '+0.42%', spark: [232.8, 233.1, 233.5, 233.2, 233.8, 234, 234.1] },
-      { code: 'MSFT', name: '微軟', nameEn: 'Microsoft', price: '428.50', change: '-0.35%', spark: [431, 430.2, 429.8, 429.5, 429, 428.8, 428.5] },
-      { code: 'TSLA', name: '特斯拉', nameEn: 'Tesla', price: '342.60', change: '+1.85%', spark: [334, 336, 335, 338, 340, 341.5, 342.6] },
+      { code: 'NVDA', name: '輝達 AI', nameEn: 'NVIDIA', price: '146.80', change: '+4.5 (+3.15%)', spark: [141, 142.5, 143, 144.2, 145.1, 146, 146.8] },
+      { code: 'AAPL', name: '蘋果', nameEn: 'Apple', price: '234.10', change: '+1.0 (+0.42%)', spark: [232.8, 233.1, 233.5, 233.2, 233.8, 234, 234.1] },
+      { code: 'MSFT', name: '微軟', nameEn: 'Microsoft', price: '428.50', change: '-1.5 (-0.35%)', spark: [431, 430.2, 429.8, 429.5, 429, 428.8, 428.5] },
+      { code: 'TSLA', name: '特斯拉', nameEn: 'Tesla', price: '342.60', change: '+6.2 (+1.85%)', spark: [334, 336, 335, 338, 340, 341.5, 342.6] },
     ],
   },
 ];

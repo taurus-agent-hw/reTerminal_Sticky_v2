@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Unified Cross-Platform Desktop Toolbox for reTerminal Sticky v2.8.2.
+"""Unified Cross-Platform Desktop Toolbox for reTerminal Sticky v2.9.0.
 Auto-detects OS locale (Traditional Chinese / English; override via --lang zh|en)
 and auto-installs only the lightweight Python packages needed for each action.
 """
@@ -496,8 +496,8 @@ def main() -> int:
         action_usb_display(zh)
         return 0
 
-    title = ("reTerminal Sticky v2.8.2 — 桌面整合工具箱 (Sticky Toolbox)"
-             if zh else "reTerminal Sticky v2.8.2 — Desktop Toolbox")
+    title = ("reTerminal Sticky v2.9.0 — 桌面整合工具箱 (Sticky Toolbox)"
+             if zh else "reTerminal Sticky v2.9.0 — Desktop Toolbox")
     items = [
         ("1", "一鍵更新韌體 (ota_0 / ota_1 / ota_2，保留 Wi-Fi 與 HA 設定)" if zh else "Update Firmware (ota_0 / ota_1 / ota_2, preserves settings)"),
         ("2", "啟動 USB 第二螢幕 (電腦副屏 / 指定視窗即時串流)" if zh else "Start USB Secondary Display (Monitor / Window Mirror)"),

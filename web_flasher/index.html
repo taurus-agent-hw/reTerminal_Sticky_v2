@@ -3,7 +3,8 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1">
-  <title>reTerminal Sticky v2.8.2 — Web USB 線上刷機中心</title>
+  <link rel="icon" type="image/png" href="./favicon.png">
+  <title>reTerminal Sticky v2.9.0 — Web USB 線上刷機中心</title>
   <script type="module" src="https://unpkg.com/esp-web-tools@10/dist/web/install-button.js?module"></script>
   <style>
     :root {
@@ -88,7 +89,7 @@
 <body>
   <header class="topbar">
     <div class="topbar-inner">
-      <a class="brand" href="./"><span class="brand-dot"></span>reTerminal Sticky v2.8.2</a>
+      <a class="brand" href="./"><img src="./logo.png" alt="Taurus Logo" style="width:26px;height:26px;border-radius:6px;object-fit:contain;background:#f5f4ef;border:1px solid #dfe3de;padding:2px">reTerminal Sticky v2.9.0</a>
       <nav class="nav">
         <a class="active" href="./">⚡ Web USB 刷機</a>
         <a href="./sync.html">📱 藍芽 / USB 控制中心</a>
@@ -103,7 +104,7 @@
       <div class="hero-badges">
         <span class="pill">ESP32-S3R8 · 32MB DIO / 80MHz</span>
         <span class="pill">8MB Octal PSRAM</span>
-        <span class="pill">Tri-Boot v2.8.2 通用零機密版</span>
+        <span class="pill">Tri-Boot v2.9.0 通用零機密版</span>
       </div>
       <h1>瀏覽器 USB-C 一鍵刷機中心</h1>
       <p>免安裝 PlatformIO 與 ESPHome 工具鏈：使用桌面版 <strong>Chrome / Edge</strong> 接上 USB-C 傳輸線，即可透過 WebSerial 直接刷入完整三系統（電子紙看板、AI 語音家控、繁中電子書）。</p>
@@ -126,10 +127,10 @@
             if(r.ok){
               const sz=r.headers.get('content-length');
               dot.style.background='#4ade80';
-              txt.textContent='雲端通用韌體 v2.8.2 已就緒（可直接刷機'+(sz?' · '+(Number(sz)/1048576).toFixed(2)+' MB':'')+'）';
+              txt.textContent='雲端通用韌體 v2.9.0 已就緒（可直接刷機'+(sz?' · '+(Number(sz)/1048576).toFixed(2)+' MB':'')+'）';
             }else{
               dot.style.background='#fb923c';
-              txt.textContent='尚未偵測到 Release .bin 映像（請先推送 v2.8.2 Tag 觸發 GitHub Actions 編譯）';
+              txt.textContent='尚未偵測到 Release .bin 映像（請先推送 v2.9.0 Tag 觸發 GitHub Actions 編譯）';
             }
           }catch(_){
             dot.style.background='#fb923c';
@@ -195,6 +196,19 @@
           <tr><td><code>0x8F0000</code></td><td><code>firmware/ota_2_crosspoint.bin</code></td><td>CrossMux 繁中電子書＋60s 語音筆記</td></tr>
         </tbody>
       </table>
+    </section>
+
+    <section class="card">
+      <h2>刷機常見問題排錯（CH343P 驅動 / 下載模式）</h2>
+      <details style="margin-top:8px">
+        <summary style="cursor:pointer;font-weight:700;font-size:14px;color:#141715">找不到序列埠或連線失敗怎麼辦？（點擊展開）</summary>
+        <ul style="margin:10px 0 0;padding-left:20px;line-height:1.75">
+          <li><strong>Windows 無法辨識裝置</strong>：請安裝 WCH <strong>CH343P / CH343SER</strong> USB-UART 驅動，並確認使用具備資料傳輸功能的 USB-C 線（非純充電線）。</li>
+          <li><strong>Linux 權限不足（Permission denied）</strong>：執行 <code>sudo usermod -aG dialout $USER</code> 後重新登入即可。</li>
+          <li><strong>裝置正在深睡或卡住</strong>：先按住裝置背面／側邊 <strong>BOOT</strong> 鍵不放，短按一下 <strong>RESET</strong> 鍵後再放開 BOOT，強制進入 USB 下載模式。</li>
+          <li><strong>序列埠被佔用</strong>：若剛剛開啟過「藍芽 / USB 控制中心」，請先在該頁面點擊 <strong>「✖ 斷開連線」</strong> 釋放 COM 埠後再回來刷機。</li>
+        </ul>
+      </details>
     </section>
 
     <footer class="footer">

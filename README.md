@@ -1,6 +1,10 @@
+<p align="center">
+  <img src="./docs/assets/taurus_logo.png" alt="Taurus Logo" width="128" />
+</p>
+
 # reTerminal Sticky — 32MB Tri-Boot E-Paper Dashboard, AI Voice Terminal & E-Reader
 
-> **v2.8.2 更新重點**：新增 **4 灰階相框腕錶時鐘**（圓形指針＋可選日月相副盤＋網頁拖拉排版）、**每 10 分鐘十分位數自動 4G 清刷**、**NimBLE 6 碼 Passkey 藍牙配對與 Web Studio `X-Sticky-Pin` 驗證**、**免中樞手機藍牙／電腦 USB 雙向股價同步**（`web_flasher/sync.html` & `start_usb_stock_sync.bat`，統一輸出 `漲跌金額 (百分比%)`）、**`ota_1` 全家電 `!secret ha_*` 去敏抽離**，以及 Windows 根目錄整合工具箱 **`Sticky_Toolbox.bat`** 與保留設定更新工具 **`update_sticky.bat`**。
+> **v2.9.0 更新重點**：新增 **4 灰階相框腕錶時鐘**（圓形指針＋可選日月相副盤＋網頁拖拉排版）、**每 10 分鐘十分位數自動 4G 清刷**、**NimBLE 6 碼 Passkey 藍牙配對與 Web Studio `X-Sticky-Pin` 驗證**、**免中樞手機藍牙／電腦 USB 雙向股價同步**（`web_flasher/sync.html` & `start_usb_stock_sync.bat`，統一輸出 `漲跌金額 (百分比%)`）、**`ota_1` 全家電 `!secret ha_*` 去敏抽離**，以及 Windows 根目錄整合工具箱 **`Sticky_Toolbox.bat`** 與保留設定更新工具 **`update_sticky.bat`**。
 
 
 **Languages**: [繁體中文](./README.md) | [简体中文](./docs/i18n/README.zh-CN.md) | [English](./docs/i18n/README.en.md) | [日本語](./docs/i18n/README.ja.md) | [한국어](./docs/i18n/README.ko.md) | [Español](./docs/i18n/README.es.md) | [Deutsch](./docs/i18n/README.de.md) | [Français](./docs/i18n/README.fr.md)
@@ -17,9 +21,9 @@
 - **免中樞藍牙 / USB 股價同步**：<https://taurus-agent-hw.github.io/reTerminal_Sticky_v2/flash/sync.html>（手機 Web Bluetooth 或電腦 WebSerial 直接寫入台美股看板）
 - **StickyUI Studio 線上模擬器**：<https://taurus-agent-hw.github.io/reTerminal_Sticky_v2/>（瀏覽器互動預覽 `ota_0`～`ota_2` 畫面與匯出休眠圖）
 
-> **首次部署提示**：Push 至 GitHub 後，請至專案 **Settings → Pages → Source** 改為 **`GitHub Actions`**，並推送版本標籤（如 `git tag v2.8.2 && git push origin v2.8.2`）觸發自動編譯與 Release，`/flash/` 頁面即會自動載入最新 `.bin` 韌體。
+> **首次部署提示**：Push 至 GitHub 後，請至專案 **Settings → Pages → Source** 改為 **`GitHub Actions`**，並推送版本標籤（如 `git tag v2.9.0 && git push origin v2.9.0`）觸發自動編譯與 Release，`/flash/` 頁面即會自動載入最新 `.bin` 韌體。
 
-針對 **Seeed Studio reTerminal Sticky**（`ESP32-S3R8`, 512KB SRAM / 8MB Octal PSRAM, 32MB QSPI Flash, 3.97" 800×480 4 灰階電子紙, GT911 電容觸控, LSM6DS3TR-C IMU, CH343P USB-UART0, 750mAh 電池）打造的 **三系統雙模（Tri-Boot `v2.8.2`）** 客製化韌體與 **Raspberry Pi（Home Assistant / Gemini / OpenClaw AI / Caddy HTTPS / BLE）** 全端整合方案。
+針對 **Seeed Studio reTerminal Sticky**（`ESP32-S3R8`, 512KB SRAM / 8MB Octal PSRAM, 32MB QSPI Flash, 3.97" 800×480 4 灰階電子紙, GT911 電容觸控, LSM6DS3TR-C IMU, CH343P USB-UART0, 750mAh 電池）打造的 **三系統雙模（Tri-Boot `v2.9.0`）** 客製化韌體與 **Raspberry Pi（Home Assistant / Gemini / OpenClaw AI / Caddy HTTPS / BLE）** 全端整合方案。
 
 ---
 
@@ -33,7 +37,7 @@
 | **`ota_1`**<br>`0x420000` · `4.81 MB` | **Wi-Fi 即時 AI 語音與家電控制終端** (ESPHome) | 2.4GHz Wi-Fi（`fast_connect`）＋ Noise 加密 API ＋ 可逆式 Captive Portal；直連 Pi 單次 `gemini-2.5-flash-lite`（零思考＋精簡代碼 JSON）分流家電／備忘／問答；支援 **純家電面板鎖定（Home Lock）** | `seeed-reterminal-sticky-gray4` **`20MHz` SPI** ＋ 去遮罩 `monochrome_partial_updates: true` ＋ `15ms` 狀態去重 | 頁 0 錄音即時秒數 ＋「純文字回覆」靜音切換 ＋ 底部語音按鈕；頁 1 **每頁 4 格大字開關**（`1/2 ▶` 翻頁）＋ 動態 NVS 家電實體（免重編）＋ 樂觀即時翻色＋ Layer 2 滑桿；統一右上 `≡` ＋底部 `▬ • •` 頁次；新增 `Awake` / `EPD Refresh` / `Home Lock` 診斷感測器 |
 | **`ota_2`**<br>`0x8F0000` · `7.00 MB` | **CrossMux 繁中電子書 ＋ 60s 語音筆記** | 平時無線全關；傳筆記暫開 Wi-Fi 走私有 Root CA HTTPS；佇列優先落盤 `/notes/queue/`，成功搬移 `/notes/archive/`（保留 50 筆）並同步摘要給 `ota_0`／`sticky_memos.json` | 4 灰階文字抗鋸齒 (CFF `.otf`) ＋ 4 灰階 `.xtch` | 內建 **`en,ZH_TW` 雙語**（完整 `674` 個繁中 UI 詞條）；閱讀 `.epub` / `.txt` / `.xtch`；**短按 `OK` 或雙擊右上** 啟動 **60 秒 PSRAM 非連續 64 KB 分塊（`30 × 64 KB`）零 SPI2 錄音**；`≡` 選單支援一鍵補傳與模式快速切換（`fast_switch`） |
 
-> **v2.6 極致響應與電量監控升級**：
+> **核心極致響應與電量監控架構**：
 > - **零卡頓互動體驗**：移除全螢幕 `drawBackdropScrim1Bit()` 網點遮罩、延後 `ota_0` 48KB 幀快取寫入至休眠前、`ota_0` 互動窗口維持 `160–240 MHz`，並將 `ota_1` 電子紙 SPI 時脈提升至 `20MHz` 與啟用 `Home Control` 狀態指紋去重。
 > - **零額外耗電全鏈路遙測**：`ota_0` 透過 `BQ27220`（`mV`/`mA`/`mAh`）與 `RTC_DATA_ATTR` 累計喚醒／清醒／局刷計數，於既有 BLE 推播順便回傳至 `pi_services/data/sticky_metrics.jsonl`；`/studio` 新增「**系統監控與電量**」分頁與 `/api/studio/metrics`，同步統計耗電率 `%/hr` 與 Gemini／HA 語音管線毫秒延遲。
 > - **萬年日曆深睡與無電腦偏好設定**：手動深睡預設 **Style-2 無外框雜誌風萬年日曆**，並可在 `ota_0` 本機設定、`AP Web Studio` 或 Pi `/studio` 同步管理偏好與自訂 480×800 休眠圖片。
@@ -61,8 +65,11 @@ reTerminal_Sticky/
 │   ├── stocks.example.json            # 自選股看板範例範本（複製為 config/stocks.json 使用，不進版控）
 │   ├── ha_sticky_package.yaml         # Home Assistant 雙向看盤、推播與控頁 Package
 │   └── sticky_wifi_secrets.h.example  # ota_0 / ota_2 編譯期 Wi-Fi 與 TLS 憑證範本
+├── requirements.txt                   # 樹莓派服務與主機端腳本 Python 相依清單（pip install -r requirements.txt）
+├── CHANGELOG.md                       # 版本演進與變更紀錄（v2.6 → v2.9.0）
+├── SECURITY.md / CONTRIBUTING.md      # 零機密安全政策與貢獻指南
 ├── docs/
-│   ├── ARCHITECTURE.md                # v2.8.2 硬體腳位、Tri-Boot 分區、SD 結構與全專案模組總表
+│   ├── ARCHITECTURE.md                # v2.9.0 硬體腳位、Tri-Boot 分區、SD 結構與全專案模組總表
 │   └── i18n/                          # 多語系 README（English / 简体中文 / 日本語 / 한국어 / ES / DE / FR）
 ├── firmware/
 │   ├── common/                        # 三系統共用硬體、IMU、MultiBoot、日曆深睡、分段錄音、偏好、SD 橋接與字庫標頭
@@ -158,6 +165,9 @@ bash scripts/build_all.sh --slot all
 
 # 只重編單一分區並直接以 2,000,000 baud 燒錄（例如只改 ota_0）
 bash scripts/build_all.sh --slot 0 --flash /dev/ttyACM0
+
+# Windows PowerShell 若遇執行原則封鎖，請加上 -ExecutionPolicy Bypass：
+# powershell -ExecutionPolicy Bypass -File scripts/build_and_flash.ps1
 ```
 
 ### 3. Flash 初始化與高速燒錄（`/dev/ttyACM0`）
@@ -176,6 +186,10 @@ bash scripts/flash_all.sh --slot 1 --wifi <IP>      # 無線 ESPHome OTA 刷入 
 
 ### 4. 部署樹莓派常駐服務與 Home Assistant
 ```bash
+# 方式 A：一鍵安裝依賴與 systemd 服務（推薦）
+bash scripts/setup_pi.sh
+
+# 方式 B：手動部署
 export STICKY_HOME_DIR=/path/to/reterminal-sticky
 envsubst < systemd/sticky-ble-publisher.service > ~/.config/systemd/user/sticky-ble-publisher.service
 envsubst < systemd/sticky-notes-webhook.service > ~/.config/systemd/user/sticky-notes-webhook.service
@@ -210,7 +224,7 @@ ${STICKY_VENV_PYTHON} scripts/set_sleep_image.py --clear --usb /dev/ttyACM0
 
 | 文件 | 說明 |
 | :--- | :--- |
-| [ARCHITECTURE.md](./docs/ARCHITECTURE.md) | `v2.8.2` 硬體 GPIO/I²C 對照、Tri-Boot 32MB 分區表、SD 卡共用結構與全專案腳本／程式模組總表 |
+| [ARCHITECTURE.md](./docs/ARCHITECTURE.md) | `v2.9.0` 硬體 GPIO/I²C 對照、Tri-Boot 32MB 分區表、SD 卡共用結構與全專案腳本／程式模組總表 |
 
 ## 參考專案與致謝（References & Acknowledgments）
 

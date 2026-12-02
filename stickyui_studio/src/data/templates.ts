@@ -533,7 +533,7 @@ function buildV26HaGridCard(
 }
 
 /**
- * Helper to create an atomic Stock Card group (v2.6 Borderless G1 Card style):
+ * Helper to create an atomic Stock Card group (v2.9 Borderless G1 Card style):
  * outer borderless G1 rect + symbol text + company name + price hero + change badge + sparkline
  */
 function buildStockCardGroup(
@@ -1737,7 +1737,7 @@ function buildTopStatusAtoms(prefix: string, titleText: string, batteryText = '8
 
 export function createDefaultProject(): ProjectIR {
   const pages: Page[] = [
-    // 1. 時鐘氣象看板 (ota_0) — Exact v2.6 drawClockPage() 1:1 Layout (NO bottom buttons)
+    // 1. 時鐘氣象看板 (ota_0) — Exact v2.9 drawClockPage() 1:1 Layout (NO bottom buttons)
     {
       id: 'p_clock_weather',
       name: '1. 時鐘氣象看板',
@@ -1783,11 +1783,11 @@ export function createDefaultProject(): ProjectIR {
           style: { bg: 'G0', fg: 'G3', border_color: 'G3', border_width: 2, radius: 8, font_size: 18, font_weight: 900, text_align: 'center' },
           binding: { entity_id: 'ui.menu_btn', label: '•••' },
         }),
-        // v2.6 Minimal Sky Arch ABOVE clock (pure sunrise/sunset arc + ↑05:49 / ↓17:32)
+        // v2.9 Minimal Sky Arch ABOVE clock (pure sunrise/sunset arc + ↑05:49 / ↓17:32)
         makeWidget({
           id: 'p1_sky_arch',
           type: 'icon',
-          name: 'v2.6 日月星象弧',
+          name: 'v2.9 日月星象弧',
           groupId: 'grp_p1_astro',
           groupName: '日月星象弧',
           x: 92,
@@ -1823,7 +1823,7 @@ export function createDefaultProject(): ProjectIR {
           style: { bg: 'transparent', fg: 'G3', border_color: 'transparent', border_width: 0, radius: 0, font_size: 18, font_weight: 800, font_mono: true, text_align: 'right' },
           binding: { entity_id: 'astro.sunset', label: '↓17:32' },
         }),
-        // Giant Clock Hero (exact v2.6 position below Sky Arch)
+        // Giant Clock Hero (exact v2.9 position below Sky Arch)
         makeWidget({
           id: 'p1_clock_time',
           type: 'hero_number',
@@ -1846,7 +1846,7 @@ export function createDefaultProject(): ProjectIR {
           refresh: { partial_enabled: false, byte_aligned_8px: true },
           binding: { entity_id: 'time.hhmm', label: '10:25' },
         }),
-        // v2.6 Minimalist Date Row: 10/10 [六] 農 9/1
+        // v2.9 Minimalist Date Row: 10/10 [六] 農 9/1
         makeWidget({
           id: 'p1_date_md',
           type: 'text',
@@ -1886,7 +1886,7 @@ export function createDefaultProject(): ProjectIR {
           style: { bg: 'transparent', fg: 'G3', border_color: 'transparent', border_width: 0, radius: 0, font_size: 22, font_weight: 700 },
           binding: { entity_id: 'time.lunar_short', label: '農 9/1' },
         }),
-        // v2.6 Frameless Nordic House + Editable Indoor/Outdoor Readings + Pine Tree + 3px Ground Line
+        // v2.9 Frameless Nordic House + Editable Indoor/Outdoor Readings + Pine Tree + 3px Ground Line
         makeWidget({
           id: 'p1_nordic_house',
           type: 'icon',
@@ -1978,7 +1978,7 @@ export function createDefaultProject(): ProjectIR {
           style: { bg: 'G3', fg: 'G3', border_color: 'transparent', border_width: 0, radius: 0, font_size: 18, font_weight: 600 },
           binding: { entity_id: 'weather.ground', label: '' },
         }),
-        // v2.6 Unboxed 3-Slot Forecast Strip
+        // v2.9 Unboxed 3-Slot Forecast Strip
         ...[
           { t: '12:00', ico: 'sun' as EInkIconName, deg: '27°', rain: '10%' },
           { t: '15:00', ico: 'cloud' as EInkIconName, deg: '25°', rain: '20%' },
@@ -2088,7 +2088,7 @@ export function createDefaultProject(): ProjectIR {
       ]),
     },
 
-    // 2. 12 檔持股看板 (ota_0) — Landscape 800x480 v2.6 Borderless G1 Stock Cards
+    // 2. 12 檔持股看板 (ota_0) — Landscape 800x480 v2.9 Borderless G1 Stock Cards
     {
       id: 'p_stock_board',
       name: '2. 12 檔持股看板',
@@ -2146,12 +2146,12 @@ export function createDefaultProject(): ProjectIR {
         }),
         ...[
           { symbol: '2330', name: '台積電', price: '1,045', delta: '+2.4%', isUp: true, points: [30, 38, 36, 48, 56, 64, 72] },
-          { symbol: '2454', name: '聯發科', price: '1,310', delta: '+1.6%', isUp: true, points: [42, 44, 48, 50, 52, 60, 62] },
-          { symbol: '2317', name: '鴻海', price: '214.5', delta: '-0.5%', isUp: false, points: [62, 60, 58, 59, 54, 53, 52] },
+          { symbol: '2454', name: '聯發科', price: '1,310', delta: '+21 (+1.6%)', isUp: true, points: [42, 44, 48, 50, 52, 60, 62] },
+          { symbol: '2317', name: '鴻海', price: '214.5', delta: '-1.1 (-0.5%)', isUp: false, points: [62, 60, 58, 59, 54, 53, 52] },
           { symbol: 'NVDA', name: '輝達', price: '146.2', delta: '+3.1%', isUp: true, points: [25, 34, 42, 40, 58, 66, 79] },
           { symbol: 'AAPL', name: '蘋果', price: '232.8', delta: '+0.4%', isUp: true, points: [48, 50, 49, 51, 53, 52, 55] },
-          { symbol: 'MSFT', name: '微軟', price: '428.5', delta: '-0.8%', isUp: false, points: [64, 62, 60, 58, 55, 56, 51] },
-          { symbol: '0050', name: '元大台灣50', price: '196.4', delta: '+1.2%', isUp: true, points: [38, 40, 44, 46, 52, 55, 60] },
+          { symbol: 'MSFT', name: '微軟', price: '428.5', delta: '-3.4 (-0.8%)', isUp: false, points: [64, 62, 60, 58, 55, 56, 51] },
+          { symbol: '0050', name: '元大台灣50', price: '196.4', delta: '+2.3 (+1.2%)', isUp: true, points: [38, 40, 44, 46, 52, 55, 60] },
           { symbol: 'TSLA', name: '特斯拉', price: '338.0', delta: '+4.2%', isUp: true, points: [20, 28, 32, 46, 54, 68, 82] },
           { symbol: '2382', name: '廣達', price: '298.5', delta: '-1.1%', isUp: false, points: [68, 66, 62, 60, 58, 54, 50] },
         ].flatMap((s, idx) => {
@@ -2166,7 +2166,7 @@ export function createDefaultProject(): ProjectIR {
       ]),
     },
 
-    // 3. 月曆待機頁 (ota_0) — Exact v2.6 sticky_sleep_calendar.h Style 2 Frameless Editorial
+    // 3. 月曆待機頁 (ota_0) — Exact v2.9 sticky_sleep_calendar.h Style 2 Frameless Editorial
     {
       id: 'p_calendar',
       name: '3. 月曆待機頁',
@@ -2527,7 +2527,7 @@ export function createDefaultProject(): ProjectIR {
       ]),
     },
 
-    // 5. AI 語音對話 (ota_1) — Exact v2.6 ota_1_voice.yaml layout
+    // 5. AI 語音對話 (ota_1) — Exact v2.9 ota_1_voice.yaml layout
     {
       id: 'p_ai_voice',
       name: '5. AI 語音對話',
@@ -2700,7 +2700,7 @@ export function createDefaultProject(): ProjectIR {
           style: { bg: 'G3', fg: 'G0', border_color: 'G3', border_width: 2, radius: 16, font_size: 24, font_weight: 800, text_align: 'center' },
           binding: { entity_id: 'voice.ptt', label: '點擊開始語音對話', interactive: true, touch_action: 'voice:listen' },
         }),
-        // Unified v2.6 Bottom Nav Bar
+        // Unified v2.9 Bottom Nav Bar
         makeWidget({
           id: 'p5_nav_div',
           type: 'line',
@@ -2737,7 +2737,7 @@ export function createDefaultProject(): ProjectIR {
       ]),
     },
 
-    // 6. HA 家電控制 (ota_1) — Exact v2.6 2x2 Paginated Smart Device Cards with left accent bar
+    // 6. HA 家電控制 (ota_1) — Exact v2.9 2x2 Paginated Smart Device Cards with left accent bar
     {
       id: 'p_ha_control',
       name: '6. HA 家電控制',
@@ -2793,7 +2793,7 @@ export function createDefaultProject(): ProjectIR {
           style: { bg: 'G2', fg: 'G2', border_color: 'transparent', border_width: 0, radius: 0, font_size: 18, font_weight: 600 },
           binding: { entity_id: 'ha.div', label: '' },
         }),
-        // 2x2 Smart Home Cards (Page 1: 4 Lights — matches v2.6 Simulator)
+        // 2x2 Smart Home Cards (Page 1: 4 Lights — matches v2.9 Simulator)
         ...buildV26HaGridCard(20, 78, 'p6_lamp', {
           groupName: '客廳檯燈控制卡',
           entityId: 'light.living_desk_lamp',
@@ -2830,7 +2830,7 @@ export function createDefaultProject(): ProjectIR {
           isOn: false,
           progress: 90,
         }),
-        // Unified v2.6 Bottom Nav Bar
+        // Unified v2.9 Bottom Nav Bar
         makeWidget({
           id: 'p6_nav_div',
           type: 'line',

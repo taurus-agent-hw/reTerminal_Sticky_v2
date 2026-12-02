@@ -1,0 +1,100 @@
+name: Fast CI Lint & Hygiene Check
+
+on:
+  push:
+    branches: ["main"]
+  pull_request:
+    branches: ["main"]
+
+jobs:
+  lint-and-hygiene:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Python 3.12 & Node.js 22
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Install PyYAML
+        run: pip install pyyaml
+
+      - name: Run Python syntax, HTML JS syntax, JSON/YAML, Markdown link & zero-secret checks
+        run: |
+          python3 - << 'PYEOF'
+          import json, py_compile, re, subprocess, tempfile, yaml
+          from pathlib import Path
+          from urllib.parse import unquote
+
+          repo = Path(".")
+          errors = []
+
+          # 1. Python syntax
+          for pyf in list((repo / "scripts").glob("*.py")) + list((repo / "pi_services").glob("*.py")):
+              try:
+                  py_compile.compile(str(pyf), doraise=True)
+              except Exception as e:
+                  errors.append(f"Python syntax error {pyf}: {e}")
+
+          # 2. Inline JS syntax in web_flasher/*.html
+          for html_rel in ["web_flasher/index.html", "web_flasher/sync.html"]:
+              txt = (repo / html_rel).read_text(encoding="utf-8")
+              for m in re.finditer(r"<script(?![^>]*\bsrc=)[^>]*>(.*?)</script>", txt, re.S):
+                  with tempfile.NamedTemporaryFile("w", suffix=".js", delete=False) as tf:
+                      tf.write(m.group(1))
+                      js_path = tf.name
+                  res = subprocess.run(["node", "--check", js_path], capture_output=True, text=True)
+                  Path(js_path).unlink(missing_ok=True)
+                  if res.returncode != 0:
+                      errors.append(f"JS error in {html_rel}: {res.stderr}")
+
+          # 3. JSON & workflow YAML validity
+          for jrel in ["web_flasher/manifest.json", "config/stocks.example.json", "stickyui_studio/package.json"]:
+              try:
+                  json.loads((repo / jrel).read_text(encoding="utf-8"))
+              except Exception as e:
+                  errors.append(f"Invalid JSON {jrel}: {e}")
+          for wf in (repo / ".github/workflows").glob("*.yml"):
+              try:
+                  yaml.safe_load(wf.read_text(encoding="utf-8"))
+              except Exception as e:
+                  errors.append(f"Invalid YAML {wf}: {e}")
+
+          # 4. Markdown relative links
+          for md in [repo / "README.md", repo / "docs/ARCHITECTURE.md"] + sorted((repo / "docs/i18n").glob("*.md")):
+              txt = md.read_text(encoding="utf-8")
+              for m in re.finditer(r"\]\(([^)]+)\)", txt):
+                  t = m.group(1)
+                  if t.startswith("http") or t.startswith("#"):
+                      continue
+                  if not (md.parent / unquote(t)).resolve().exists():
+                      errors.append(f"Broken link in {md}: {t}")
+
+          # 5. Zero-secret scan
+          forbidden_patterns = ["AIzaSy", "ghp_", "yeelink_", "dyson_9hr", "xiaomi_l09a", "forecast_jia"]
+          for p in repo.rglob("*"):
+              if p.is_dir() or ".git" in p.parts or "node_modules" in p.parts:
+                  continue
+              if p.suffix.lower() in {".png", ".jpg", ".bin", ".otf", ".ttf", ".ico", ".yml"} and p.name == "ci-lint.yml":
+                  continue
+              if p.suffix.lower() in {".png", ".jpg", ".bin", ".otf", ".ttf", ".ico"}:
+                  continue
+              txt = p.read_text(encoding="utf-8", errors="ignore")
+              for pat in forbidden_patterns:
+                  if pat in txt:
+                      errors.append(f"Secret pattern '{pat}' found in {p}")
+
+          if errors:
+              print("CI LINT FAILED:")
+              for e in errors:
+                  print(" -", e)
+              raise SystemExit(1)
+          print("CI Lint & Hygiene Check: ALL PASSED!")
+          PYEOF

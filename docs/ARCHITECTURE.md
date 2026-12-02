@@ -1,4 +1,4 @@
-# reTerminal Sticky 系統架構與腳本總表 (`v2.8.2` Tri-Boot)
+# reTerminal Sticky 系統架構與腳本總表 (`v2.9.0` Tri-Boot)
 
 > **適用裝置**：Seeed Studio reTerminal Sticky（`ESP32-S3R8` QFN56 rev v0.2, 32MB QSPI Flash `W25Q256JVEIQ`/`ZB25Q256A` / 8MB Octal PSRAM, 3.97" 800×480 SSD1677/SSD2677 4 灰階電子紙, GT911 觸控, LSM6DS3TR-C 6 軸 IMU, BQ25616 充電管理 + BQ27220 電量計, 750mAh 電池, CH343P USB-UART0）  
 > **安全聲明**：本版本庫**不包含任何明文密碼、Token、私鑰或 TLS 憑證實值**；所有機密檔皆為 `.example` 範本。實機執行時，機密檔位於 `firmware/ota_1_voice/secrets.yaml`、`firmware/ota_2_config/sticky_wifi_secrets.h` 與 `pi_services/.env`（建議權限 `chmod 600`）。
@@ -94,6 +94,7 @@
 | [sticky_preferences.h](../firmware/common/sticky_preferences.h) | 跨系統 NVS（`sticky_boot`）偏好持久化（預設頁、輪播秒數、12H/24H、溫度單位、熱補償、覆蓋休眠、低電量門檻、IMU 雙擊喚醒）。 |
 | [sticky_ui_theme.h](../firmware/common/sticky_ui_theme.h) / [sticky_gfx.h](../firmware/common/sticky_gfx.h) | 4 灰階線位元映射（`G3=0, G2=1, G1=2, G0=3`）與純整數 4G 走勢圖繪製工具。 |
 | [sticky_astro.h](../firmware/common/sticky_astro.h) / [sticky_lunar.h](../firmware/common/sticky_lunar.h) / [sticky_time.h](../firmware/common/sticky_time.h) | 離線 NOAA 日出日落與月相、萬年農曆，以及 `PCF8563` UTC + IANA/POSIX 時區引擎。 |
+| [sticky_brand_logo.h](../firmware/common/sticky_brand_logo.h) | 內建 `288×264` 1-bit PROGMEM Taurus 幾何公牛品牌圖騰（冷開機快閃畫面與預設休眠圖保底）。 |
 | [sticky_photo_clock.h](../firmware/common/sticky_photo_clock.h) / [sticky_sleep_calendar.h](../firmware/common/sticky_sleep_calendar.h) / [sticky_sleep_image.h](../firmware/common/sticky_sleep_image.h) | 4 灰階相框腕錶相簿管理、Style-2 萬年日曆深睡畫面與自訂休眠圖解碼。 |
 | [sticky_battery_care.h](../firmware/common/sticky_battery_care.h) / [sticky_imu.h](../firmware/common/sticky_imu.h) / [sticky_multiboot.h](../firmware/common/sticky_multiboot.h) | 電池保護策略、`LSM6DS3TR-C` 雙擊與重力旋轉、`ota_0..2` 切換、`OkHoldTracker` 與 `waitForWakeButtonsRelease()`。 |
 | [sticky_sd_bridge.h](../firmware/common/sticky_sd_bridge.h) / [sticky_menu.h](../firmware/common/sticky_menu.h) / [sticky_i18n.h](../firmware/common/sticky_i18n.h) / [sticky_utf8.h](../firmware/common/sticky_utf8.h) / [usb_jtag_release.h](../firmware/common/usb_jtag_release.h) | `ScopedSdMount` 安全掛載與錯誤計數、Tri-Boot 選單、繁中/英文雙語字典、UTF-8 截斷與 PDM 麥克風腳位釋放。 |

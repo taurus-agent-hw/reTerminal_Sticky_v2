@@ -504,6 +504,25 @@ def ensure_ota1_build_font(extra_font_dir: Path | None = None, sd_fonts_dir: Pat
     print(f"[FONT] Extracted build font -> {target} ({target.stat().st_size / 1024 / 1024:.2f} MB)")
 
 
+
+def ensure_default_brand_sleep_bmp(sd_root: Path) -> None:
+    """Create default 480x800 24-bit /sleep.bmp from Taurus logo for ota_2 if absent."""
+    dst = sd_root / "sleep.bmp"
+    if dst.exists():
+        return
+    logo = Path(__file__).resolve().parent.parent / "docs" / "assets" / "taurus_logo.png"
+    if not logo.exists():
+        return
+    try:
+        im = Image.open(logo).convert("RGBA")
+        bg = Image.new("RGB", (480, 800), (255, 255, 255))
+        im.thumbnail((360, 360), Image.Resampling.LANCZOS)
+        bg.paste(im, ((480 - im.width) // 2, (800 - im.height) // 2 - 30), im)
+        bg.save(dst, format="BMP")
+        print(f"[SLEEP] Created default Taurus brand sleep image: {dst}")
+    except Exception as exc:
+        print(f"[WARN] Could not generate default /sleep.bmp: {exc}")
+
 def main(argv: list[str] | None = None) -> int:
     load_pi_dotenv_defaults()
     ap = argparse.ArgumentParser(description="Prepare a FAT32 MicroSD card and build fonts for reTerminal Sticky.")
@@ -647,6 +666,7 @@ def main(argv: list[str] | None = None) -> int:
                     print(f"[EPUB] Exists: {out_epub.name}")
                 else:
                     convert_pdf_to_epub(src, out_epub)
+    ensure_default_brand_sleep_bmp(sd_root)
     return 0
 
 

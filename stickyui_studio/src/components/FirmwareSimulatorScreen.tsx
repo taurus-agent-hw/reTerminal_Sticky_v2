@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useState } from 'react';
 import {
   Battery,
   BatteryCharging,
@@ -349,6 +349,7 @@ export const FirmwareSimulatorScreen: React.FC<FirmwareSimulatorScreenProps> = (
   const tr = FIRMWARE_I18N[sim.nvs.locale];
   const isEn = sim.nvs.locale === 'en-US';
   const isLand = orientation === 'landscape';
+  const [photoWatchMode, setPhotoWatchMode] = useState(false);
   const parsed = parseSimDate(sim.simDateIso);
   const lunar = gregorianToLunar(parsed.year, parsed.month, parsed.day);
   const astro = computeAstro(parsed.date);
@@ -557,7 +558,13 @@ export const FirmwareSimulatorScreen: React.FC<FirmwareSimulatorScreenProps> = (
               <div className="text-[13px] font-mono font-bold tracking-[0.28em] uppercase mb-3 opacity-75">
                 DEEP SLEEP · CUSTOM ARTWORK
               </div>
-              <div className="text-[76px] font-black tracking-tight leading-none font-mono">
+              <img
+                src="./logo.png"
+                alt="Taurus Brand Sleep"
+                className="w-40 h-40 mx-auto mb-4 object-contain"
+                style={{ filter: 'grayscale(100%) contrast(1.4)' }}
+              />
+              <div className="text-[48px] font-black tracking-tight leading-none font-mono">
                 {parsed.hhmm}
               </div>
               <div className="text-[22px] font-bold mt-4">
@@ -595,7 +602,6 @@ export const FirmwareSimulatorScreen: React.FC<FirmwareSimulatorScreenProps> = (
       { idx: 0, label: tr.titleOta0, active: sim.slot === 'ota_0' },
       { idx: 1, label: tr.titleOta1, active: sim.slot === 'ota_1' },
       { idx: 2, label: tr.titleOta2, active: sim.slot === 'ota_2' },
-      { idx: 3, label: tr.titleOta3, active: sim.slot === 'ota_3' },
       { idx: 4, label: tr.btnDeepSleep, active: false },
     ];
     return (
@@ -658,7 +664,7 @@ export const FirmwareSimulatorScreen: React.FC<FirmwareSimulatorScreenProps> = (
             </div>
           </div>
 
-          {/* 5 Quad-Boot + Sleep Rows */}
+          {/* 4 Tri-Boot + Sleep Rows (v2.9) */}
           <div className="space-y-2">
             {rows.map((row) => {
               const selected = sim.menuSelectedIdx === row.idx;
@@ -963,7 +969,10 @@ export const FirmwareSimulatorScreen: React.FC<FirmwareSimulatorScreenProps> = (
       );
 
       const renderUnboxedForecast = (compactForecast?: boolean) => (
-        <div className={`grid grid-cols-3 ${compactForecast ? 'pt-2' : 'py-2'}`}>
+        <div
+          className={`grid grid-cols-3 rounded-2xl px-2 ${compactForecast ? 'py-2 mt-1' : 'py-2.5'}`}
+          style={cardBgStyle(displayMode, 'G1')}
+        >
           {sim.forecast.map((slot) => (
             <div key={slot.labelZh} className="flex flex-col items-center gap-1.5">
               <span className="text-[18px] font-mono font-semibold">{slot.labelZh}</span>
@@ -985,6 +994,103 @@ export const FirmwareSimulatorScreen: React.FC<FirmwareSimulatorScreenProps> = (
           ))}
         </div>
       );
+
+      if (photoWatchMode) {
+        const hrAngle = ((parsed.hour % 12) + parsed.minute / 60) * 30;
+        const minAngle = parsed.minute * 6;
+        return (
+          <div
+            data-testid="sim-ota0-photo-watch"
+            className="w-full h-full relative overflow-hidden flex flex-col justify-between p-4"
+            style={{ backgroundColor: G0, color: G3 }}
+          >
+            {/* 4G E-Paper Taurus Artwork Background */}
+            <img
+              src="./logo.png"
+              alt="Photo Watch Backdrop"
+              className="absolute inset-0 w-full h-full object-contain p-8 opacity-20 pointer-events-none select-none"
+              style={{ filter: 'grayscale(100%) contrast(1.25)' }}
+            />
+            <div className="relative z-10 flex items-center justify-between">
+              <button
+                type="button"
+                onClick={() => setPhotoWatchMode(false)}
+                className="px-3 py-1 rounded-full border-2 border-[#161817] text-[13px] font-extrabold cursor-pointer"
+                style={{ backgroundColor: G0, color: G3 }}
+              >
+                {isEn ? '← Sky Clock' : '← 切回天象時鐘'}
+              </button>
+              <button
+                type="button"
+                onClick={() => dispatch({ type: 'TOGGLE_MENU', open: true })}
+                className="w-10 h-10 rounded-xl border-2 border-[#161817] flex items-center justify-center font-black text-[20px] cursor-pointer"
+                style={{ backgroundColor: G0, color: G3 }}
+              >
+                ≡
+              </button>
+            </div>
+
+            <div className={`relative z-10 flex-1 flex ${isLand ? 'flex-row items-center justify-around gap-6' : 'flex-col items-center justify-center gap-5'}`}>
+              {/* Circular 4G Analog Watch Dial + Sun/Moon Sub-Dial */}
+              <svg width={isLand ? 240 : 260} height={isLand ? 240 : 260} viewBox="0 0 240 240">
+                <circle cx="120" cy="120" r="110" fill={G0} fillOpacity="0.92" stroke={G3} strokeWidth="5" />
+                <circle cx="120" cy="120" r="100" fill="none" stroke={G2} strokeWidth="1.5" />
+                {Array.from({ length: 12 }).map((_, i) => {
+                  const a = (i * 30 * Math.PI) / 180;
+                  const r1 = i % 3 === 0 ? 82 : 88;
+                  return (
+                    <line
+                      key={i}
+                      x1={120 + Math.sin(a) * r1}
+                      y1={120 - Math.cos(a) * r1}
+                      x2={120 + Math.sin(a) * 96}
+                      y2={120 - Math.cos(a) * 96}
+                      stroke={G3}
+                      strokeWidth={i % 3 === 0 ? 4 : 2}
+                    />
+                  );
+                })}
+                {/* Sub-dial Sun/Moon */}
+                <circle cx="120" cy="162" r="22" fill={G1} stroke={G3} strokeWidth="2" />
+                <circle cx="120" cy="162" r="8" fill={G3} />
+                {/* Hour & Minute hands */}
+                <line x1="120" y1="120" x2={120 + Math.sin((hrAngle * Math.PI) / 180) * 54} y2={120 - Math.cos((hrAngle * Math.PI) / 180) * 54} stroke={G3} strokeWidth="7" strokeLinecap="round" />
+                <line x1="120" y1="120" x2={120 + Math.sin((minAngle * Math.PI) / 180) * 78} y2={120 - Math.cos((minAngle * Math.PI) / 180) * 78} stroke={G3} strokeWidth="4.5" strokeLinecap="round" />
+                <circle cx="120" cy="120" r="6" fill={G3} />
+              </svg>
+
+              {/* White-Halo Digital Time & Date Card */}
+              <div
+                className="rounded-2xl px-6 py-4 text-center"
+                style={{ backgroundColor: G0, border: `3px solid ${G3}`, boxShadow: `0 0 0 3px ${G0}` }}
+              >
+                <div className="text-[54px] font-black font-mono leading-none tracking-tight">
+                  {String(parsed.hour).padStart(2, '0')}:{String(parsed.minute).padStart(2, '0')}
+                </div>
+                <div className="text-[17px] font-bold font-mono mt-2">
+                  {mmdd} · {isEn ? wkSingleEn : `週${wkSingleZh}`} {lunarShort}
+                </div>
+                <div className="text-[14px] font-bold opacity-80 mt-1">
+                  {sim.indoorTemp.toFixed(1)}°C · {sim.indoorHum}% · {isEn ? 'Photo Watch 4G' : '4 灰階相框腕錶'}
+                </div>
+              </div>
+            </div>
+
+            {/* Bottom Page Capsule */}
+            <div className="relative z-10 flex items-center justify-center gap-2.5 pt-1">
+              {[0, 1, 2, 3].map((pIdx) => (
+                <button
+                  key={pIdx}
+                  type="button"
+                  onClick={() => dispatch({ type: 'SET_OTA0_PAGE', page: pIdx })}
+                  className="h-2.5 rounded-full cursor-pointer border border-[#161817]"
+                  style={{ width: sim.ota0Page === pIdx ? '26px' : '10px', backgroundColor: sim.ota0Page === pIdx ? G3 : G0 }}
+                />
+              ))}
+            </div>
+          </div>
+        );
+      }
 
       return (
         <div
@@ -1134,6 +1240,7 @@ export const FirmwareSimulatorScreen: React.FC<FirmwareSimulatorScreenProps> = (
         <div className={`flex-1 py-3 ${isLand ? 'grid grid-cols-2 gap-3' : 'flex flex-col gap-3'}`}>
           {stockGroup.items.map((st) => {
             const isUp = st.change.startsWith('+');
+            const isDown = st.change.startsWith('-') && !st.change.startsWith('--');
             return (
               <div
                 key={st.code}
@@ -1154,10 +1261,10 @@ export const FirmwareSimulatorScreen: React.FC<FirmwareSimulatorScreenProps> = (
                     <SparklineMiniSvg points={st.spark} width={isLand ? 140 : 195} height={32} />
                   </div>
                   <span
-                    className="min-w-[122px] h-[36px] px-3 rounded-lg flex items-center justify-center text-[17px] font-black font-mono border-2 border-[#161817]"
+                    className="min-w-[148px] h-[36px] px-2.5 rounded-lg flex items-center justify-center text-[14.5px] font-black font-mono border-2 border-[#161817]"
                     style={isUp ? { backgroundColor: G3, color: G0 } : { backgroundColor: G0, color: G3 }}
                   >
-                    {isUp ? `▲ ${st.change}` : `▼ ${st.change}`}
+                    {isUp ? `▲ ${st.change}` : (isDown ? `▼ ${st.change}` : st.change)}
                   </span>
                 </div>
               </div>
@@ -2008,6 +2115,15 @@ export const FirmwareSimulatorScreen: React.FC<FirmwareSimulatorScreenProps> = (
             <div className="text-[15px] font-bold opacity-80">{tr.usbHint}</div>
           </div>
           <button
+              type="button"
+              onClick={() => setPhotoWatchMode(true)}
+              title="切換 4 灰階相框腕錶預覽 (v2.9)"
+              className="px-2.5 h-9 rounded-lg border-2 border-[#161817] text-[12px] font-extrabold cursor-pointer"
+              style={cardBgStyle(displayMode, 'G1')}
+            >
+              {isEn ? '⌚ Watch' : '⌚ 相框腕錶'}
+            </button>
+            <button
             type="button"
             data-testid="sim-usb-toggle-stream"
             onClick={() => dispatch({ type: 'USB_TOGGLE_STREAM' })}

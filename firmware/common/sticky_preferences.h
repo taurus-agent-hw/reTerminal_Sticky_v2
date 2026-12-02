@@ -189,7 +189,7 @@ static constexpr const char* kKeyHaWeather = "ha_wth";
 
 inline SleepMode getSleepMode() {
   uint8_t v = 0;
-  if (!detail::readU8(kKeySleepMode, v)) return SleepMode::Calendar;
+  if (!detail::readU8(kKeySleepMode, v)) return SleepMode::CustomImage;
   return (v == static_cast<uint8_t>(SleepMode::CustomImage)) ? SleepMode::CustomImage : SleepMode::Calendar;
 }
 

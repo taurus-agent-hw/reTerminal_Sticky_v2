@@ -77,6 +77,7 @@ esphome:
     - ../common/sticky_calendar_font.h
     - ../common/sticky_sleep_calendar.h
     - ../common/sticky_sleep_image.h
+    - ../common/sticky_brand_logo.h
     - ../common/sticky_ui_theme.h
     - sticky_ha_helpers.h
   on_boot:
@@ -2228,6 +2229,14 @@ display:
           if (lsbBuf) free(lsbBuf);
           free(sleepBuf);
         }
+      }
+      if (id(switching_target) == 99) {
+        const int logoCy = (ch >= 600) ? (ch / 2 - 58) : (ch / 2 - 36);
+        sticky_brand_logo::drawCenteredEspHome(it, cw / 2, logoCy, cG3);
+        const int titleY = logoCy + (sticky_brand_logo::kHeight / 2) + 24;
+        it.printf(cw / 2, titleY, id(font_medium), cG3, TextAlign::TOP_CENTER, "reTerminal Sticky v2.9");
+        it.printf(cw / 2, titleY + 34, id(font_small), cG2, TextAlign::TOP_CENTER, "%s", tr.msg_release_wake_ok);
+        return;
       }
       if (id(switching_target) >= 0) {
         const int tbx = (cw - 420) / 2, tby = (ch - 160) / 2;
