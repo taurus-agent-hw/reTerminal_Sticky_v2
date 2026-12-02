@@ -76,9 +76,9 @@ jobs:
           #    can adopt the device in Home Assistant immediately after Improv Wi-Fi setup
           yp = Path("firmware/ota_1_voice/ota_1_voice.yaml")
           ytxt = yp.read_text(encoding="utf-8")
-          old_api = "api:\n  encryption:\n    key: !secret api_encryption_key"
-          if old_api in ytxt:
-              yp.write_text(ytxt.replace(old_api, "api: {}", 1), encoding="utf-8")
+          old_enc = "\n  encryption:\n    key: !secret api_encryption_key"
+          if old_enc in ytxt:
+              yp.write_text(ytxt.replace(old_enc, "", 1), encoding="utf-8")
               print("Generic CI build: disabled ota_1 API Noise encryption for out-of-box HA onboarding.")
           PYEOF
           # Extract NotoSansTC-Regular/Medium/Bold.otf required by ota_1 ESPHome display fonts
